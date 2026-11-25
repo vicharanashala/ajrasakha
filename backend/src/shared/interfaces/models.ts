@@ -826,6 +826,8 @@ export interface IRerouteHistory {
   reroutedBy: ObjectId | string; // Moderator
   reroutedTo: ObjectId | string; // Expert
   reroutedAt: Date | string;
+  isAssigned?: boolean;
+  assignedAt?: Date | string | null;
   answerId?: ObjectId | string;
   status: RerouteStatus;
   moderatorRejectionReason?: string;

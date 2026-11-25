@@ -4546,7 +4546,7 @@ export class QuestionSubmissionRepository implements IQuestionSubmissionReposito
   }
 
   async getTimeBoundActiveCountPerExpert(
-    sources: QuestionSource[] = ['WHATSAPP', 'AJRASAKHA'],
+    sources?: QuestionSource[],
   ): Promise<Map<string, number>> {
     await this.init();
     // Pipeline: start on questions to leverage index, join with submissions,
@@ -4554,16 +4554,20 @@ export class QuestionSubmissionRepository implements IQuestionSubmissionReposito
     //
     // Position 0 (author): active if history[0].answer is missing/null (hasn't submitted yet).
     // Position ≥ 1 (reviewer): active if history[position].status === 'in-review' (hasn't completed review).
+    const questionMatch: any = {
+      status: { $in: ['open', 'delayed'] },
+      isOnHold: { $ne: true },
+    };
+    if (sources && sources.length > 0) {
+      questionMatch.source = { $in: sources };
+    }
+
     const result = await this.QuestionCollection.aggregate<{
       _id: string;
       count: number;
     }>([
       {
-        $match: {
-          source: { $in: sources },
-          status: { $in: ['open', 'delayed'] },
-          isOnHold: { $ne: true },
-        },
+        $match: questionMatch,
       },
       {
         $lookup: {
@@ -4627,8 +4631,83 @@ export class QuestionSubmissionRepository implements IQuestionSubmissionReposito
     for (const r of result) {
       if (r._id) map.set(r._id.toString(), r.count);
     }
-    // console.log('[getTimeBoundActiveCountPerExpert] result:', JSON.stringify(result), 'map:', JSON.stringify([...map]));
+
+    // Include active rerouted questions where lastReroute.status === 'pending' and isAssigned !== false
+    try {
+      if (this.ReRouteCollection) {
+        const rerouteMatch: any = {
+          'question.status': { $nin: ['closed', 'rejected', 'archived'] },
+          'question.isOnHold': { $ne: true },
+        };
+        if (sources && sources.length > 0) {
+          rerouteMatch['question.source'] = { $in: sources };
+        }
+
+        const activeReroutes = await this.ReRouteCollection.aggregate<{
+          _id: ObjectId;
+          count: number;
+        }>([
+          {
+            $match: {
+              reroutes: {
+                $elemMatch: {
+                  status: 'pending',
+                  isAssigned: { $ne: false },
+                },
+              },
+            },
+          },
+          {
+            $addFields: {
+              latestReroute: { $arrayElemAt: ['$reroutes', -1] },
+            },
+          },
+          {
+            $match: {
+              'latestReroute.status': 'pending',
+              'latestReroute.isAssigned': { $ne: false },
+            },
+          },
+          {
+            $lookup: {
+              from: 'questions',
+              localField: 'questionId',
+              foreignField: '_id',
+              as: 'question',
+            },
+          },
+          { $unwind: '$question' },
+          {
+            $match: rerouteMatch,
+          },
+          {
+            $group: {
+              _id: '$latestReroute.reroutedTo',
+              count: { $sum: 1 },
+            },
+          },
+        ]).toArray();
+
+        for (const r of activeReroutes) {
+          if (r._id) {
+            const id = r._id.toString();
+            map.set(id, (map.get(id) || 0) + r.count);
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[getTimeBoundActiveCountPerExpert] Error fetching active reroutes:', err);
+    }
+
     return map;
+  }
+
+  async getExpertActiveCount(
+    expertId: string,
+    sources?: QuestionSource[],
+  ): Promise<number> {
+    const activeCounts = await this.getTimeBoundActiveCountPerExpert(sources);
+    return activeCounts.get(expertId.toString()) ?? 0;
   }
 
   /**

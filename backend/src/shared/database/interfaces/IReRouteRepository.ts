@@ -12,6 +12,7 @@ import {
   IReroute,
   IRerouteHistory,
   IUser,
+  QuestionSource,
   QuestionStatus,
   RerouteStatus,
 } from '#root/shared/interfaces/models.js';
@@ -44,4 +45,6 @@ export interface IReRouteRepository {
   getRerouteHistory(answerId: string, session?: ClientSession)
   getAllocatedQuestionsByID(questionId?:string,userId?:string,session?:ClientSession)
   updateStatus(questionId:string,expertId:string,status:RerouteStatus,answerId?:string,moderatorRejectedReason?:string,session?:ClientSession)
+  findPendingUnassignedReroutes(sources?: QuestionSource[]): Promise<any[]>
+  assignPendingReroute(questionId: string, expertId: string, session?: ClientSession): Promise<void>
 }
