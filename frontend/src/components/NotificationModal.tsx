@@ -199,7 +199,7 @@ export function NotificationModal({ trigger, copy = "notifications" }: Notificat
             goToComment(enitity_id);
             return;
         }
-        if (["review_rejected", "review_modified", "re-routed-answer-created", "re-routed-rejected-expert", "re-routed-rejected-moderator"].includes(type)) {
+        if (["review_rejected", "review_modified", "re-routed-answer-created", "re-routed-rejected-expert", "re-routed-rejected-moderator", "re-routed-delayed"].includes(type)) {
             goToHistory(enitity_id);
             return;
         }

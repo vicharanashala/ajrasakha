@@ -2590,6 +2590,7 @@ export class AllocationService extends BaseService {
         unallocatedSubmissions,
         answeredNeedingReviewer,
         pendingReroutes,
+        delayedReroutes,
       ] = await Promise.all([
         // Fetch BOTH training and real questions (isAdmin=true bypasses the training
         // filter). Each question is then routed to the right expert pool by
@@ -2615,7 +2616,64 @@ export class AllocationService extends BaseService {
           true,
         ),
         this.reRouteRepo.findPendingUnassignedReroutes(sources),
+        this.reRouteRepo.findDelayedAssignedReroutes(sources),
       ]);
+
+      // 1.1 Process delayed assigned reroutes (> 45 min): notify the rerouting moderator
+      if (delayedReroutes?.length) {
+        console.log(
+          `[${label}] Found ${delayedReroutes.length} delayed assigned reroute(s) exceeding 45 minutes`,
+        );
+        for (const item of delayedReroutes) {
+          const qId = item.questionId?.toString();
+          const modId = item.latestReroute?.reroutedBy?.toString();
+          const expertId = item.latestReroute?.reroutedTo?.toString();
+          if (!qId || !modId) continue;
+
+          try {
+            const expertUser = expertId
+              ? await this.userRepo.findById(expertId).catch(() => null)
+              : null;
+            const expertName = expertUser
+              ? `${(expertUser as any).firstName ?? ''} ${(expertUser as any).lastName ?? ''}`.trim() ||
+                (expertUser as any).email ||
+                expertId
+              : 'Assigned expert';
+
+            const message = `Expert ${expertName} has taken more than 45 minutes on the re-routed question`;
+            const title = 'Re-route SLA Exceeded';
+
+            await this.notificationService
+              .saveTheNotifications(
+                message,
+                title,
+                qId,
+                modId,
+                're-routed-delayed',
+              )
+              .catch((err: any) =>
+                console.error(
+                  `[${label}] Failed to notify moderator ${modId} for delayed reroute on ${qId}:`,
+                  err?.message,
+                ),
+              );
+
+            await this.reRouteRepo
+              .markRerouteDelayNotified(qId)
+              .catch((err: any) =>
+                console.error(
+                  `[${label}] Failed to mark delayNotifiedAt on reroute for question ${qId}:`,
+                  err?.message,
+                ),
+              );
+          } catch (err: any) {
+            console.error(
+              `[${label}] Error notifying moderator for delayed reroute on ${qId}:`,
+              err?.message,
+            );
+          }
+        }
+      }
 
       const byCreatedAt = (a: any, b: any) =>
         new Date((a.question?.createdAt ?? a.createdAt) as string).getTime() -

@@ -47,4 +47,6 @@ export interface IReRouteRepository {
   updateStatus(questionId:string,expertId:string,status:RerouteStatus,answerId?:string,moderatorRejectedReason?:string,session?:ClientSession)
   findPendingUnassignedReroutes(sources?: QuestionSource[]): Promise<any[]>
   assignPendingReroute(questionId: string, expertId: string, session?: ClientSession): Promise<void>
+  findDelayedAssignedReroutes(sources?: QuestionSource[]): Promise<any[]>
+  markRerouteDelayNotified(questionId: string, session?: ClientSession): Promise<void>
 }

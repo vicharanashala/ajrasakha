@@ -764,6 +764,7 @@ export type INotificationType =
   | 're-routed-rejected-expert'
   | 're-routed-rejected-moderator'
   | 're-routed-answer-created'
+  | 're-routed-delayed'
   | 'question_from_whatsapp'
   | 'question_from_ajrasakha'
   | 'expert_replacement'
@@ -835,6 +836,7 @@ export interface IRerouteHistory {
   comment?: string; // Mandatory when moderator reroutes
 
   updatedAt: Date | string; // Updated on every status change
+  delayNotifiedAt?: Date | string | null;
 }
 export interface IReroute {
   _id?: ObjectId | string;
