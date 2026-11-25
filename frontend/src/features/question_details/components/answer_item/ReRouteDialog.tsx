@@ -77,7 +77,11 @@ export const ReRouteDialog = ({
           `}
         >
           <Send className="h-4 w-4" />
-          Re Route
+          {lastReroutedTo?.status === "pending"
+            ? lastReroutedTo?.isAssigned === false
+              ? "Re-routed (Queued)"
+              : "Re-routed"
+            : "Re Route"}
         </button>
       </DialogTrigger>
 

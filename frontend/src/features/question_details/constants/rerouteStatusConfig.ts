@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { ExpertIcon, ModeratorIcon } from "../components/RerouteStatusIcons";
 
-export const getStatusInfo = (status: string) => {
+export const getStatusInfo = (status: string, isAssigned?: boolean) => {
   switch (status) {
     case "expert_completed":
       return {
@@ -38,6 +38,20 @@ export const getStatusInfo = (status: string) => {
       };
 
     case "pending":
+      if (isAssigned === false) {
+        return {
+          label: "Queued (Waiting)",
+          icon: Clock,
+          styles: {
+            container:
+              "bg-amber-100 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 shadow-amber-100/50",
+            icon: "text-amber-700 dark:text-amber-400",
+            badge:
+              "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700",
+            iconBg: "bg-amber-200 dark:bg-amber-800/40",
+          },
+        };
+      }
       return {
         label: "Pending",
         icon: Clock,

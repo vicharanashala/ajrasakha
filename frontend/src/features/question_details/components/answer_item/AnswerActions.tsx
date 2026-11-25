@@ -6,6 +6,7 @@ import type {
   IUser,
   SourceItem,
 } from "@/types";
+import { Clock } from "lucide-react";
 import { ApproveAnswerDialog } from "./ApproveAnswerDialog";
 import { ReRouteDialog } from "./ReRouteDialog";
 import { RejectReRouteDialog } from "./RejectReRouteDialog";
@@ -155,6 +156,15 @@ export const AnswerActions = ({
       }
       {showActions && (
         <>
+          {lastReroutedTo?.status === "pending" && lastReroutedTo?.isAssigned === false && (
+            <span
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-300 dark:border-amber-700"
+              title="Selected expert is currently busy. Question is queued and will be assigned once available."
+            >
+              <Clock className="w-3.5 h-3.5 animate-pulse" />
+              Queued
+            </span>
+          )}
 
           <ReRouteDialog
             isModalOpen={isModalOpen}

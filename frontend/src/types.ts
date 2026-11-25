@@ -953,7 +953,9 @@ export interface IReroute {
   reroutedBy: IUserReRoute;
   reroutedTo: IUserReRoute;
   answer: Answer;
-  rejectionReason?: string
+  rejectionReason?: string;
+  isAssigned?: boolean;
+  assignedAt?: string | null;
 }
 
 // ---------------------
@@ -1042,6 +1044,8 @@ interface Reroute {
   updatedAt: string;
   reroutedBy: string;
   reroutedTo: string;
+  isAssigned?: boolean;
+  assignedAt?: string | null;
 }
 export interface QuestionRerouteRepo {
   id: string;
@@ -1167,6 +1171,8 @@ export interface RerouteRerouteRepo {
   reroutedBy: string;
   reroutedTo: string;
   answerId: string | null;
+  isAssigned?: boolean;
+  assignedAt?: string | null;
 }
 export type QuestionResponse =
   | {
