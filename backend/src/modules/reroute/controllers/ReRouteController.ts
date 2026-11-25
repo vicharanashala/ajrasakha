@@ -153,9 +153,30 @@ export class ReRouteController {
         status: OutComeStatus.SUCCESS,
       },
     };
-    try{
-      await this.reRouteService.addrerouteAnswer(questionId,expertId,answerId,moderatorId,comment,status as RerouteStatus)
-    } catch(err:any){
+    try {
+      const { isAssigned } = await this.reRouteService.addrerouteAnswer(
+        questionId,
+        expertId,
+        answerId,
+        moderatorId,
+        comment,
+        status as RerouteStatus,
+      );
+      auditPayload.changes = {
+        ...auditPayload.changes,
+        after: {
+          ...auditPayload.changes?.after,
+          isAssigned,
+          allocationStatus: isAssigned ? 'assigned' : 'pending_queue',
+        },
+      };
+      this.auditTrailsService.createAuditTrail(auditPayload);
+      return {
+        message: isAssigned
+          ? 'Re routed succesfully'
+          : 'Re-route request queued. Expert is currently busy and will be assigned once available.',
+      };
+    } catch (err: any) {
       auditPayload = {
         ...auditPayload,
         outcome: {
@@ -174,8 +195,6 @@ export class ReRouteController {
         err?.message || 'Failed to allocate expert',
       );
     }
-    this.auditTrailsService.createAuditTrail(auditPayload);
-    return {message:"Re routed succesfully"}
   }
   @OpenAPI({
     summary: 'Get all re-routed allocated',
