@@ -125,6 +125,9 @@ export class ReRouteController {
     const {questionId} = params;
     const {expertId,answerId,moderatorId,comment,status} = body;
     const expertDetails = await this.userSevice.getUserById(expertId);
+    const expertName = `${expertDetails?.firstName || ''} ${expertDetails?.lastName || ''}`.trim() || expertId;
+    const expertDisplay = expertDetails?.email ? `${expertName} (${expertDetails.email})` : expertName;
+
     let auditPayload : ModeratorAuditTrail= {
       category: AuditCategory.ANSWER,
       action: AuditAction.REROUTE_ANSWER,
@@ -142,11 +145,8 @@ export class ReRouteController {
         },
       changes:{
         after:{
-          expertDetails: {
-            name: `${expertDetails?.firstName} ${expertDetails?.lastName || ''}`.trim(),
-            email: expertDetails?.email,
-            role: expertDetails?.role,
-          }
+          expert: expertDisplay,
+          status: 'Queued',
         }
       },
       outcome: {
@@ -163,11 +163,9 @@ export class ReRouteController {
         status as RerouteStatus,
       );
       auditPayload.changes = {
-        ...auditPayload.changes,
         after: {
-          ...auditPayload.changes?.after,
-          isAssigned,
-          allocationStatus: isAssigned ? 'assigned' : 'pending_queue',
+          expert: expertDisplay,
+          status: isAssigned ? 'Assigned' : 'Queued',
         },
       };
       this.auditTrailsService.createAuditTrail(auditPayload);
