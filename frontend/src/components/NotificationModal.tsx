@@ -187,7 +187,7 @@ export function NotificationModal({ trigger, copy = "notifications" }: Notificat
 
         if (type === "answer_creation" || type === "peer_review" || type === "re-routed" ||
             type === "question_from_whatsapp" || type === "question_from_ajrasakha" || type === 'question_delayed' ||
-            type === 'moderator_approval') {
+            type === 'moderator_approval' || type === 're-routed-delayed') {
             goToQuestion(enitity_id, type);
             return;
         }
@@ -199,7 +199,7 @@ export function NotificationModal({ trigger, copy = "notifications" }: Notificat
             goToComment(enitity_id);
             return;
         }
-        if (["review_rejected", "review_modified", "re-routed-answer-created", "re-routed-rejected-expert", "re-routed-rejected-moderator", "re-routed-delayed"].includes(type)) {
+        if (["review_rejected", "review_modified", "re-routed-answer-created", "re-routed-rejected-expert", "re-routed-rejected-moderator"].includes(type)) {
             goToHistory(enitity_id);
             return;
         }

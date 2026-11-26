@@ -194,7 +194,12 @@ export const PlaygroundPage = () => {
     } else if (selectedRequestId) {
       calculatedTab = "request_queue";
     } else if (selectedHistoryId) {
-      calculatedTab = "history";
+      navigate({
+        to: "/history",
+        search: { history: selectedHistoryId },
+        replace: true,
+      });
+      return;
     } else if (selectedQuestionId) {
       if (user.role === "expert" && selectedQuestionType === "peer_review") {
         calculatedTab = "questions";

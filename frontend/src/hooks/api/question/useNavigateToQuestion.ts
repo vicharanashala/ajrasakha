@@ -78,8 +78,8 @@ export const useNavigateToHistory = () => {
   const goToHistory = useCallback(
     (questionId: string) => {
       navigate({
-        to: "/home",
-        search: (prev) => ({ ...prev, ...CLEAR_SELECTION, history: questionId }),
+        to: "/history",
+        search: { history: questionId },
         replace: true,
       });
     },
