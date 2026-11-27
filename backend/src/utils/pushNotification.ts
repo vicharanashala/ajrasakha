@@ -3,17 +3,11 @@ import webPush from 'web-push';
 import {ISubscription} from '#root/shared/index.js';
 // import { CORE_TYPES, NotificationService } from '#root/modules/core/index.js';
 // import { getContainer } from '#root/bootstrap/loadModules.js';
-if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
-  try {
-    webPush.setVapidDetails(
-      `mailto:${process.env.VAPID_EMAIL || 'admin@ajrasakha.org'}`,
-      process.env.VAPID_PUBLIC_KEY,
-      process.env.VAPID_PRIVATE_KEY,
-    );
-  } catch (err) {
-    console.warn('[Push Notification] Failed to initialize VAPID details:', err);
-  }
-}
+webPush.setVapidDetails(
+  `mailto:${process.env.VAPID_EMAIL}`,
+  process.env.VAPID_PUBLIC_KEY!,
+  process.env.VAPID_PRIVATE_KEY!,
+);
 
 export const sendPushNotification = async (
   subscription: any,

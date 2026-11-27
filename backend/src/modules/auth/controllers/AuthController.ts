@@ -67,7 +67,7 @@ export class AuthController {
   @Post('/signup')
   @HttpCode(201)
   @OnUndefined(201)
-  async signup(@Body({ validate: true, type: SignUpBody }) body: SignUpBody) {
+  async signup(@Body() body: SignUpBody) {
     const result = await this.authService.signup(body);
     const isDevelopment = appConfig.isDevelopment
     return { success: true, message: `${isDevelopment ? "Registration completed!" : "Please check your email to verify your account."}`, ...result };
