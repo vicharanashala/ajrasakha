@@ -40,8 +40,8 @@ export default defineConfig({
     hookTimeout: 30000,
     env: {
       VAPID_EMAIL: 'test@ajrasakha.org',
-      VAPID_PUBLIC_KEY: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDZKrxZJjS5RasfzsBIgahTQnpzkspbvTfeVN3OsU',
-      VAPID_PRIVATE_KEY: 'dummy_private_key_dummy_private_key_dummy_priv',
+      VAPID_PUBLIC_KEY: 'BBZ0qLvxnC0V0fodCybCJtA4eDPkZk_iwv2PpS6ATk3N0Ns1mP0aaB4r1Ec8Yp_-w6NB5tU1Uub3SFZ6DGHG4go',
+      VAPID_PRIVATE_KEY: 'RMR0gHgeP_P67LM04Er6M2neHOSkM_28zKamqtVQYGI',
       PLIVO_AUTH_ID: 'MAMAYYYYYYYYYYYYYYYY',
       PLIVO_AUTH_TOKEN: 'dummy_plivo_auth_token_for_tests',
       NODE_ENV: 'test',

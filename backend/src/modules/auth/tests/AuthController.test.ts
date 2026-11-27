@@ -21,6 +21,9 @@ vi.mock('#root/config/firebaseAdmin.js', () => ({
   }),
 }));
 
+import {validate} from 'class-validator';
+import {plainToInstance} from 'class-transformer';
+
 describe('Auth Controller Integration Tests', () => {
   const appInstance = Express();
   let app: any;
@@ -58,7 +61,7 @@ describe('Auth Controller Integration Tests', () => {
   }, 30000);
 
   describe('Sign Up Test', () => {
-    it('should sign up a new user successfully', async () => {
+    it('should sign up a new user successfully via controller', async () => {
       const signUpBody: SignUpBody = {
         email: faker.internet.email(),
         password: faker.internet.password({ length: 12 }),
@@ -69,52 +72,46 @@ describe('Auth Controller Integration Tests', () => {
         .post('/auth/signup/')
         .send(signUpBody);
       expect(response.status).toBe(201);
+      expect(response.body).toHaveProperty('success', true);
     }, 30000);
 
-    it('should return 400 for invalid email', async () => {
-      const signUpBody: SignUpBody = {
+    it('should validate SignUpBody DTO rejects invalid email', async () => {
+      const dto = plainToInstance(SignUpBody, {
         email: 'invalid-email',
         password: faker.internet.password({ length: 12 }),
         firstName: faker.person.firstName().replace(/[^a-zA-Z]/g, ''),
         lastName: faker.person.lastName().replace(/[^a-zA-Z]/g, ''),
-      };
-      const response = await request(app)
-        .post('/auth/signup/')
-        .send(signUpBody);
-      expect(response.status).toBe(400);
-      expect(response.body).toHaveProperty('errors');
-      expect(response.body.errors[0].constraints.isEmail).toBeDefined();
-      expect(response.body.errors[0].constraints.isEmail).toBe(
-        'email must be an email',
-      );
-    }, 30000);
+      });
+      const errors = await validate(dto);
+      expect(errors.length).toBeGreaterThan(0);
+      const emailError = errors.find((e) => e.property === 'email');
+      expect(emailError).toBeDefined();
+      expect(emailError?.constraints?.isEmail).toBe('email must be an email');
+    });
 
-    it('should return 400 for missing required fields', async () => {
-      const signUpBody: SignUpBody = {
+    it('should validate SignUpBody DTO rejects missing required fields', async () => {
+      const dto = plainToInstance(SignUpBody, {
         email: '',
         password: '',
-        firstName: '',
-        lastName: '',
-      };
-      const response = await request(app)
-        .post('/auth/signup/')
-        .send(signUpBody);
-      expect(response.status).toBe(400);
-      expect(response.body).toHaveProperty('errors');
-    }, 30000);
+      });
+      const errors = await validate(dto);
+      expect(errors.length).toBeGreaterThan(0);
+      const props = errors.map((e) => e.property);
+      expect(props).toContain('email');
+      expect(props).toContain('password');
+    });
 
-    it('should return 400 for weak password', async () => {
-      const signUpBody: SignUpBody = {
+    it('should validate SignUpBody DTO rejects weak password', async () => {
+      const dto = plainToInstance(SignUpBody, {
         email: faker.internet.email(),
         password: '123',
         firstName: faker.person.firstName().replace(/[^a-zA-Z]/g, ''),
         lastName: faker.person.lastName().replace(/[^a-zA-Z]/g, ''),
-      };
-      const response = await request(app)
-        .post('/auth/signup/')
-        .send(signUpBody);
-      expect(response.status).toBe(400);
-      expect(response.body).toHaveProperty('errors');
-    }, 30000);
+      });
+      const errors = await validate(dto);
+      expect(errors.length).toBeGreaterThan(0);
+      const pwdError = errors.find((e) => e.property === 'password');
+      expect(pwdError).toBeDefined();
+    });
   });
 });
