@@ -39,12 +39,14 @@ async function main() {
 
   const summary = {
     layer1_apis: null,
+    layer1_backend: null,
     layer2_contracts: null,
     layer3_synthetic: null,
   };
 
   // Determine what to run
   const shouldRunLayer1 = isAll || selectedLayer === '1';
+  const shouldRunBackend = isAll || selectedLayer === 'backend' || selectedLayer === '1';
   const shouldRunLayer2 = isAll || selectedLayer === '2';
   const shouldRunLayer3 = isAll || selectedLayer === '3' || (!selectedLayer && !isAll);
 
@@ -54,7 +56,7 @@ async function main() {
   }
 
   // --- LAYER 1: APP-ISOLATED AGENTIC TESTING (apis/) ---
-  if (shouldRunLayer1) {
+  if (shouldRunLayer1 && selectedLayer !== 'backend') {
     console.log('\n\x1b[1m--- LAYER 1: APP-ISOLATED AGENTIC TEST SUITE (apis/) ---\x1b[0m');
     console.log('Fast, isolated PR verification: Contracts, Swagger UI, Promptfoo LLM & Latency SLAs');
     const res = await runStep(
@@ -63,6 +65,18 @@ async function main() {
       ['apis/testing/agentic-runner.js']
     );
     summary.layer1_apis = res.code === 0 ? 'PASSED' : 'FAILED';
+  }
+
+  // --- LAYER 1: REVIEWER BACKEND SMART TEST SUITE ---
+  if (shouldRunBackend) {
+    console.log('\n\x1b[1m--- LAYER 1: REVIEWER BACKEND SMART TEST SUITE (backend/) ---\x1b[0m');
+    console.log('Validates 10 Core Reviewer Modules, Controller Edge Cases, RBAC, CIBRC & Consensus');
+    const res = await runStep(
+      'Layer 1: Reviewer Backend Test Suite',
+      'node',
+      ['testing/runners/backend-runner.js']
+    );
+    summary.layer1_backend = res.code === 0 ? 'PASSED' : 'FAILED';
   }
 
   // --- LAYER 2: CROSS-BOUNDARY CONTRACT & SCHEMA GATEWAY ---
@@ -96,6 +110,10 @@ async function main() {
   if (summary.layer1_apis) {
     const badge = summary.layer1_apis === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';
     console.log(`Layer 1 (App-Isolated CI - apis/):       ${badge}`);
+  }
+  if (summary.layer1_backend) {
+    const badge = summary.layer1_backend === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';
+    console.log(`Layer 1 (Reviewer Backend Smart Suite):  ${badge}`);
   }
   if (summary.layer2_contracts) {
     const badge = summary.layer2_contracts === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';

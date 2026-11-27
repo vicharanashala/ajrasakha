@@ -10,7 +10,7 @@
     "test:all": "node testing/orchestrator.js --all",
     "test:apis": "npm --prefix apis/testing run test:agentic",
     "test:layer1:apis": "npm --prefix apis/testing run test:agentic",
-    "test:layer1:backend": "npm --prefix backend run build",
+    "test:layer1:backend": "node testing/runners/backend-runner.js",
     "test:layer1:frontend": "npm --prefix frontend run build",
     "test:layer1:ai": "pytest ai/ajrasakha/agents/tests",
     "test:layer1:mcp": "python -m unittest discover -s mcp -p \"*.py\"",

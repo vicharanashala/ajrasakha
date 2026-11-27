@@ -50,6 +50,7 @@ describe('draftFromLibrary over HTTP', () => {
       crop: 'Banana',
       sources: [{url: 'https://workdrive.zoho.in/file/abc123', name: 'Banana POP'}],
       domain: 'Horticulture',
+      state: null,
     });
   });
 

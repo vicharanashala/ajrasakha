@@ -7,6 +7,7 @@ import {InversifyAdapter} from '#root/inversify-adapter.js';
 import {describe, it, expect, beforeAll, vi} from 'vitest';
 import {HttpErrorHandler} from '#shared/index.js';
 import {GLOBAL_TYPES} from '#root/types.js';
+import {AUDIT_TRAILS_TYPES} from '#root/modules/auditTrails/types.js';
 import {ICrop} from '#root/shared/interfaces/models.js';
 import {CropController} from '../controllers/CropController.js';
 
@@ -51,6 +52,9 @@ describe('CropController', () => {
     const container = new Container();
     container.bind(CropController).toSelf().inSingletonScope();
     container.bind(GLOBAL_TYPES.CropService).toConstantValue(mockCropService);
+    container.bind(AUDIT_TRAILS_TYPES.AuditTrailsService).toConstantValue({
+      createAuditTrail: vi.fn().mockResolvedValue({ _id: 'audit_crop_01' }),
+    });
     container.bind(HttpErrorHandler).toSelf().inSingletonScope();
 
     useContainer(new InversifyAdapter(container));

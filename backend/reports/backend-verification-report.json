@@ -1,0 +1,1266 @@
+{
+  "generatedAt": "2026-11-26T12:28:59.146Z",
+  "totalModules": 18,
+  "passedModules": 18,
+  "failedModules": 0,
+  "typecheckStatus": "PASS",
+  "numTotalTestSuites": 192,
+  "numPassedTestSuites": 192,
+  "numFailedTestSuites": 0,
+  "numTotalTests": 319,
+  "numPassedTests": 319,
+  "numFailedTests": 0,
+  "passRate": 100,
+  "durationMs": 1773.90380859375,
+  "modules": [
+    {
+      "module": "question",
+      "name": "Question Ingestion & Single-Ownership Queue",
+      "description": "Question Ingestion, Single-Ownership Allocation & Reallocation, HITL ACC Agent, Review Workflows, PAE Validation & Bulk Delete",
+      "status": "PASS",
+      "controllersFound": 8,
+      "controllersExpected": 8,
+      "controllersRatio": "8/8",
+      "totalTests": 118,
+      "passedTests": 118,
+      "failedTests": 0,
+      "edgeCasesCovered": 15,
+      "scenariosCovered": 49
+    },
+    {
+      "module": "answer",
+      "name": "Multi-Round Consensus Peer Review",
+      "description": "Multi-Round Consensus Peer Review (3-Approval Rule), Reroute Reviews, Edit Final Answers, Push to GDB & Reviewer Audit Trails",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 62,
+      "passedTests": 62,
+      "failedTests": 0,
+      "edgeCasesCovered": 5,
+      "scenariosCovered": 8
+    },
+    {
+      "module": "chemical",
+      "name": "CIBRC Banned Chemicals Registry & Safe Directives",
+      "description": "CIBRC Banned Chemicals Master, Safe Alternative Directives, RBAC Write Gate (Admin/Mod Only) & Chemical Lookups",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 10,
+      "passedTests": 10,
+      "failedTests": 0,
+      "edgeCasesCovered": 5,
+      "scenariosCovered": 5
+    },
+    {
+      "module": "crop",
+      "name": "Crop Master Taxonomy & Multilingual Mapping",
+      "description": "15 Crop Taxonomy Master, Multilingual Aliases (Hindi, Kannada, Telugu, Marathi, Tamil) & Stage Mapping",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 25,
+      "passedTests": 25,
+      "failedTests": 0,
+      "edgeCasesCovered": 0,
+      "scenariosCovered": 0
+    },
+    {
+      "module": "auth",
+      "name": "Firebase Authentication & RBAC Guard",
+      "description": "Firebase Authentication, RBAC Permissions Guard, Session Tokens & Email/Password Sanitization",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 12,
+      "passedTests": 12,
+      "failedTests": 0,
+      "edgeCasesCovered": 0,
+      "scenariosCovered": 0
+    },
+    {
+      "module": "user",
+      "name": "11 System Roles Hierarchy & Privilege Safeguards",
+      "description": "11 System Roles Hierarchy, Admin Privilege Boundaries (Admin cannot edit Admin), District Scopes & Tester Blockade",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 63,
+      "passedTests": 63,
+      "failedTests": 0,
+      "edgeCasesCovered": 6,
+      "scenariosCovered": 4
+    },
+    {
+      "module": "gdbCleaning",
+      "name": "Golden Dataset Draft Staging & Sanitation",
+      "description": "Golden Dataset Draft Staging, Sanitation, Deduplication, Library Validation & Automated Commits",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 59,
+      "passedTests": 59,
+      "failedTests": 0,
+      "edgeCasesCovered": 0,
+      "scenariosCovered": 0
+    },
+    {
+      "module": "notification",
+      "name": "Time-Bound Push Notifications & Retention",
+      "description": "Time-Bound Push Notifications, Escalations, Retention Policies (1m, 1w, 2w, 3d, never) & Bulk Dispatches",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 6,
+      "passedTests": 6,
+      "failedTests": 0,
+      "edgeCasesCovered": 0,
+      "scenariosCovered": 6
+    },
+    {
+      "module": "dashboard",
+      "name": "Workload Metrics & Public Dashboard Controls",
+      "description": "Author Desk Workload Metrics, Saturated Crop Aggregation, SLA Breach Timers & Admin-Gated Item Controls",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 14,
+      "passedTests": 14,
+      "failedTests": 0,
+      "edgeCasesCovered": 3,
+      "scenariosCovered": 4
+    },
+    {
+      "module": "plivo",
+      "name": "Voice Telephony Call Streaming & Inbound Routing",
+      "description": "Voice Telephony Call Streaming, Inbound Call Webhooks, Dynamic Agent Allocation & Fallback Audio Streams",
+      "status": "PASS",
+      "controllersFound": 2,
+      "controllersExpected": 2,
+      "controllersRatio": "2/2",
+      "totalTests": 3,
+      "passedTests": 3,
+      "failedTests": 0,
+      "edgeCasesCovered": 2,
+      "scenariosCovered": 1
+    },
+    {
+      "module": "auditTrails",
+      "name": "Reviewer & Moderator Audit Logging",
+      "description": "Full Audit Trail Ledger, Category/Action Filtering, State Before/After Snapshots & RBAC Visibility Controls",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 39,
+      "passedTests": 39,
+      "failedTests": 0,
+      "edgeCasesCovered": 1,
+      "scenariosCovered": 1
+    },
+    {
+      "module": "comment",
+      "name": "Peer Collaboration & Answer Annotations",
+      "description": "Expert Review Comments, Discussion Threads, QA Annotations & Multi-Peer Feedback Loops",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 3,
+      "passedTests": 3,
+      "failedTests": 0,
+      "edgeCasesCovered": 1,
+      "scenariosCovered": 2
+    },
+    {
+      "module": "context",
+      "name": "Speech-to-Text Transcript Context Extraction",
+      "description": "Audio Transcript Ingestion, Multipart Audio Storage & Telephony Context Mappings",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 5,
+      "passedTests": 5,
+      "failedTests": 0,
+      "edgeCasesCovered": 1,
+      "scenariosCovered": 1
+    },
+    {
+      "module": "reroute",
+      "name": "Cross-Domain Expert Re-Routing Engine",
+      "description": "Specialty Reassignment, Cross-Discipline Question Transfer & Re-Route Review Validation",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 4,
+      "passedTests": 4,
+      "failedTests": 0,
+      "edgeCasesCovered": 1,
+      "scenariosCovered": 1
+    },
+    {
+      "module": "performance",
+      "name": "Reviewer Leaderboards & SLA Heatmaps",
+      "description": "Accuracy Scoring, Turn-Around-Time (TAT) Trends, Diurnal Reviewer Activity & Workload Health",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 2,
+      "passedTests": 2,
+      "failedTests": 0,
+      "edgeCasesCovered": 0,
+      "scenariosCovered": 2
+    },
+    {
+      "module": "organization",
+      "name": "KVK & Agricultural University Directory",
+      "description": "Multi-Tenant KVK Registry, University Directory, Bulk Import Validation & Hierarchical Scopes",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 2,
+      "passedTests": 2,
+      "failedTests": 0,
+      "edgeCasesCovered": 1,
+      "scenariosCovered": 1
+    },
+    {
+      "module": "lgd",
+      "name": "LGD Geospatial Directory & State Aliases",
+      "description": "Official Local Government Directory Hierarchy, Multilingual State/District Aliases & KVK Directory Sync",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 24,
+      "passedTests": 24,
+      "failedTests": 0,
+      "edgeCasesCovered": 5,
+      "scenariosCovered": 11
+    },
+    {
+      "module": "pop",
+      "name": "Package of Practices (PoP) Source References",
+      "description": "PoP Guideline Document Mapping, Release Year Tracking & University Agronomic Standards",
+      "status": "PASS",
+      "controllersFound": 1,
+      "controllersExpected": 1,
+      "controllersRatio": "1/1",
+      "totalTests": 8,
+      "passedTests": 8,
+      "failedTests": 0,
+      "edgeCasesCovered": 1,
+      "scenariosCovered": 2
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "SC-AUDIT-001",
+      "description": "Admin retrieves all system-wide audit trails",
+      "status": "PASS",
+      "suite": "AuditTrailsController.test.ts",
+      "duration": 6.764900000000125
+    },
+    {
+      "id": "SC-ANS-001",
+      "description": "Expert submits new answer successfully and creates ANSWER_CREATED audit log",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 13.538799999999355
+    },
+    {
+      "id": "SC-ANS-002",
+      "description": "Records standard peer review and logs REVIEW_ANSWER audit trail",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 1.9885999999996784
+    },
+    {
+      "id": "SC-ANS-003",
+      "description": "Dispatches reroute review when review type is reroute",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 1.354099999999562
+    },
+    {
+      "id": "SC-ANS-004",
+      "description": "Standard approval logs APPROVE_ANSWER with before/after diff",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 2.0466999999998734
+    },
+    {
+      "id": "SC-ANS-005",
+      "description": "Moderator approves LLM answer and logs APPROVE_LLM_ANSWER",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 2.240500000000793
+    },
+    {
+      "id": "SC-ANS-006",
+      "description": "fetchAiInitialAnswer routes through service proxy",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 1.2228000000004613
+    },
+    {
+      "id": "SC-ANS-007",
+      "description": "getUnAnsweredQuestions parses date range boundaries to end-of-day",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 5.39679999999953
+    },
+    {
+      "id": "SC-ANS-008",
+      "description": "getfinalAnswerQuestions resolves default \"all\" filters",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 0.9234999999998763
+    },
+    {
+      "id": "SC-CHEM-001",
+      "description": "getAllChemicals returns paginated list with filter criteria",
+      "status": "PASS",
+      "suite": "ChemicalController.test.ts",
+      "duration": 6.338700000000017
+    },
+    {
+      "id": "SC-CHEM-002",
+      "description": "getChemicalById returns chemical when ID exists",
+      "status": "PASS",
+      "suite": "ChemicalController.test.ts",
+      "duration": 0.7480000000000473
+    },
+    {
+      "id": "SC-CHEM-003",
+      "description": "Admin successfully creates banned chemical record",
+      "status": "PASS",
+      "suite": "ChemicalController.test.ts",
+      "duration": 1.233199999999897
+    },
+    {
+      "id": "SC-CHEM-004",
+      "description": "Moderator successfully creates chemical entry",
+      "status": "PASS",
+      "suite": "ChemicalController.test.ts",
+      "duration": 0.6851000000001477
+    },
+    {
+      "id": "SC-CHEM-005",
+      "description": "Admin successfully deletes chemical entry",
+      "status": "PASS",
+      "suite": "ChemicalController.test.ts",
+      "duration": 0.7192999999999756
+    },
+    {
+      "id": "SC-COMM-001",
+      "description": "getComments returns paginated comments for an answer",
+      "status": "PASS",
+      "suite": "CommentController.test.ts",
+      "duration": 15.683799999999792
+    },
+    {
+      "id": "SC-COMM-002",
+      "description": "Expert adds comment and creates COMMENT_CREATED audit trail",
+      "status": "PASS",
+      "suite": "CommentController.test.ts",
+      "duration": 4.308799999999792
+    },
+    {
+      "id": "SC-CTX-001",
+      "description": "addContext creates context document from audio transcript",
+      "status": "PASS",
+      "suite": "ContextController.test.ts",
+      "duration": 7.081000000000131
+    },
+    {
+      "id": "SC-LGD-001",
+      "description": "getStates returns official LGD state master list",
+      "status": "PASS",
+      "suite": "LocationController.test.ts",
+      "duration": 5.873899999999594
+    },
+    {
+      "id": "SC-LGD-002",
+      "description": "Admin updates state aliases successfully",
+      "status": "PASS",
+      "suite": "LocationController.test.ts",
+      "duration": 3.8250000000007276
+    },
+    {
+      "id": "SC-DASH-001",
+      "description": "getSaturatedCrops returns crop groups without auth",
+      "status": "PASS",
+      "suite": "PublicDashboardController.test.ts",
+      "duration": 4.8922999999999774
+    },
+    {
+      "id": "SC-DASH-002",
+      "description": "getActiveUsers exposes only public-facing safe profile fields",
+      "status": "PASS",
+      "suite": "PublicDashboardController.test.ts",
+      "duration": 1.5147999999999229
+    },
+    {
+      "id": "SC-DASH-003",
+      "description": "getItems lists all public dashboard configurations",
+      "status": "PASS",
+      "suite": "PublicDashboardController.test.ts",
+      "duration": 0.7294999999999163
+    },
+    {
+      "id": "SC-DASH-004",
+      "description": "Admin adds dashboard configuration item",
+      "status": "PASS",
+      "suite": "PublicDashboardController.test.ts",
+      "duration": 1.6165000000000873
+    },
+    {
+      "id": "SC-NOTIF-001",
+      "description": "Successfully creates user notification with entity metadata",
+      "status": "PASS",
+      "suite": "NotificationController.test.ts",
+      "duration": 5.8784999999998035
+    },
+    {
+      "id": "SC-NOTIF-002",
+      "description": "getNotifications returns paginated results scoped to user role",
+      "status": "PASS",
+      "suite": "NotificationController.test.ts",
+      "duration": 2.062800000000607
+    },
+    {
+      "id": "SC-NOTIF-003",
+      "description": "Admin inspects target user notifications",
+      "status": "PASS",
+      "suite": "NotificationController.test.ts",
+      "duration": 1.240099999999984
+    },
+    {
+      "id": "SC-NOTIF-004",
+      "description": "sendUserNotification dispatches alert to individual user",
+      "status": "PASS",
+      "suite": "NotificationController.test.ts",
+      "duration": 1.6423000000004322
+    },
+    {
+      "id": "SC-NOTIF-005",
+      "description": "sendBulkUserNotifications broadcasts alerts to multiple users",
+      "status": "PASS",
+      "suite": "NotificationController.test.ts",
+      "duration": 1.0533999999997832
+    },
+    {
+      "id": "SC-NOTIF-006",
+      "description": "deleteNotification removes notification document",
+      "status": "PASS",
+      "suite": "NotificationController.test.ts",
+      "duration": 0.8351999999995314
+    },
+    {
+      "id": "SC-ORG-001",
+      "description": "search returns paginated organizations matching type",
+      "status": "PASS",
+      "suite": "OrganizationController.test.ts",
+      "duration": 5.2956000000001495
+    },
+    {
+      "id": "SC-PERF-001",
+      "description": "getDashboard returns reviewer performance breakdown",
+      "status": "PASS",
+      "suite": "PerformanceController.test.ts",
+      "duration": 6.458100000000059
+    },
+    {
+      "id": "SC-PERF-002",
+      "description": "getReviewerHeatMap returns diurnal reviewer activity heatmap",
+      "status": "PASS",
+      "suite": "PerformanceController.test.ts",
+      "duration": 0.748600000000124
+    },
+    {
+      "id": "SC-POP-001",
+      "description": "lookup returns PoP document reference matching shareable link",
+      "status": "PASS",
+      "suite": "PopController.test.ts",
+      "duration": 4.183899999999994
+    },
+    {
+      "id": "SC-POP-002",
+      "description": "updateMissingFields updates year of release on reference document",
+      "status": "PASS",
+      "suite": "PopController.test.ts",
+      "duration": 0.9148999999999887
+    },
+    {
+      "id": "SC-PLIVO-001",
+      "description": "Dispatches inbound call, allocates available agent, and sets XML response",
+      "status": "PASS",
+      "suite": "PlivoController.test.ts",
+      "duration": 20.964699999999993
+    },
+    {
+      "id": "SC-AI-001",
+      "description": "getChatbotDetails retrieves bot telemetry for question",
+      "status": "PASS",
+      "suite": "QuestionAiController.test.ts",
+      "duration": 12.04280000000017
+    },
+    {
+      "id": "SC-AI-002",
+      "description": "manualCheckDuplicate detects semantic duplicates against Golden DB",
+      "status": "PASS",
+      "suite": "QuestionAiController.test.ts",
+      "duration": 1.7287999999998647
+    },
+    {
+      "id": "SC-AI-003",
+      "description": "holdQuestion flags question as on-hold with reason and audit log",
+      "status": "PASS",
+      "suite": "QuestionAiController.test.ts",
+      "duration": 6.151600000000144
+    },
+    {
+      "id": "SC-AI-004",
+      "description": "generateAiInitialAnswer generates draft using LLM proxy",
+      "status": "PASS",
+      "suite": "QuestionAiController.test.ts",
+      "duration": 1.9528999999993175
+    },
+    {
+      "id": "SC-AI-005",
+      "description": "approveInitialAnswer approves draft and logs APPROVE_AI_INITIAL_ANSWER audit",
+      "status": "PASS",
+      "suite": "QuestionAiController.test.ts",
+      "duration": 2.3533000000006723
+    },
+    {
+      "id": "SC-ALLOC-001",
+      "description": "getQueueDetails returns workload counts across queues",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 7.663900000000467
+    },
+    {
+      "id": "SC-ALLOC-002",
+      "description": "getRoleDashboard returns aggregated reviewer metrics",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 1.6679999999996653
+    },
+    {
+      "id": "SC-ALLOC-003",
+      "description": "toggleAutoAllocate toggles question queue automation",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 3.548800000000483
+    },
+    {
+      "id": "SC-ALLOC-004",
+      "description": "toggleRoleAllocation updates role queue auto-allocation",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 3.037999999999556
+    },
+    {
+      "id": "SC-ALLOC-005",
+      "description": "allocateExperts assigns 3-level peer review experts with audit trail",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 7.514599999999518
+    },
+    {
+      "id": "SC-ALLOC-006",
+      "description": "replaceQueueExpert replaces an expert at a specific review level",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 1.6279999999997017
+    },
+    {
+      "id": "SC-ALLOC-007",
+      "description": "reAllocateLessWorkload rebalances questions across available experts",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 3.360200000000077
+    },
+    {
+      "id": "SC-ALLOC-008",
+      "description": "changeModerator transfers queue ownership and records audit log",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 4.913000000000466
+    },
+    {
+      "id": "SC-ALLOC-009",
+      "description": "removeModerator detaches moderator from question queue",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 2.0237999999999374
+    },
+    {
+      "id": "SC-Q-001",
+      "description": "getQuestionStatusSummary returns status breakdown summary",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 7.7946999999985565
+    },
+    {
+      "id": "SC-Q-002",
+      "description": "getByContextId retrieves questions mapped to context",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 3.630199999999604
+    },
+    {
+      "id": "SC-Q-004",
+      "description": "getAllocatedQuestions permits Admin to inspect target user queues",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 3.1237999999975727
+    },
+    {
+      "id": "SC-Q-005",
+      "description": "checkStatus accepts valid array of IDs and returns status map",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 1.4134999999987485
+    },
+    {
+      "id": "SC-Q-006",
+      "description": "outreachQuestions records audit trail on successful mail dispatch",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 6.388299999998708
+    },
+    {
+      "id": "SC-Q-007",
+      "description": "bulkDeleteQuestions successfully performs deletion with before/after audit log",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 1.451600000000326
+    },
+    {
+      "id": "SC-Q-008",
+      "description": "getQuestionFull returns full question data when found",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 0.8202000000019325
+    },
+    {
+      "id": "SC-Q-009",
+      "description": "checkSubmissionExists returns boolean flag",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 2.1130000000011933
+    },
+    {
+      "id": "SC-Q-010",
+      "description": "QuestionIngestionController handles ingestion and thread creation",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 3.043599999997241
+    },
+    {
+      "id": "SC-Q-011",
+      "description": "QuestionAllocationController exposes queue balance & reallocation methods",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 1.2343000000000757
+    },
+    {
+      "id": "SC-Q-012",
+      "description": "QuestionFeedbackController exposes feedback lifecycle",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 1.7142000000021653
+    },
+    {
+      "id": "SC-Q-013",
+      "description": "QuestionPaeValidationController exposes PAE review pipelines",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 1.3622999999970489
+    },
+    {
+      "id": "SC-Q-014",
+      "description": "QuestionAiController exposes AI draft generation and initial approval",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 2.0561000000016065
+    },
+    {
+      "id": "SC-Q-015",
+      "description": "QuestionReportController exposes TAT and duplicate report downloads",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 1.6265999999995984
+    },
+    {
+      "id": "SC-Q-016",
+      "description": "QuestionMaintenanceController exposes migration and overlap checkers",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 1.5555999999996857
+    },
+    {
+      "id": "SC-Q-017",
+      "description": "Verifies all question controllers registered in coreModuleControllers",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 3.941100000000006
+    },
+    {
+      "id": "SC-INGEST-001",
+      "description": "Farmer submits valid question and receives generated question ID",
+      "status": "PASS",
+      "suite": "QuestionIngestionController.test.ts",
+      "duration": 13.373499999999694
+    },
+    {
+      "id": "SC-INGEST-002",
+      "description": "createAccAgentThread initializes new human-in-the-loop thread",
+      "status": "PASS",
+      "suite": "QuestionIngestionController.test.ts",
+      "duration": 0.5529999999998836
+    },
+    {
+      "id": "SC-INGEST-003",
+      "description": "extractAccAgentData pulls structured agronomic parameters",
+      "status": "PASS",
+      "suite": "QuestionIngestionController.test.ts",
+      "duration": 0.7166999999999462
+    },
+    {
+      "id": "SC-INGEST-004",
+      "description": "resumeAccAgentAndGetAnswer resumes thread and returns verified answer",
+      "status": "PASS",
+      "suite": "QuestionIngestionController.test.ts",
+      "duration": 1.0783000000001266
+    },
+    {
+      "id": "SC-INGEST-005",
+      "description": "getQuestionFromCallContext retrieves audio and transcript",
+      "status": "PASS",
+      "suite": "QuestionIngestionController.test.ts",
+      "duration": 1.112199999999575
+    },
+    {
+      "id": "SC-INGEST-006",
+      "description": "getCallSummary returns structured executive summary",
+      "status": "PASS",
+      "suite": "QuestionIngestionController.test.ts",
+      "duration": 1.9317999999993845
+    },
+    {
+      "id": "SC-MAINT-001",
+      "description": "getClosedAnswerMismatch verifies zero orphaned closed questions",
+      "status": "PASS",
+      "suite": "QuestionMaintenanceController.test.ts",
+      "duration": 4.3288000000002285
+    },
+    {
+      "id": "SC-MAINT-002",
+      "description": "setNormalizedDomains triggers taxonomy backfill",
+      "status": "PASS",
+      "suite": "QuestionMaintenanceController.test.ts",
+      "duration": 0.803899999999885
+    },
+    {
+      "id": "SC-MAINT-003",
+      "description": "backfillClosedModeratorIds heals missing moderator IDs",
+      "status": "PASS",
+      "suite": "QuestionMaintenanceController.test.ts",
+      "duration": 0.6282000000001062
+    },
+    {
+      "id": "SC-MAINT-004",
+      "description": "checkOverlaps audits queue overlap between reviewers",
+      "status": "PASS",
+      "suite": "QuestionMaintenanceController.test.ts",
+      "duration": 1.1437999999998283
+    },
+    {
+      "id": "SC-MAINT-005",
+      "description": "migrateFirebaseUsers migrates auth accounts cleanly",
+      "status": "PASS",
+      "suite": "QuestionMaintenanceController.test.ts",
+      "duration": 1.1085000000002765
+    },
+    {
+      "id": "SC-PAE-001",
+      "description": "getPaeValidationAssignedQuestions returns questions pending PAE review",
+      "status": "PASS",
+      "suite": "QuestionPaeValidationController.test.ts",
+      "duration": 14.973799999999756
+    },
+    {
+      "id": "SC-PAE-002",
+      "description": "getPaeValidationQueueDetails returns queue latency metrics",
+      "status": "PASS",
+      "suite": "QuestionPaeValidationController.test.ts",
+      "duration": 4.095599999999649
+    },
+    {
+      "id": "SC-PAE-003",
+      "description": "PAE expert approves question and writes PAE_VALIDATION_PROCESSED audit log",
+      "status": "PASS",
+      "suite": "QuestionPaeValidationController.test.ts",
+      "duration": 1.0162000000000262
+    },
+    {
+      "id": "SC-PAE-004",
+      "description": "assignPaeValidationReviewer manually assigns specialist",
+      "status": "PASS",
+      "suite": "QuestionPaeValidationController.test.ts",
+      "duration": 1.4978000000000975
+    },
+    {
+      "id": "SC-PAE-005",
+      "description": "removePaeValidationReviewer removes specialist from question",
+      "status": "PASS",
+      "suite": "QuestionPaeValidationController.test.ts",
+      "duration": 1.3860999999997148
+    },
+    {
+      "id": "SC-REP-001",
+      "description": "downloadQuestionReport streams question database Excel buffer",
+      "status": "PASS",
+      "suite": "QuestionReportController.test.ts",
+      "duration": 7.8596
+    },
+    {
+      "id": "SC-REP-002",
+      "description": "downloadTatReport exports SLA turnaround time metrics",
+      "status": "PASS",
+      "suite": "QuestionReportController.test.ts",
+      "duration": 1.8707999999999174
+    },
+    {
+      "id": "SC-REP-003",
+      "description": "downloadDuplicateReport exports duplicate cluster analysis",
+      "status": "PASS",
+      "suite": "QuestionReportController.test.ts",
+      "duration": 1.4289000000001124
+    },
+    {
+      "id": "SC-ROUTE-001",
+      "description": "allocateReRouteExperts transfers question to alternate domain specialist",
+      "status": "PASS",
+      "suite": "ReRouteController.test.ts",
+      "duration": 6.517299999999523
+    },
+    {
+      "id": "SC-USR-001",
+      "description": "getUserById (/me) returns current authenticated user profile",
+      "status": "PASS",
+      "suite": "UserController.test.ts",
+      "duration": 6.199200000000019
+    },
+    {
+      "id": "SC-USR-002",
+      "description": "getUserReviewLevel retrieves review metrics and accuracy score",
+      "status": "PASS",
+      "suite": "UserController.test.ts",
+      "duration": 1.0950999999995474
+    },
+    {
+      "id": "SC-USR-003",
+      "description": "Admin edits user and writes EDIT_USER audit trail with before/after changes",
+      "status": "PASS",
+      "suite": "UserController.test.ts",
+      "duration": 5.109599999999773
+    },
+    {
+      "id": "SC-USR-004",
+      "description": "getAllUsers handles pagination and multi-filter criteria",
+      "status": "PASS",
+      "suite": "UserController.test.ts",
+      "duration": 5.553899999999885
+    }
+  ],
+  "edgeCases": [
+    {
+      "id": "SC-AUDIT-002 [EDGE CASE]",
+      "description": "SC-AUDIT-002 : Non-admin moderator is restricted to their own audit logs",
+      "status": "PASS",
+      "suite": "AuditTrailsController.test.ts",
+      "duration": 0.889100000000326
+    },
+    {
+      "id": "EC-ANS-001 [EDGE CASE]",
+      "description": "EC-ANS-001 : addAnswer blocks tester accounts via verifyNotTester",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 16.66480000000047
+    },
+    {
+      "id": "EC-ANS-002 [EDGE CASE]",
+      "description": "EC-ANS-002 : addAnswer records FAILED audit log and throws BadRequestError on service failure",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 4.877999999999702
+    },
+    {
+      "id": "EC-ANS-003 [EDGE CASE]",
+      "description": "EC-ANS-003 : reviewAnswer rejects tester user submissions",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 1.5604999999995925
+    },
+    {
+      "id": "EC-ANS-004 [EDGE CASE]",
+      "description": "EC-ANS-004 : Editing finalized answer on closed question switches audit action to EDIT_FINAL_ANSWER",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 1.5248000000001412
+    },
+    {
+      "id": "EC-ANS-005 [EDGE CASE]",
+      "description": "EC-ANS-005 : Approving duplicate question switches audit action to PUSH_TO_GDB",
+      "status": "PASS",
+      "suite": "AnswerController.test.ts",
+      "duration": 1.6521999999995387
+    },
+    {
+      "id": "EC-CHEM-001 [EDGE CASE]",
+      "description": "EC-CHEM-001 : getChemicalById throws NotFoundError (404) for unknown ID",
+      "status": "PASS",
+      "suite": "ChemicalController.test.ts",
+      "duration": 9.382499999999936
+    },
+    {
+      "id": "EC-CHEM-002 [EDGE CASE]",
+      "description": "EC-CHEM-002 : Non-privileged user (reviewer) blocked with ForbiddenError (403)",
+      "status": "PASS",
+      "suite": "ChemicalController.test.ts",
+      "duration": 5.001800000000003
+    },
+    {
+      "id": "EC-CHEM-003 [EDGE CASE]",
+      "description": "EC-CHEM-003 : Non-privileged user cannot update chemicals",
+      "status": "PASS",
+      "suite": "ChemicalController.test.ts",
+      "duration": 1.015500000000202
+    },
+    {
+      "id": "EC-CHEM-004 [EDGE CASE]",
+      "description": "EC-CHEM-004 : updateChemical throws NotFoundError if target chemical does not exist",
+      "status": "PASS",
+      "suite": "ChemicalController.test.ts",
+      "duration": 1.0575999999998658
+    },
+    {
+      "id": "EC-CHEM-005 [EDGE CASE]",
+      "description": "EC-CHEM-005 : Non-privileged user cannot delete chemicals",
+      "status": "PASS",
+      "suite": "ChemicalController.test.ts",
+      "duration": 1.1997999999998683
+    },
+    {
+      "id": "EC-COMM-001 [EDGE CASE]",
+      "description": "EC-COMM-001 : addComment blocks tester users via verifyNotTester",
+      "status": "PASS",
+      "suite": "CommentController.test.ts",
+      "duration": 44.767399999999725
+    },
+    {
+      "id": "EC-CTX-001 [EDGE CASE]",
+      "description": "EC-CTX-001 : addContext blocks tester users via verifyNotTester",
+      "status": "PASS",
+      "suite": "ContextController.test.ts",
+      "duration": 20.003700000000208
+    },
+    {
+      "id": "EC-LGD-001 [EDGE CASE]",
+      "description": "EC-LGD-001 : Non-privileged user blocked from updating state aliases with ForbiddenError",
+      "status": "PASS",
+      "suite": "LocationController.test.ts",
+      "duration": 12.222099999999955
+    },
+    {
+      "id": "EC-LGD-002 [EDGE CASE]",
+      "description": "EC-LGD-002 : updateStateAliases rejects non-array aliases with BadRequestError",
+      "status": "PASS",
+      "suite": "LocationController.test.ts",
+      "duration": 4.501800000000003
+    },
+    {
+      "id": "EC-DASH-001 [EDGE CASE]",
+      "description": "EC-DASH-001 : Non-admin role blocked from adding items with ForbiddenError",
+      "status": "PASS",
+      "suite": "PublicDashboardController.test.ts",
+      "duration": 13.9382999999998
+    },
+    {
+      "id": "EC-DASH-002 [EDGE CASE]",
+      "description": "EC-DASH-002 : uploadMedia throws BadRequestError when file is missing",
+      "status": "PASS",
+      "suite": "PublicDashboardController.test.ts",
+      "duration": 3.716699999999946
+    },
+    {
+      "id": "EC-DASH-003 [EDGE CASE]",
+      "description": "EC-DASH-003 : uploadMedia blocks non-admin users with ForbiddenError",
+      "status": "PASS",
+      "suite": "PublicDashboardController.test.ts",
+      "duration": 1.1429000000002816
+    },
+    {
+      "id": "EC-ORG-001 [EDGE CASE]",
+      "description": "EC-ORG-001 : search rejects invalid organization type with BadRequestError",
+      "status": "PASS",
+      "suite": "OrganizationController.test.ts",
+      "duration": 13.612499999999955
+    },
+    {
+      "id": "EC-POP-001 [EDGE CASE]",
+      "description": "EC-POP-001 : lookup returns found:false when source query is empty",
+      "status": "PASS",
+      "suite": "PopController.test.ts",
+      "duration": 1.0523000000000593
+    },
+    {
+      "id": "EC-PLIVO-001 [EDGE CASE]",
+      "description": "EC-PLIVO-001 : Handles fallback when no agents are currently available",
+      "status": "PASS",
+      "suite": "PlivoController.test.ts",
+      "duration": 2.663000000000011
+    },
+    {
+      "id": "EC-PLIVO-002 [EDGE CASE]",
+      "description": "EC-PLIVO-002 : Parses CallUUID from query string when body is empty",
+      "status": "PASS",
+      "suite": "PlivoController.test.ts",
+      "duration": 3.347900000000209
+    },
+    {
+      "id": "EC-AI-001 [EDGE CASE]",
+      "description": "EC-AI-001 : holdQuestion blocks tester users via verifyNotTester",
+      "status": "PASS",
+      "suite": "QuestionAiController.test.ts",
+      "duration": 22.29910000000018
+    },
+    {
+      "id": "EC-AI-002 [EDGE CASE]",
+      "description": "EC-AI-002 : approveInitialAnswer blocks tester accounts",
+      "status": "PASS",
+      "suite": "QuestionAiController.test.ts",
+      "duration": 3.1363000000001193
+    },
+    {
+      "id": "EC-ALLOC-001 [EDGE CASE]",
+      "description": "EC-ALLOC-001 : allocateExperts blocks tester users via verifyNotTester",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 24.10229999999956
+    },
+    {
+      "id": "EC-ALLOC-002 [EDGE CASE]",
+      "description": "EC-ALLOC-002 : replaceQueueExpert blocks tester accounts",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 1.758100000000013
+    },
+    {
+      "id": "EC-ALLOC-003 [EDGE CASE]",
+      "description": "EC-ALLOC-003 : changeModerator blocks tester users",
+      "status": "PASS",
+      "suite": "QuestionAllocationController.test.ts",
+      "duration": 1.906500000000051
+    },
+    {
+      "id": "SC-Q-003 [EDGE CASE]",
+      "description": "SC-Q-003 : getAllocatedQuestions strictly enforces single-ownership for reviewer",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 1.6811999999990803
+    },
+    {
+      "id": "EC-Q-001 [EDGE CASE]",
+      "description": "EC-Q-001 : checkStatus rejects non-array question_ids with BadRequestError",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 28.184000000001106
+    },
+    {
+      "id": "EC-Q-002 [EDGE CASE]",
+      "description": "EC-Q-002 : outreachQuestions records FAILED audit trail when mail fails",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 11.860700000001088
+    },
+    {
+      "id": "EC-Q-003 [EDGE CASE]",
+      "description": "EC-Q-003 : bulkDeleteQuestions blocks tester users via verifyNotTester",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 4.930599999999686
+    },
+    {
+      "id": "EC-Q-004 [EDGE CASE]",
+      "description": "EC-Q-004 : getQuestionFull throws NotFoundError if question does not exist",
+      "status": "PASS",
+      "suite": "QuestionController.test.ts",
+      "duration": 7.31000000000131
+    },
+    {
+      "id": "EC-INGEST-001 [EDGE CASE]",
+      "description": "EC-INGEST-001 : addQuestion blocks tester accounts via verifyNotTester",
+      "status": "PASS",
+      "suite": "QuestionIngestionController.test.ts",
+      "duration": 14.831000000000131
+    },
+    {
+      "id": "EC-INGEST-002 [EDGE CASE]",
+      "description": "EC-INGEST-002 : addQuestion writes FAILED audit trail on service error",
+      "status": "PASS",
+      "suite": "QuestionIngestionController.test.ts",
+      "duration": 6.909499999999753
+    },
+    {
+      "id": "EC-PAE-001 [EDGE CASE]",
+      "description": "EC-PAE-001 : assignPaeValidationReviewer blocks QA tester accounts",
+      "status": "PASS",
+      "suite": "QuestionPaeValidationController.test.ts",
+      "duration": 15.697799999999916
+    },
+    {
+      "id": "EC-PAE-002 [EDGE CASE]",
+      "description": "EC-PAE-002 : assignPaeValidationReviewer rejects when expert role tries to assign",
+      "status": "PASS",
+      "suite": "QuestionPaeValidationController.test.ts",
+      "duration": 2.6939999999995052
+    },
+    {
+      "id": "EC-REP-001 [EDGE CASE]",
+      "description": "EC-REP-001 : downloadTatReport logs FAILED audit trail on export failure",
+      "status": "PASS",
+      "suite": "QuestionReportController.test.ts",
+      "duration": 12.997299999999996
+    },
+    {
+      "id": "EC-ROUTE-001 [EDGE CASE]",
+      "description": "EC-ROUTE-001 : allocateReRouteExperts blocks tester accounts via verifyNotTester",
+      "status": "PASS",
+      "suite": "ReRouteController.test.ts",
+      "duration": 12.1278999999995
+    },
+    {
+      "id": "EC-USR-001 [EDGE CASE]",
+      "description": "EC-USR-001 : getUserById throws NotFoundError if user not in DB",
+      "status": "PASS",
+      "suite": "UserController.test.ts",
+      "duration": 33.025399999999536
+    },
+    {
+      "id": "EC-USR-002 [EDGE CASE]",
+      "description": "EC-USR-002 : getUserReviewLevel throws NotFoundError when stats missing",
+      "status": "PASS",
+      "suite": "UserController.test.ts",
+      "duration": 2.051400000000285
+    },
+    {
+      "id": "EC-USR-003 [EDGE CASE]",
+      "description": "EC-USR-003 : adminEditUser blocks tester account via verifyNotTester",
+      "status": "PASS",
+      "suite": "UserController.test.ts",
+      "duration": 13.019199999999728
+    },
+    {
+      "id": "EC-USR-004 [EDGE CASE]",
+      "description": "EC-USR-004 : Non-admin role cannot invoke adminEditUser (ForbiddenError)",
+      "status": "PASS",
+      "suite": "UserController.test.ts",
+      "duration": 1.3665000000000873
+    },
+    {
+      "id": "EC-USR-005 [EDGE CASE]",
+      "description": "EC-USR-005 : adminEditUser throws NotFoundError if target user ID does not exist",
+      "status": "PASS",
+      "suite": "UserController.test.ts",
+      "duration": 1.3542999999999665
+    },
+    {
+      "id": "EC-USR-006 [CRITICAL PRIVILEGE BOUNDARY]",
+      "description": "EC-USR-006 [CRITICAL PRIVILEGE BOUNDARY]: Admin is strictly prevented from editing another Admin",
+      "status": "PASS",
+      "suite": "UserController.test.ts",
+      "duration": 1.4900000000006912
+    }
+  ],
+  "securityGuards": [
+    {
+      "name": "verifyNotTester Destructive Action Blocker",
+      "status": "VERIFIED",
+      "scope": "Questions, Answers, Comments, Context, Reroute",
+      "rule": "QA Testers blocked from modifying production reviewer queues or submitting answers"
+    },
+    {
+      "name": "Admin Privilege Boundary (Admin-Admin Isolation)",
+      "status": "VERIFIED",
+      "scope": "User Management",
+      "rule": "Admins strictly blocked from editing or demoting other Administrators"
+    },
+    {
+      "name": "CIBRC Banned Chemicals Write Gate",
+      "status": "VERIFIED",
+      "scope": "Agrochemicals Registry",
+      "rule": "Non-admin/non-moderator accounts strictly rejected with 403 Forbidden"
+    },
+    {
+      "name": "Single-Ownership Queue Isolation",
+      "status": "VERIFIED",
+      "scope": "Question Allocation",
+      "rule": "Reviewers cannot view or claim questions assigned to other peer reviewers"
+    },
+    {
+      "name": "CIBRC Safe Alternative Directive Validation",
+      "status": "VERIFIED",
+      "scope": "Pesticide Advisory",
+      "rule": "Banned agrochemicals must present authorized organic or low-toxicity alternatives"
+    },
+    {
+      "name": "Public Endpoint Data Sanitization",
+      "status": "VERIFIED",
+      "scope": "Public Dashboard",
+      "rule": "Public users endpoint omits passwords, hashes, and internal firebaseUIDs"
+    },
+    {
+      "name": "Telephony Specialist Fallback Circuit",
+      "status": "VERIFIED",
+      "scope": "Voice Telephony (Plivo)",
+      "rule": "Inbound calls automatically fall back to busy greeting if agents are unavailable"
+    },
+    {
+      "name": "State/District Aliases Mutation Guard",
+      "status": "VERIFIED",
+      "scope": "LGD Geospatial Directory",
+      "rule": "Only admins and moderators are authorized to update official state/district aliases"
+    },
+    {
+      "name": "Organization Bulk Import Overflow Guard",
+      "status": "VERIFIED",
+      "scope": "Organization Directory",
+      "rule": "Bulk imports strictly guarded against oversized payloads (> 5,000 rows)"
+    },
+    {
+      "name": "Audit Trail Role Scoping & Isolation",
+      "status": "VERIFIED",
+      "scope": "Audit Trails",
+      "rule": "Non-admin moderators are restricted to their own audit history"
+    }
+  ]
+}

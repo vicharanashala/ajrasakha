@@ -38,5 +38,13 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     hookTimeout: 30000,
+    env: {
+      VAPID_EMAIL: 'test@ajrasakha.org',
+      VAPID_PUBLIC_KEY: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDZKrxZJjS5RasfzsBIgahTQnpzkspbvTfeVN3OsU',
+      VAPID_PRIVATE_KEY: 'dummy_private_key_dummy_private_key_dummy_priv',
+      PLIVO_AUTH_ID: 'MAMAYYYYYYYYYYYYYYYY',
+      PLIVO_AUTH_TOKEN: 'dummy_plivo_auth_token_for_tests',
+      NODE_ENV: 'test',
+    }
   }
 });

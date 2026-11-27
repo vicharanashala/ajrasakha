@@ -51,6 +51,9 @@ jobs:
         working-directory: backend
         run: pnpm run build
 
+      - name: Run Upgraded Layer 1 Backend Test Suite
+        run: node testing/runners/backend-runner.js
+
       - name: Generate Backend Verification Report
         if: always()
         run: node testing/reporters/format-backend-report.js

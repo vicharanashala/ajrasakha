@@ -224,7 +224,8 @@ export class HttpErrorHandler implements ExpressErrorMiddlewareInterface {
     } else if (error instanceof HttpError) {
       if (
         'errors' in error &&
-        (error.errors as any)[0] instanceof ValidationError
+        Array.isArray((error as any).errors) &&
+        (error as any).errors.length > 0
       ) {
         response
           .status(400)
