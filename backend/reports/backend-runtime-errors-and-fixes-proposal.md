@@ -2,22 +2,23 @@
 
 > **Target Audience:** Ajrasakha Backend Architecture & Core Service Owners  
 > **Prepared By:** Test Suite Automation & Engineering Integration  
-> **Scope:** `backend/src/` (Auth, Error Handling, DI Adapter, Web Push)  
+> **Scope:** `backend/src/` (Auth, Error Handling, DI Adapter, Web Push, TypeScript Configuration)  
 > **Status:** Current branch reverted to match `origin/main` pending team review & sign-off  
 
 ---
 
 ## Executive Summary
 
-While upgrading and hardening the **Layer 1 Reviewer Backend Test Suite** (expanding coverage from 12 superficial type-checks to 319 behavioral and adversarial test cases), 4 critical architectural and runtime issues were identified in the existing backend codebase.
+While upgrading and hardening the **Layer 1 Reviewer Backend Test Suite** (expanding coverage from 12 superficial type-checks to 319 behavioral and adversarial test cases), 5 architectural, configuration, and runtime issues were identified in the existing backend codebase.
 
 These issues directly affect:
 1. **API Security:** Silent bypass of DTO validation rules on user registration (`/auth/signup`).
 2. **Client Experience:** Loss of field-level constraint error details on HTTP 400 validation responses.
 3. **Boot Resilience:** Fatal server process crash on startup when VAPID keys are absent from environment variables.
 4. **DI Extensibility:** HTTP 500 runtime errors when resolving controllers in modular test harnesses or lazy-loaded routes.
+5. **Portability & Sentry Sourcemaps:** Hardcoded developer machine path (`D:/vibe/backend/src`) in `backend/tsconfig.json` leaking into repository and sourcemaps.
 
-As requested, **all 4 files have been reverted to exactly match `origin/main`**. This document provides the backend team with the exact root-cause analysis, reproduction logs, and non-breaking proposed fixes for review and approval.
+As requested, **the operational files have been reverted to match `origin/main`**. This document provides the backend team with the exact root-cause analysis, reproduction logs, and non-breaking proposed fixes for review and approval.
 
 ---
 
@@ -230,9 +231,56 @@ Add a lightweight, self-healing check that automatically binds unbound classes i
 
 ---
 
+## Issue 5: Hardcoded Local Path in `backend/tsconfig.json`
+
+* **Affected File:** `backend/tsconfig.json` (Line 20)
+* **Severity:** **MEDIUM (Portability, Environment Leak & Build Best Practice)**
+* **Current Code in `main`:**
+  ```json
+  // Set `sourceRoot` to  "/" to strip the build path prefix
+  // from generated source code references.
+  // This improves issue grouping in Sentry.
+  "sourceRoot": "D:/vibe/backend/src",
+  ```
+
+### Root Cause & Observation
+In `origin/main`, line 20 literally contains `"sourceRoot": "D:/vibe/backend/src"`. This is an absolute Windows filesystem path from a specific developer's machine that was previously committed to the organization repository.
+
+Notice the instructional comment directly above that setting in the configuration:
+```json
+// Set `sourceRoot` to  "/" to strip the build path prefix
+// from generated source code references.
+// This improves issue grouping in Sentry.
+```
+The comment explicitly instructs setting `"sourceRoot"` to `"/"` to strip build prefixes in Sentry, yet an absolute local drive path was entered instead.
+
+### Real-World Impact
+1. **Sourcemap Discrepancies in Sentry:** For every developer working in any other directory path (or on Linux / macOS / Docker / CI environments where `D:/` does not exist), Sentry fails to map stack trace filepaths cleanly.
+2. **Repository Hygiene & Accidental Re-Commits:** Developers compiling or developing locally risk having their editors auto-detect or modify the path to their own local machine directory (e.g. `D:/programm3d/...`), creating git diff churn and repeatedly leaking personal local drive paths to the organization's repository.
+
+### Proposed Fix
+Replace the hardcoded machine path with `"/"` as intended by the Sentry configuration comment:
+```diff
+--- a/backend/tsconfig.json
++++ b/backend/tsconfig.json
+@@ -17,7 +17,7 @@
+         // Set `sourceRoot` to  "/" to strip the build path prefix
+         // from generated source code references.
+         // This improves issue grouping in Sentry.
+-        "sourceRoot": "D:/vibe/backend/src",
++        "sourceRoot": "/",
+ 
+         "resolveJsonModule": true,
+         "allowArbitraryExtensions": false,
+```
+*This configuration is 100% portable across all operating systems, Docker containers, and developer machines, completely preventing local path leaks.*
+
+---
+
 ## Remediation & Action Items for the Backend Team
 
-1. **Review & Approve DTO Validation:** Confirm that `@Body({ validate: true, type: SignUpBody })` matches intended validation standards across all auth routes.
-2. **Review Error Handler Dual-Package Fix:** Confirm replacement of `instanceof ValidationError` with `Array.isArray(error.errors)` to prevent loss of field error details.
-3. **Approve VAPID Key Startup Guard:** Confirm wrapping `webPush.setVapidDetails` in environment checks to prevent process crashes in environments without push credentials.
-4. **Approve Inversify Dynamic Auto-Binding:** Confirm self-healing auto-binding in `InversifyAdapter` to simplify testing and dynamic controller loading.
+1. **Review & Approve DTO Validation (`AuthController.ts`):** Confirm that `@Body({ validate: true, type: SignUpBody })` matches intended validation standards across all auth routes.
+2. **Review Error Handler Dual-Package Fix (`errorHandler.ts`):** Confirm replacement of `instanceof ValidationError` with `Array.isArray(error.errors)` to prevent loss of field error details.
+3. **Approve VAPID Key Startup Guard (`pushNotification.ts`):** Confirm wrapping `webPush.setVapidDetails` in environment checks to prevent process crashes in environments without push credentials.
+4. **Approve Inversify Dynamic Auto-Binding (`inversify-adapter.ts`):** Confirm self-healing auto-binding in `InversifyAdapter` to simplify testing and dynamic controller loading.
+5. **Approve Portable `sourceRoot` (`tsconfig.json`):** Confirm setting `"sourceRoot": "/"` to adhere to the Sentry recommendation and eliminate hardcoded developer drive paths.
