@@ -50,6 +50,9 @@ apis/testing/reports/
 apis/testing/test-results/
 testing/reports/
 testing/test-results/
+backend/reports/*.html
+backend/reports/*.json
+backend/reports/backend-verification-report.md
 
 # GDB draft service: documents downloaded at run time
 gdb-draft/data/
