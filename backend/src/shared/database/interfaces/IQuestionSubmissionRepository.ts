@@ -73,12 +73,14 @@ export interface IQuestionSubmissionRepository {
    * @param questionId
    * @param expertIds
    * @param session Optional MongoDB session for transaction
+   * @param expectedQueueLength Optional optimistic concurrency guard on current queue size
    */
   allocateExperts(
     questionId: string,
     expertIds: ObjectId[],
     session?: ClientSession,
-  ): Promise<IQuestionSubmission>;
+    expectedQueueLength?: number,
+  ): Promise<IQuestionSubmission | null>;
 
   /**
    * allocateExperts (push expertIds to queue)
