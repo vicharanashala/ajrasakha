@@ -1,5 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { urlBase64ToUint8Array } from "@/utils/vapid";
+
+// Mock Firebase config and apiFetch to prevent network calls and unauthenticated crashes on CI
+vi.mock("@/config/firebase", () => ({
+  auth: { currentUser: null, onAuthStateChanged: vi.fn() },
+  googleProvider: {},
+}));
+
+vi.mock("@/hooks/api/api-fetch", () => ({
+  apiFetch: vi.fn().mockResolvedValue({}),
+}));
+
 import { initializeNotifications } from "../pushService";
 
 describe("Reviewer Frontend - Push Notification & Telemetry Module", () => {

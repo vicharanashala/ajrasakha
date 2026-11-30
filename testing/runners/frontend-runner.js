@@ -73,6 +73,13 @@ export async function runFrontendTestSuite() {
     cwd: frontendDir,
     env: {
       NODE_ENV: 'test',
+      VITE_FIREBASE_API_KEY: 'AIzaSyDummyKeyForTestingPurposes12345',
+      VITE_FIREBASE_AUTH_DOMAIN: 'ajrasakha-test.firebaseapp.com',
+      VITE_FIREBASE_PROJECT_ID: 'ajrasakha-test',
+      VITE_FIREBASE_STORAGE_BUCKET: 'ajrasakha-test.appspot.com',
+      VITE_FIREBASE_MESSAGING_SENDER_ID: '1234567890',
+      VITE_FIREBASE_APP_ID: '1:1234567890:web:abcdef123456',
+      VITE_VAPID_PUBLIC_KEY: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDZKrxZJjS5RasfzsBIgahTQnpzkspbvTfeVN3OsU',
     },
   });
 
