@@ -40,6 +40,7 @@ async function main() {
   const summary = {
     layer1_apis: null,
     layer1_backend: null,
+    layer1_frontend: null,
     layer2_contracts: null,
     layer3_synthetic: null,
   };
@@ -47,6 +48,7 @@ async function main() {
   // Determine what to run
   const shouldRunLayer1 = isAll || selectedLayer === '1';
   const shouldRunBackend = isAll || selectedLayer === 'backend' || selectedLayer === '1';
+  const shouldRunFrontend = isAll || selectedLayer === 'frontend' || selectedLayer === '1';
   const shouldRunLayer2 = isAll || selectedLayer === '2';
   const shouldRunLayer3 = isAll || selectedLayer === '3' || (!selectedLayer && !isAll);
 
@@ -77,6 +79,18 @@ async function main() {
       ['testing/runners/backend-runner.js']
     );
     summary.layer1_backend = res.code === 0 ? 'PASSED' : 'FAILED';
+  }
+
+  // --- LAYER 1: REVIEWER FRONTEND SMART TEST SUITE ---
+  if (shouldRunFrontend) {
+    console.log('\n\x1b[1m--- LAYER 1: REVIEWER FRONTEND SMART TEST SUITE (frontend/) ---\x1b[0m');
+    console.log('Validates 12 Core Reviewer Frontend Modules, Edge Cases, Consensus Workflows & Stores');
+    const res = await runStep(
+      'Layer 1: Reviewer Frontend Test Suite',
+      'node',
+      ['testing/runners/frontend-runner.js']
+    );
+    summary.layer1_frontend = res.code === 0 ? 'PASSED' : 'FAILED';
   }
 
   // --- LAYER 2: CROSS-BOUNDARY CONTRACT & SCHEMA GATEWAY ---
@@ -114,6 +128,10 @@ async function main() {
   if (summary.layer1_backend) {
     const badge = summary.layer1_backend === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';
     console.log(`Layer 1 (Reviewer Backend Smart Suite):  ${badge}`);
+  }
+  if (summary.layer1_frontend) {
+    const badge = summary.layer1_frontend === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';
+    console.log(`Layer 1 (Reviewer Frontend Smart Suite): ${badge}`);
   }
   if (summary.layer2_contracts) {
     const badge = summary.layer2_contracts === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';

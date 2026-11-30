@@ -53,6 +53,11 @@ testing/test-results/
 backend/reports/*.html
 backend/reports/*.json
 backend/reports/backend-verification-report.md
+frontend/reports/*.html
+frontend/reports/*.json
+frontend/reports/*.log
+frontend/reports/frontend-verification-report.md
+frontend/reports/vitest-results.json
 
 # GDB draft service: documents downloaded at run time
 gdb-draft/data/

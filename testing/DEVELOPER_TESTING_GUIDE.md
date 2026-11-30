@@ -14,6 +14,7 @@ You **never** need to modify `.github/workflows/` when adding new tests. The tes
 | **New Swagger UI Page** | `apis/testing/e2e-ui/[feature]-ui.spec.ts` | Playwright UI | Automatically matches `e2e-ui/**/*.spec.ts` |
 | **New LLM Prompt or Agent Eval** | `apis/testing/promptfoo/promptfooconfig.yaml` | Promptfoo | Appended under the `tests:` array |
 | **New Reviewer Backend Service** | `backend/src/modules/[module]/tests/*.test.ts` | Vitest | Automatically matches `**/*.test.ts` |
+| **New Reviewer Frontend Feature** | `frontend/src/features/[feature]/tests/*.test.ts` | Vitest | Automatically matches `src/**/*.{test,spec}.*` |
 | **New Python LangGraph Agent** | `ai/ajrasakha/agents/tests/test_[name].py` | Pytest | Automatically matches `test_*.py` |
 | **New FastMCP Data Server** | `mcp/mcp_containers/[name]/` | FastMCP Lint | Automatically discovered in container scan |
 

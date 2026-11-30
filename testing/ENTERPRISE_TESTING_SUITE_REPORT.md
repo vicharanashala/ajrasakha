@@ -54,16 +54,28 @@ Layer 1 operates as the first line of defense, isolating failures to individual 
 
 ### 2.1 Reviewer Frontend Test Suite
 * **Workflow:** `.github/workflows/frontend-test-suite.yml`
+* **Runner:** `testing/runners/frontend-runner.js`
 * **Reporter:** `testing/reporters/format-frontend-report.js`
 * **Trigger:** Changes in `frontend/**`
-* **Execution Time:** ~1m 20s
-* **Verification Scope:**
-  1. **Production Asset Bundling (Vite 6):** Transforms ~5,369 modules into 89 optimized chunks in `frontend/dist/`.
-  2. **Strict Compiler Gate (`tsc`):** Executes full project typechecking.
-  3. **Diagnostic Categorization:**
-     - **🔴 Data Contracts & Interface Mismatches:** Detects `TS2322` (incompatible types), `TS2339` (missing response properties), and `TS7006` (implicit `any`).
-     - **🟡 Compiler Hygiene & Dead Code:** Detects `TS6133` (unused variables enforced by `"noUnusedLocals": true`).
-* **Why It Matters:** Prevents runtime `TypeError: Cannot read properties of undefined` in production React components.
+* **Execution Time:** ~25s
+* **Verification Scope (12 Core Modules & 100+ Tests):**
+  1. `auth`: Firebase authentication, token cleanup on logout, credential validation, password strength scoring & RBAC.
+  2. `questions`: Reviewer workbench grid, column toggling, review level mapping, duplicate question detection.
+  3. `questionDetails`: Multi-round submission history flattening, allocation queue styles, reroute status icon badges & LCS diffs.
+  4. `consensusReview`: 3-Round consensus engine, peer review workflows, reroute specialist assignment & modification diffs.
+  5. `paeExpert`: Package of Practices agronomic validation, scientific source normalization, domain categorization & script checks.
+  6. `qaInterface`: 6-dimensional review checklist (accuracy, utility, relevance, credibility, insight, readability), dispute escalation.
+  7. `gdbCleaning`: Golden Dataset draft staging, 13 CIBRC and agronomic quality check flags, deduplication similarity & date queries.
+  8. `dashboard`: Author Desk workload metrics, 2-hour SLA breach countdown calculation, elapsed time formatting & query classification.
+  9. `whatsappHistory`: WhatsApp conversation threads, Indian phone number formatting (+91), voice audio message playback & transcripts.
+  10. `stores`: Global Zustand stores: bulk upload/delete job tracking, non-blocking progress updates, festive themes & translation modes.
+  11. `utilsAndFormatters`: Longest Common Subsequence word diffing, Indic Unicode text comparison, date formatting & seasonal festival greetings.
+  12. `pushNotifications`: Web Push service worker handshake, VAPID key Uint8Array conversion & user-scoped subscription endpoint caching.
+* **Outputs Generated:**
+  - `frontend/reports/frontend-verification-report.md`
+  - `frontend/reports/frontend-verification-report.json`
+  - `frontend/reports/frontend-verification-report.html` (interactive UI report with KPIs, failure diagnostics, and module tables)
+* **Why It Matters:** Guarantees that user interface states, reactive stores, diffing algorithms, and reviewer consensus rules operate flawlessly without runtime regressions.
 
 ---
 
