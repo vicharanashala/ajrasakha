@@ -612,6 +612,7 @@ export interface ISubmission {
   questionId: string;
   lastRespondedBy: IUserRef | null;
   queue: IUserRef[];
+  pendingManualQueue?: IUserRef[];
   history: ISubmissionHistory[];
   createdAt: string;
   updatedAt: string;

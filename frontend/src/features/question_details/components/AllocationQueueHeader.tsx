@@ -55,7 +55,10 @@ export const AllocationQueueHeader = ({
     useToggleAutoAllocateQuestion();
 
   const isTrainingQuestion = question.isTrainingQuestion === true;
-  const expertsIdsInQueue = new Set(queue.map((expert) => expert._id));
+  const expertsIdsInQueue = new Set([
+    ...queue.map((expert) => expert._id),
+    ...(question.submission?.pendingManualQueue ?? []).map((expert) => expert._id),
+  ]);
 
   const experts =
     usersData?.users.filter(
