@@ -41,6 +41,7 @@ async function main() {
     layer1_apis: null,
     layer1_backend: null,
     layer1_frontend: null,
+    layer1_ai: null,
     layer2_contracts: null,
     layer3_synthetic: null,
   };
@@ -49,6 +50,7 @@ async function main() {
   const shouldRunLayer1 = isAll || selectedLayer === '1';
   const shouldRunBackend = isAll || selectedLayer === 'backend' || selectedLayer === '1';
   const shouldRunFrontend = isAll || selectedLayer === 'frontend' || selectedLayer === '1';
+  const shouldRunAi = isAll || selectedLayer === 'ai' || selectedLayer === '1';
   const shouldRunLayer2 = isAll || selectedLayer === '2';
   const shouldRunLayer3 = isAll || selectedLayer === '3' || (!selectedLayer && !isAll);
 
@@ -93,6 +95,18 @@ async function main() {
     summary.layer1_frontend = res.code === 0 ? 'PASSED' : 'FAILED';
   }
 
+  // --- LAYER 1: AI & LANGGRAPH MULTI-AGENT TEST SUITE ---
+  if (shouldRunAi) {
+    console.log('\n\x1b[1m--- LAYER 1: AI & LANGGRAPH MULTI-AGENT TEST SUITE (ai/) ---\x1b[0m');
+    console.log('Validates LangGraph Multi-Agent Orchestrator, Planner, Sub-Agents, ACC, Memory & Safety Gates');
+    const res = await runStep(
+      'Layer 1: AI & LangGraph Multi-Agent Suite',
+      'node',
+      ['testing/runners/ai-runner.js']
+    );
+    summary.layer1_ai = res.code === 0 ? 'PASSED' : 'FAILED';
+  }
+
   // --- LAYER 2: CROSS-BOUNDARY CONTRACT & SCHEMA GATEWAY ---
   if (shouldRunLayer2 || (!selectedLayer && !isAll)) {
     console.log('\n\x1b[1m--- LAYER 2: CROSS-BOUNDARY CONTRACT & SCHEMA GATEWAY ---\x1b[0m');
@@ -132,6 +146,10 @@ async function main() {
   if (summary.layer1_frontend) {
     const badge = summary.layer1_frontend === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';
     console.log(`Layer 1 (Reviewer Frontend Smart Suite): ${badge}`);
+  }
+  if (summary.layer1_ai) {
+    const badge = summary.layer1_ai === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';
+    console.log(`Layer 1 (AI & LangGraph Multi-Agent):    ${badge}`);
   }
   if (summary.layer2_contracts) {
     const badge = summary.layer2_contracts === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';

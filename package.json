@@ -12,7 +12,7 @@
     "test:layer1:apis": "npm --prefix apis/testing run test:agentic",
     "test:layer1:backend": "node testing/runners/backend-runner.js",
     "test:layer1:frontend": "node testing/runners/frontend-runner.js",
-    "test:layer1:ai": "pytest ai/ajrasakha/agents/tests",
+    "test:layer1:ai": "node testing/runners/ai-runner.js",
     "test:layer1:mcp": "python -m unittest discover -s mcp -p \"*.py\"",
     "test:layer1:testers-dashboard": "npm --prefix testers-dashboard/backend run build:testers-dashboard --if-present",
     "test:layer2:contracts": "node testing/contracts/validate-contracts.js",

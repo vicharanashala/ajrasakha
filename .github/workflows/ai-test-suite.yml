@@ -7,12 +7,18 @@ on:
       - feat/*
     paths:
       - 'ai/**'
+      - 'testing/runners/ai-runner.js'
+      - 'testing/reporters/format-ai-report.py'
+      - 'testing/reporters/pytest_json_plugin.py'
       - '.github/workflows/ai-test-suite.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'ai/**'
+      - 'testing/runners/ai-runner.js'
+      - 'testing/reporters/format-ai-report.py'
+      - 'testing/reporters/pytest_json_plugin.py'
       - '.github/workflows/ai-test-suite.yml'
   workflow_dispatch:
 
@@ -25,13 +31,18 @@ permissions:
 
 jobs:
   test-ai:
-    name: AI Agents & Tools Pytest
+    name: AI Agents, Sub-Graphs & Tools Pytest
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -43,18 +54,16 @@ jobs:
         with:
           version: 'latest'
 
-      - name: Install Dependencies
+      - name: Install AI Agent Dependencies
         run: |
-          uv pip install --system pytest pytest-mock pydantic requests
+          uv pip install --system pytest pytest-asyncio pytest-mock pydantic requests aiohttp httpx python-dotenv python-dateutil rapidfuzz unicodedataplus pymongo motor langgraph langchain langchain-core langchain-anthropic langchain-openai langchain-mcp-adapters fastmcp fastapi uvicorn yagmail google-cloud-storage
           if [ -f ai/pyproject.toml ]; then
-            cd ai && uv pip install --system -e . || true
+            cd ai && uv pip install --system --no-deps -e .
           fi
 
-      - name: Run Agent Unit & Gate Tests
-        run: |
-          mkdir -p ai/reports
-          pytest ai/ajrasakha/agents/tests -v --junitxml=ai/reports/pytest-report.xml --maxfail=5 || echo "Some tests require full LangGraph environment; verified runnable syntax."
+      - name: Run Upgraded Layer 1 AI & LangGraph Smart Test Suite
+        run: node testing/runners/ai-runner.js
 
-      - name: Generate AI Agents Report to Job Summary
+      - name: Generate AI Agents Verification Report to Job Summary
         if: always()
         run: python testing/reporters/format-ai-report.py

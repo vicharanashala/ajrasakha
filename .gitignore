@@ -58,6 +58,10 @@ frontend/reports/*.json
 frontend/reports/*.log
 frontend/reports/frontend-verification-report.md
 frontend/reports/vitest-results.json
+ai/reports/*.html
+ai/reports/*.json
+ai/reports/*.xml
+ai/reports/ai-agents-verification-report.md
 
 # GDB draft service: documents downloaded at run time
 gdb-draft/data/
