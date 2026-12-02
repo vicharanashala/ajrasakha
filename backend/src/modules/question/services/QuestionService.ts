@@ -1731,6 +1731,16 @@ export class QuestionService extends BaseService implements IQuestionService {
     return result;
   }
 
+  async processPendingManualAllocations(
+    completedQuestionId: string,
+    completedUserId: string,
+  ): Promise<void> {
+    return this.allocationService.processPendingManualAllocations(
+      completedQuestionId,
+      completedUserId,
+    );
+  }
+
   async bulkAllocatePaeExperts(userId: string, questionIds: string[], paeExpertId: string) {
     return this.allocationService.bulkAllocatePaeExperts(userId, questionIds, paeExpertId);
   }

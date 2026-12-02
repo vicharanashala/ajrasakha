@@ -23,4 +23,5 @@ export type IAllocationService = Pick<
   | 'balanceWorkloadSelectedQuestions'
   | 'reallocateTimeBoundQuestions'
   | 'reallocateManualQuestions'
+  | 'processPendingManualAllocations'
 >;

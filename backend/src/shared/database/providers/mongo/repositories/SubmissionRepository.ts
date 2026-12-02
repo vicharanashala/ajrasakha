@@ -203,18 +203,174 @@ export class QuestionSubmissionRepository implements IQuestionSubmissionReposito
     questionId: string,
     expertIds: ObjectId[],
     session?: ClientSession,
+    expectedQueueLength?: number,
   ) {
     try {
       await this.init();
 
+      const filter: Record<string, unknown> = {
+        questionId: new ObjectId(questionId),
+      };
+      if (expectedQueueLength !== undefined) {
+        filter.$expr = {$eq: [{$size: '$queue'}, expectedQueueLength]};
+      }
+
       return await this.QuestionSubmissionCollection.findOneAndUpdate(
-        {questionId: new ObjectId(questionId)},
+        filter,
         {$push: {queue: {$each: expertIds}}},
         {session, returnDocument: 'after'},
       );
     } catch (error) {
       throw new InternalServerError(`Error while allocating experts: ${error}`);
     }
+  }
+
+  async pushPendingManualQueue(
+    questionId: string,
+    expertIds: ObjectId[],
+    session?: ClientSession,
+    expectedPendingLength?: number,
+  ): Promise<IQuestionSubmission | null> {
+    try {
+      await this.init();
+      const filter: Record<string, unknown> = {
+        questionId: new ObjectId(questionId),
+      };
+      if (expectedPendingLength !== undefined) {
+        filter.$expr = {
+          $eq: [{$size: {$ifNull: ['$pendingManualQueue', []]}}, expectedPendingLength],
+        };
+      }
+      return await this.QuestionSubmissionCollection.findOneAndUpdate(
+        filter,
+        {$push: {pendingManualQueue: {$each: expertIds}}},
+        {session, returnDocument: 'after'},
+      );
+    } catch (error) {
+      throw new InternalServerError(
+        `Error while pushing pending manual queue: ${error}`,
+      );
+    }
+  }
+
+  async popFirstPendingManualExpert(
+    questionId: string,
+    expectedExpertId: ObjectId,
+    session?: ClientSession,
+  ): Promise<IQuestionSubmission | null> {
+    try {
+      await this.init();
+      return await this.QuestionSubmissionCollection.findOneAndUpdate(
+        {
+          questionId: new ObjectId(questionId),
+          'pendingManualQueue.0': expectedExpertId,
+        },
+        {$pop: {pendingManualQueue: -1}},
+        {session, returnDocument: 'after'},
+      );
+    } catch (error) {
+      throw new InternalServerError(
+        `Error while popping pending manual expert: ${error}`,
+      );
+    }
+  }
+
+  async removePendingManualQueueByIndex(
+    questionId: string,
+    index: number,
+    session?: ClientSession,
+  ): Promise<IQuestionSubmission | null> {
+    try {
+      await this.init();
+      const unsetResult = await this.QuestionSubmissionCollection.updateOne(
+        {questionId: new ObjectId(questionId)},
+        {$unset: {[`pendingManualQueue.${index}`]: 1}},
+        {session},
+      );
+      if (!unsetResult.matchedCount) return null;
+      return await this.QuestionSubmissionCollection.findOneAndUpdate(
+        {questionId: new ObjectId(questionId)},
+        {$pull: {pendingManualQueue: null}},
+        {session, returnDocument: 'after'},
+      );
+    } catch (error) {
+      throw new InternalServerError(
+        `Error while removing pending manual queue entry: ${error}`,
+      );
+    }
+  }
+
+  async findQuestionsWithPendingManualQueue(
+    sources: QuestionSource[],
+  ): Promise<IQuestionSubmission[]> {
+    await this.init();
+    return this.QuestionSubmissionCollection.aggregate<IQuestionSubmission>([
+      {$match: {'pendingManualQueue.0': {$exists: true}}},
+      {
+        $lookup: {
+          from: 'questions',
+          localField: 'questionId',
+          foreignField: '_id',
+          as: 'question',
+        },
+      },
+      {$unwind: '$question'},
+      {
+        $match: {
+          'question.source': {$in: sources},
+          'question.status': {$in: ['open', 'delayed', 'duplicate']},
+          'question.isOnHold': {$ne: true},
+        },
+      },
+      {$sort: {'question.createdAt': 1}},
+      {$project: {'question.embedding': 0}},
+    ]).toArray();
+  }
+
+  async findOldestPendingManualSubmissionForExpert(
+    expertId: string,
+    sources: QuestionSource[],
+  ): Promise<IQuestionSubmission | null> {
+    await this.init();
+    const expertObjId = new ObjectId(expertId);
+    const docs = await this.QuestionSubmissionCollection.aggregate<IQuestionSubmission>([
+      {$match: {'pendingManualQueue.0': expertObjId}},
+      {
+        $lookup: {
+          from: 'questions',
+          localField: 'questionId',
+          foreignField: '_id',
+          as: 'question',
+        },
+      },
+      {$unwind: '$question'},
+      {
+        $match: {
+          'question.source': {$in: sources},
+          'question.status': {$in: ['open', 'delayed', 'duplicate']},
+          'question.isOnHold': {$ne: true},
+        },
+      },
+      {
+        $addFields: {
+          queueLen: {$size: {$ifNull: ['$queue', []]}},
+          lastHistory: {$arrayElemAt: ['$history', -1]},
+        },
+      },
+      {
+        $match: {
+          $or: [
+            {queueLen: 0},
+            {'lastHistory.answer': {$exists: true, $ne: null}},
+            {'lastHistory.status': 'reviewed'},
+          ],
+        },
+      },
+      {$sort: {'question.createdAt': 1}},
+      {$limit: 1},
+      {$project: {'question.embedding': 0, queueLen: 0, lastHistory: 0}},
+    ]).toArray();
+    return docs[0] ?? null;
   }
 
   async removeExpertFromQueuebyIndex(
@@ -4365,6 +4521,7 @@ export class QuestionSubmissionRepository implements IQuestionSubmissionReposito
       {
         $match: {
           queueLen: { $gt: 0 },
+          'sub.pendingManualQueue.0': { $exists: false },
           $expr: { $gte: ['$histLen', '$queueLen'] },
           $or: [
             {
@@ -4456,6 +4613,7 @@ export class QuestionSubmissionRepository implements IQuestionSubmissionReposito
       {
         $match: {
           queueLen: { $gt: 0 },
+          'sub.pendingManualQueue.0': { $exists: false },
           $expr: { $gte: ['$histLen', '$queueLen'] },
           $or: [
             {

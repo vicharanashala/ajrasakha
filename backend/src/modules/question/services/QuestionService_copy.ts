@@ -2741,6 +2741,13 @@ export class QuestionService extends BaseService implements IQuestionService {
     }
   }
 
+  async processPendingManualAllocations(
+    _completedQuestionId: string,
+    _completedUserId: string,
+  ): Promise<void> {
+    // Legacy copy class — active implementation lives in AllocationService
+  }
+
   async allocateExperts(
     userId: string,
     questionId: string,

@@ -819,6 +819,13 @@ export class AnswerReviewService extends BaseService implements IAnswerReviewSer
       // moderator cron). Fire-and-forget, so it can't affect the recorded review.
       this.questionService.triggerModeratorQueueAllocation('reviewAnswer');
 
+      // Promote any pending manual allocations (next expert on this question if free,
+      // or another question waiting for `userId` now that they finished this one).
+      await this.questionService.processPendingManualAllocations(
+        body.questionId,
+        userId,
+      );
+
       return { message: 'Your response recorded sucessfully, thankyou!' };
     } catch (error) {
       throw new InternalServerError(`${error}`);

@@ -644,6 +644,9 @@ export interface IQuestionSubmission {
   lastRespondedBy: string | ObjectId;
   history: ISubmissionHistory[];
   queue: (string | ObjectId)[];
+  /** Experts manually selected by a moderator/gatekeeper waiting for an active slot
+   *  (single-allocation rule: promoted one-by-one into `queue` when free). */
+  pendingManualQueue?: (string | ObjectId)[];
   reviewDelayNotificationSent?: boolean;
   /** Timestamp when the current expert first opened/clicked this time-bound question.
    *  Set via POST /questions/:id/mark-opened. Cleared on each reallocation.
