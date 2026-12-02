@@ -2,6 +2,7 @@ import { GLOBAL_TYPES } from '#root/types.js';
 import { IDatabase } from '#shared/database/interfaces/IDatabase.js';
 import { injectable, inject } from 'inversify';
 import { Db, MongoClient, Document, Collection } from 'mongodb';
+import { connectMongoClient, createMongoClient } from '#shared/database/providers/mongo/mongoClient.js';
 
 /**
  * @class MongoDatabase
@@ -42,7 +43,7 @@ export class MongoDatabase implements IDatabase<Db> {
 
     console.log(`[${this.dbIdentifier}] Initializing database connection...`);
 
-    this.client = new MongoClient(uri, {
+    this.client = createMongoClient(uri, this.dbIdentifier, {
       ssl: true,
       tls: true,
       tlsAllowInvalidCertificates: false,
@@ -65,7 +66,7 @@ export class MongoDatabase implements IDatabase<Db> {
     if (!this.connectingPromise) {
       this.connectingPromise = (async () => {
         try {
-          await this.client?.connect();
+          if (this.client) await connectMongoClient(this.client, this.dbIdentifier);
           this.database = this.client?.db(this.dbName);
           return this.database!;
         } catch (err) {

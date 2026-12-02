@@ -1,8 +1,9 @@
 import 'reflect-metadata';
 import { injectable, inject } from 'inversify';
-import { MongoClient, ObjectId } from 'mongodb';
+import { ObjectId } from 'mongodb';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { MongoDatabase } from '#root/shared/database/providers/mongo/MongoDatabase.js';
+import { connectMongoClient, createMongoClient } from '#root/shared/database/providers/mongo/mongoClient.js';
 import { getFirebaseAuth } from '#root/config/firebaseAdmin.js';
 
 export interface OverlapResult {
@@ -100,7 +101,7 @@ export class CheckOverlapsService {
         }
       } else {
         // Connect to staging database
-        const stagingClient = new MongoClient(stagingUri, {
+        const stagingClient = createMongoClient(stagingUri, 'staging', {
           ssl: true,
           tls: true,
           tlsAllowInvalidCertificates: false,
@@ -111,7 +112,7 @@ export class CheckOverlapsService {
         });
 
         try {
-          await stagingClient.connect();
+          await connectMongoClient(stagingClient, 'staging');
           const stagingDb = stagingClient.db(stagingDbName);
 
           for (const collectionName of collectionsToCheck) {
@@ -426,7 +427,7 @@ export class CheckOverlapsService {
       };
     }
 
-    const stagingClient = new MongoClient(stagingUri, {
+    const stagingClient = createMongoClient(stagingUri, 'staging', {
       ssl: true,
       tls: true,
       tlsAllowInvalidCertificates: false,
@@ -444,7 +445,7 @@ export class CheckOverlapsService {
 
       // Connect to staging
       log('🔄 Connecting to Atlas clusters...');
-      await stagingClient.connect();
+      await connectMongoClient(stagingClient, 'staging');
       log('🚀 Connected successfully.\n');
 
       const stagingDb = stagingClient.db(stagingDbName);

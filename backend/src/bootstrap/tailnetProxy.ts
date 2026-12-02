@@ -2,6 +2,7 @@ import axios from 'axios';
 import { fetch as undiciFetch, ProxyAgent } from 'undici';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 import { aiConfig } from '#root/config/ai.js';
+import { dbConfig } from '#root/config/db.js';
 
 /**
  * Routes tailnet-bound HTTP traffic through the local Tailscale proxy.
@@ -17,6 +18,8 @@ import { aiConfig } from '#root/config/ai.js';
  *
  * Only tailnet hosts are diverted. Everything else (Firebase, LGD, Plivo, Mongo Atlas)
  * keeps its direct route, so a Tailscale problem can't take down unrelated traffic.
+ * MongoDB clients get their proxy settings from `tailnetMongoProxyOptions`, applied by
+ * shared/database/providers/mongo/mongoClient.ts.
  */
 
 /** Tailscale's CGNAT range is 100.64.0.0/10 → the second octet runs 64–127. */
@@ -49,6 +52,32 @@ export function tailnetAgentFor(targetUrl: string): SocksProxyAgent | undefined 
   if (!aiConfig.useTailnetProxy) return undefined;
   if (!isTailnetHost(hostnameOf(targetUrl))) return undefined;
   return new SocksProxyAgent(aiConfig.proxyAddress);
+}
+
+/** Every host in a mongodb:// URI, which may list several (`h1:27017,h2:27017`). */
+const mongoHostsOf = (uri: string): string[] => {
+  const afterScheme = uri.replace(/^mongodb(\+srv)?:\/\//, '');
+  const authority = afterScheme.split(/[/?]/)[0];
+  const hostList = authority.slice(authority.lastIndexOf('@') + 1);
+  return hostList
+    .split(',')
+    .map(host => host.replace(/^\[|\](:\d+)?$|:\d+$/g, ''))
+    .filter(Boolean);
+};
+
+// Returns MongoClient SOCKS5 proxy options when the database is on the tailnet: a host in
+// the URI is a tailnet address, or MONGO_FORCE_TAILNET_PROXY=true says it is.
+// The Mongo driver opens raw TCP sockets, so the axios/fetch patching below does not
+// cover it; with userspace networking a direct dial to 100.x just times out.
+export function tailnetMongoProxyOptions(
+  uri: string,
+): { proxyHost: string; proxyPort: number } | undefined {
+  if (!uri || !aiConfig.useTailnetProxy) return undefined;
+  const onTailnet = dbConfig.forceTailnetProxy || mongoHostsOf(uri).some(isTailnetHost);
+  if (!onTailnet) return undefined;
+
+  const proxy = new URL(aiConfig.proxyAddress);
+  return { proxyHost: proxy.hostname, proxyPort: Number(proxy.port) || 1080 };
 }
 
 export function installTailnetProxy(): void {
