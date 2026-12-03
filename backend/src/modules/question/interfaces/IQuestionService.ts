@@ -540,6 +540,12 @@ export interface IQuestionService {
     experts: string[],
   ): Promise<IQuestionSubmission>;
 
+  /** Promote pending manual allocations after an expert completes a question */
+  processPendingManualAllocations(
+    completedQuestionId: string,
+    completedUserId: string,
+  ): Promise<void>;
+
   /** Bulk allocate a PAE expert to multiple draft questions via background worker */
   bulkAllocatePaeExperts(
     userId: string,

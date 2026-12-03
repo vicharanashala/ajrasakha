@@ -80,6 +80,10 @@ export const AllocationTimeline = ({
     setIsFlipped(false);
   };
 
+  const pendingManualQueue = question.submission?.pendingManualQueue ?? [];
+  const allocatedCount = queue?.length ?? 0;
+  const combinedQueue = [...(queue ?? []), ...pendingManualQueue];
+
   // Resolve the history entry for a given QUEUE position. `history` is sorted by date
   // (not aligned to the queue), so we match by the position's user — and when an expert
   // appears at more than one position, we disambiguate by role: the author position (0)
@@ -87,6 +91,7 @@ export const AllocationTimeline = ({
   const getSubmissionForPosition = (
     index: number
   ): ISubmissionHistory | undefined => {
+    if (index >= allocatedCount) return undefined;
     const user = queue[index];
     if (!user) return undefined;
     const entries = history.filter((h) => h.updatedBy?._id === user._id);
@@ -102,6 +107,10 @@ export const AllocationTimeline = ({
   };
 
   const getUserActivityText = (index: number): string => {
+    if (index >= allocatedCount) {
+      const pendingUser = combinedQueue[index];
+      return `${pendingUser?.name ?? "Expert"} is pending allocation (will be assigned when free).`;
+    }
     const submission = getSubmissionForPosition(index);
     const positionUser = queue[index];
     if (!submission) {
@@ -207,6 +216,7 @@ export const AllocationTimeline = ({
   });
 
   const getStatus = (index: number) => {
+    if (index >= allocatedCount) return "pending";
     // Status comes from this position's resolved history entry, so position 0 shows
     // "answer created" only when the author actually has an answer-bearing entry.
     const submission = getSubmissionForPosition(index);
@@ -231,9 +241,9 @@ export const AllocationTimeline = ({
   };
 
   const displayedQueue = isExpanded
-    ? queue
-    : queue?.slice(0, INITIAL_DISPLAY_COUNT);
-  const hasMore = queue?.length > INITIAL_DISPLAY_COUNT;
+    ? combinedQueue
+    : combinedQueue?.slice(0, INITIAL_DISPLAY_COUNT);
+  const hasMore = combinedQueue?.length > INITIAL_DISPLAY_COUNT;
 
   return (
     <div className="w-full space-y-6 my-6">
@@ -251,7 +261,7 @@ export const AllocationTimeline = ({
         </div>
       )}
       <AllocationQueueHeader
-        queue={queue}
+        queue={combinedQueue}
         question={question}
         currentUser={currentUser}
         isOpen={isOpen}

@@ -2734,6 +2734,13 @@ export class QuestionRepository implements IQuestionRepository {
             : usersMap.get(q.toString())?.firstName,
           email: !isExpert && usersMap.get(q.toString())?.email,
         })),
+        pendingManualQueue: submission?.pendingManualQueue?.map((q, idx) => ({
+          _id: q.toString(),
+          name: isExpert
+            ? `Pending Reviewer ${(submission?.queue?.length ?? 0) + idx}`
+            : usersMap.get(q.toString())?.firstName,
+          email: !isExpert && usersMap.get(q.toString())?.email,
+        })),
         authorTimeline: reviewTimeline[0],
         history: combinedHistory,
         // When the current (first-queue) expert was allocated — used by the UI to

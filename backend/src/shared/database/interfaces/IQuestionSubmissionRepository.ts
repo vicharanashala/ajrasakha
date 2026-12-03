@@ -73,12 +73,47 @@ export interface IQuestionSubmissionRepository {
    * @param questionId
    * @param expertIds
    * @param session Optional MongoDB session for transaction
+   * @param expectedQueueLength Optional optimistic concurrency guard on current queue size
    */
   allocateExperts(
     questionId: string,
     expertIds: ObjectId[],
     session?: ClientSession,
-  ): Promise<IQuestionSubmission>;
+    expectedQueueLength?: number,
+  ): Promise<IQuestionSubmission | null>;
+
+  /** Push expertIds to pendingManualQueue (waiting for free single-allocation slot). */
+  pushPendingManualQueue(
+    questionId: string,
+    expertIds: ObjectId[],
+    session?: ClientSession,
+    expectedPendingLength?: number,
+  ): Promise<IQuestionSubmission | null>;
+
+  /** Atomically pop the first expert in pendingManualQueue if it matches expectedExpertId. */
+  popFirstPendingManualExpert(
+    questionId: string,
+    expectedExpertId: ObjectId,
+    session?: ClientSession,
+  ): Promise<IQuestionSubmission | null>;
+
+  /** Remove an expert from pendingManualQueue by 0-based index. */
+  removePendingManualQueueByIndex(
+    questionId: string,
+    index: number,
+    session?: ClientSession,
+  ): Promise<IQuestionSubmission | null>;
+
+  /** Find open/delayed/duplicate questions in `sources` with a non-empty pendingManualQueue. */
+  findQuestionsWithPendingManualQueue(
+    sources: QuestionSource[],
+  ): Promise<IQuestionSubmission[]>;
+
+  /** Find the oldest ready question in `sources` whose pendingManualQueue[0] is `expertId`. */
+  findOldestPendingManualSubmissionForExpert(
+    expertId: string,
+    sources: QuestionSource[],
+  ): Promise<IQuestionSubmission | null>;
 
   /**
    * allocateExperts (push expertIds to queue)

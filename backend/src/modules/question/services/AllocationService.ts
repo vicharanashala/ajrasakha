@@ -506,18 +506,24 @@ export class AllocationService extends BaseService {
           }
         }
 
-        // 3. Validate if the queue is full
-        if (questionSubmission.queue.length >= 10)
+        // 3. Validate if the queue (allocated + pending) is full
+        const currentPendingQueue = questionSubmission.pendingManualQueue ?? [];
+        const totalAllocatedExperts = questionSubmission.queue.length;
+        const totalPendingExperts = currentPendingQueue.length;
+        if (totalAllocatedExperts + totalPendingExperts >= 10)
           throw new BadRequestError(
             'Cannot allocate more than 10 experts for a question.',
           );
 
+        const existingExpertIds = new Set([
+          ...questionSubmission.queue.map(id => id.toString()),
+          ...currentPendingQueue.map(id => id.toString()),
+        ]);
         const hasExistingExpert = experts.some(expertId =>
-          questionSubmission.queue.includes(expertId),
+          existingExpertIds.has(expertId.toString()),
         );
 
-        // 4. Validate if the expert Id is already there in queue
-
+        // 4. Validate if the expert Id is already there in queue or pending queue
         if (hasExistingExpert) {
           throw new BadRequestError(
             'The selected expert is already in the queue. Please choose another expert.',
@@ -528,20 +534,10 @@ export class AllocationService extends BaseService {
           throw new BadRequestError('Experts list cannot be empty');
 
         // Check if adding these experts exceeds the limit of 10
-        const totalAllocatedExperts = questionSubmission.queue.length;
-        if (totalAllocatedExperts + experts.length > 10)
+        if (totalAllocatedExperts + totalPendingExperts + experts.length > 10)
           throw new BadRequestError(
-            `Cannot allocate more than 10 experts. Currently allocated: ${totalAllocatedExperts}`,
+            `Cannot allocate more than 10 experts. Currently queued: ${totalAllocatedExperts + totalPendingExperts}`,
           );
-
-        // for (let expert of experts) {
-        //   const IS_INCREMENT = true;
-        //   await this.userRepo.updateReputationScore(
-        //     expert,
-        //     IS_INCREMENT,
-        //     session,
-        //   );
-        // }
 
         const lastSubmission = questionSubmission.history.at(-1);
         const isReviewStage = Boolean(
@@ -549,8 +545,161 @@ export class AllocationService extends BaseService {
             (lastSubmission.answer || lastSubmission.status === 'reviewed'),
         );
 
+        const expertIds = experts.map(e => new ObjectId(e));
+        const isSingleAllocationSource =
+          TIME_BOUND_SOURCES.includes(question.source) ||
+          MANUAL_SOURCES.includes(question.source);
+
+        if (isSingleAllocationSource) {
+          const sourceGroup = TIME_BOUND_SOURCES.includes(question.source)
+            ? TIME_BOUND_SOURCES
+            : MANUAL_SOURCES;
+          const canActivateNow =
+            (totalAllocatedExperts === 0 || isReviewStage) &&
+            totalPendingExperts === 0;
+
+          let activateFirstNow = false;
+          if (canActivateNow) {
+            const activeCounts =
+              await this.questionSubmissionRepo.getTimeBoundActiveCountPerExpert(
+                sourceGroup,
+              );
+            const firstExpertActiveCount =
+              activeCounts.get(experts[0].toString()) ?? 0;
+            activateFirstNow = firstExpertActiveCount < 1;
+          }
+
+          if (!activateFirstNow) {
+            // First expert is busy (or another expert is already active/pending ahead of them):
+            // queue all selected experts into pendingManualQueue without breaking single-allocation.
+            const updatedPending =
+              await this.questionSubmissionRepo.pushPendingManualQueue(
+                questionId,
+                expertIds,
+                session,
+                totalPendingExperts,
+              );
+            if (!updatedPending) {
+              throw new BadRequestError(
+                'Pending allocation queue was modified concurrently by another user. Please refresh and try again.',
+              );
+            }
+            return updatedPending;
+          }
+
+          // First expert is free and question is ready: activate experts[0] now,
+          // and put any remaining selected experts into pendingManualQueue.
+          const firstExpertIds = [expertIds[0]];
+          const remainingExpertIds = expertIds.slice(1);
+
+          const updated = await this.questionSubmissionRepo.allocateExperts(
+            questionId,
+            firstExpertIds,
+            session,
+            totalAllocatedExperts,
+          );
+          if (!updated) {
+            throw new BadRequestError(
+              'Allocation queue was modified concurrently by another user. Please refresh and try again.',
+            );
+          }
+
+          if (remainingExpertIds.length > 0) {
+            const updatedWithPending =
+              await this.questionSubmissionRepo.pushPendingManualQueue(
+                questionId,
+                remainingExpertIds,
+                session,
+                totalPendingExperts,
+              );
+            if (!updatedWithPending) {
+              throw new BadRequestError(
+                'Pending allocation queue was modified concurrently by another user. Please refresh and try again.',
+              );
+            }
+          }
+
+          const firstExpertIdStr = experts[0].toString();
+          await this.userRepo.updateReputationScore(
+            firstExpertIdStr,
+            true,
+            session,
+          );
+
+          const updateData: any = {};
+          if (question.status === 'duplicate') {
+            updateData.status = 'open';
+          }
+          if (!isReviewStage && !question.firstAllocationAt) {
+            updateData.firstAllocationAt = new Date();
+          }
+          if (Object.keys(updateData).length > 0) {
+            await this.questionRepo.updateQuestion(
+              questionId,
+              updateData,
+              session,
+            );
+          }
+
+          if (isReviewStage) {
+            const userSubmissionData: ISubmissionHistory = {
+              updatedBy: expertIds[0],
+              createdAt: new Date(),
+              status: 'in-review',
+              updatedAt: new Date(),
+            };
+            await this.questionSubmissionRepo.update(
+              questionId,
+              userSubmissionData,
+              session,
+              false,
+            );
+            await this.notificationService.saveTheNotifications(
+              'A new Review has been assigned to you',
+              'New Review Assigned',
+              questionId.toString(),
+              firstExpertIdStr,
+              'peer_review',
+            );
+          } else {
+            await this.notificationService.saveTheNotifications(
+              'A Question has been assigned for answering',
+              'Answer Creation Assigned',
+              questionId.toString(),
+              firstExpertIdStr,
+              'answer_creation',
+            );
+          }
+
+          await this.questionSubmissionRepo.setCurrentExpertAllocatedAt(
+            questionId,
+            new Date(),
+            session,
+          );
+
+          return (
+            (await this.questionSubmissionRepo.getByQuestionId(
+              questionId,
+              session,
+            )) ?? updated
+          );
+        }
+
+        // Non-single-allocation sources: preserve multi-expert queue behavior with concurrency guard
+        const updated = await this.questionSubmissionRepo.allocateExperts(
+          questionId,
+          expertIds,
+          session,
+          totalAllocatedExperts,
+        );
+        if (!updated) {
+          throw new BadRequestError(
+            'Allocation queue was modified concurrently by another user. Please refresh and try again.',
+          );
+        }
+
         // If manual allocation is for author (no answer submitted yet) and queue is currently empty
-        if (!isReviewStage && questionSubmission.queue.length === 0) {
+        if (!isReviewStage && totalAllocatedExperts === 0) {
           const firstPerson = experts[0];
           const IS_INCREMENT = true;
           await this.userRepo.updateReputationScore(
@@ -596,8 +745,6 @@ export class AllocationService extends BaseService {
           await this.questionRepo.updateQuestion(questionId, updateData, session);
         }
 
-        const expertIds = experts.map(e => new ObjectId(e));
-
         // if at review stage (last submission has an answer or is reviewed)
         if (isReviewStage) {
           const expertId = expertIds[0];
@@ -633,20 +780,9 @@ export class AllocationService extends BaseService {
             false,
           );
         }
-        //7. Update question submission with new experts
-        const updated = await this.questionSubmissionRepo.allocateExperts(
-          questionId,
-          expertIds,
-          session,
-        );
 
         //8. For time-bound questions: start the 45-min clock.
-        // NOTE: do NOT force isAutoAllocate back on here — a moderator who
-        // explicitly turned auto-allocate off before assigning an expert must
-        // have that choice respected (otherwise it silently re-enables on
-        // refresh for AJRASAKHA/WHATSAPP questions).
         if (question.source === 'WHATSAPP' || question.source === 'AJRASAKHA') {
-          // Run outside transaction (non-critical, fire-and-forget style)
           setImmediate(async () => {
             try {
               await this.questionSubmissionRepo.setCurrentExpertAllocatedAt(
@@ -667,6 +803,192 @@ export class AllocationService extends BaseService {
       });
     } catch (error) {
       throw new InternalServerError(`Failed to allocate experts: ${error}`);
+    }
+  }
+
+  /**
+   * Atomically promotes `expertId` from `pendingManualQueue[0]` into `queue`
+   * (and `history` if at review stage), updates reputation, sets timestamps, and
+   * sends the assignment notification. Returns true if promoted, false if skipped.
+   */
+  private async activatePendingManualExpert(
+    questionId: string,
+    expertId: string,
+    question: IQuestion,
+    isReviewStage: boolean,
+  ): Promise<boolean> {
+    let promoted = false;
+    await this._withTransaction(async (session: ClientSession) => {
+      const expertObjId = new ObjectId(expertId);
+      const popped = await this.questionSubmissionRepo.popFirstPendingManualExpert(
+        questionId,
+        expertObjId,
+        session,
+      );
+      if (!popped) return;
+
+      const latestQuestion = await this.questionRepo.getById(questionId, session);
+      if (
+        !latestQuestion ||
+        latestQuestion.status === 'in-review' ||
+        latestQuestion.status === 'closed' ||
+        latestQuestion.status === 'pae_submitted'
+      ) {
+        throw new BadRequestError('Question is no longer open for allocation');
+      }
+
+      await this.questionSubmissionRepo.allocateExperts(
+        questionId,
+        [expertObjId],
+        session,
+      );
+
+      if (isReviewStage) {
+        const userSubmissionData: ISubmissionHistory = {
+          updatedBy: expertObjId,
+          createdAt: new Date(),
+          status: 'in-review',
+          updatedAt: new Date(),
+        };
+        await this.questionSubmissionRepo.update(
+          questionId,
+          userSubmissionData,
+          session,
+          false,
+        );
+      }
+
+      await this.userRepo.updateReputationScore(expertId, true, session);
+
+      const updateData: any = {};
+      if (latestQuestion.status === 'duplicate') {
+        updateData.status = 'open';
+      }
+      if (!isReviewStage && !latestQuestion.firstAllocationAt) {
+        updateData.firstAllocationAt = new Date();
+      }
+      if (Object.keys(updateData).length > 0) {
+        await this.questionRepo.updateQuestion(questionId, updateData, session);
+      }
+
+      await this.questionSubmissionRepo.setCurrentExpertAllocatedAt(
+        questionId,
+        new Date(),
+        session,
+      );
+
+      promoted = true;
+    });
+
+    if (promoted) {
+      await this.notificationService
+        .saveTheNotifications(
+          isReviewStage
+            ? 'A new Review has been assigned to you'
+            : 'A Question has been assigned for answering',
+          isReviewStage ? 'New Review Assigned' : 'Answer Creation Assigned',
+          questionId.toString(),
+          expertId,
+          isReviewStage ? 'peer_review' : 'answer_creation',
+        )
+        .catch((err: any) =>
+          console.error(
+            `[activatePendingManualExpert] Failed to notify ${expertId} for ${questionId}:`,
+            err?.message,
+          ),
+        );
+    }
+
+    return promoted;
+  }
+
+  /**
+   * Called after an expert completes a question (answer or review):
+   *  1. If `completedQuestionId` has a `pendingManualQueue[0]` and that expert is free
+   *     in the question's source group, promote them onto `completedQuestionId`.
+   *  2. Since `completedUserId` just freed a slot in that source group, check if they
+   *     are now free and waiting at `pendingManualQueue[0]` on any other question; if so,
+   *     promote them onto the oldest such question.
+   */
+  async processPendingManualAllocations(
+    completedQuestionId: string,
+    completedUserId: string,
+  ): Promise<void> {
+    try {
+      const completedQuestion = await this.questionRepo.getById(completedQuestionId);
+      if (!completedQuestion) return;
+
+      const isTimeBound = TIME_BOUND_SOURCES.includes(completedQuestion.source);
+      const isManual = MANUAL_SOURCES.includes(completedQuestion.source);
+      if (!isTimeBound && !isManual) return;
+
+      const sourceGroup = isTimeBound ? TIME_BOUND_SOURCES : MANUAL_SOURCES;
+      const MAX_ACTIVE = 1;
+
+      // 1. Advance next pending expert on THIS question if ready & free
+      if (
+        completedQuestion.status === 'open' ||
+        completedQuestion.status === 'delayed' ||
+        completedQuestion.status === 'duplicate'
+      ) {
+        const sub = await this.questionSubmissionRepo.getByQuestionId(
+          completedQuestionId,
+        );
+        const pendingFirst = sub?.pendingManualQueue?.[0]?.toString();
+        if (sub && pendingFirst) {
+          const queueLen = sub.queue?.length ?? 0;
+          const lastHistory = sub.history?.at(-1);
+          const isReviewStage = Boolean(
+            lastHistory &&
+              (lastHistory.answer || lastHistory.status === 'reviewed'),
+          );
+          const isReady = queueLen === 0 || isReviewStage;
+
+          if (isReady && (sub.history?.length ?? 0) < 10) {
+            const activeCounts =
+              await this.questionSubmissionRepo.getTimeBoundActiveCountPerExpert(
+                sourceGroup,
+              );
+            if ((activeCounts.get(pendingFirst) ?? 0) < MAX_ACTIVE) {
+              await this.activatePendingManualExpert(
+                completedQuestionId,
+                pendingFirst,
+                completedQuestion,
+                queueLen > 0,
+              );
+            }
+          }
+        }
+      }
+
+      // 2. Check if completedUserId is now free and waiting at pendingManualQueue[0] on another question
+      const activeCountsAfter =
+        await this.questionSubmissionRepo.getTimeBoundActiveCountPerExpert(
+          sourceGroup,
+        );
+      if ((activeCountsAfter.get(completedUserId.toString()) ?? 0) < MAX_ACTIVE) {
+        const waitingSub =
+          await this.questionSubmissionRepo.findOldestPendingManualSubmissionForExpert(
+            completedUserId.toString(),
+            sourceGroup,
+          );
+        if (waitingSub && (waitingSub as any).question) {
+          const waitingQId = waitingSub.questionId.toString();
+          const waitingQ = (waitingSub as any).question as IQuestion;
+          const isReviewStage = (waitingSub.queue?.length ?? 0) > 0;
+          await this.activatePendingManualExpert(
+            waitingQId,
+            completedUserId.toString(),
+            waitingQ,
+            isReviewStage,
+          );
+        }
+      }
+    } catch (error: any) {
+      console.error(
+        `[processPendingManualAllocations] Non-fatal error for q=${completedQuestionId}, user=${completedUserId}:`,
+        error?.message ?? error,
+      );
     }
   }
 
@@ -911,6 +1233,21 @@ export class AllocationService extends BaseService {
       //3. Get the current expert queue from the question submission
       const submissionQueue = questionSubmission.queue || [];
       const submissionHistory = questionSubmission.history || [];
+
+      // If index points into pendingManualQueue (after allocated `queue`), remove from there.
+      if (index >= submissionQueue.length) {
+        const pendingIndex = index - submissionQueue.length;
+        const pendingQueue = questionSubmission.pendingManualQueue || [];
+        if (pendingIndex < 0 || pendingIndex >= pendingQueue.length) {
+          throw new BadRequestError(`Invalid queue index: ${index}`);
+        }
+        return await this.questionSubmissionRepo.removePendingManualQueueByIndex(
+          questionId,
+          pendingIndex,
+          session,
+        );
+      }
+
       //4. Extract the expert ID based on the provided index
       const expertId = submissionQueue[index]?.toString();
       //5. Decrease the expert's reputation score (since being removed)
@@ -2590,6 +2927,7 @@ export class AllocationService extends BaseService {
         stuckSubmissions,
         unallocatedSubmissions,
         answeredNeedingReviewer,
+        pendingManualSubmissions,
       ] = await Promise.all([
         // Fetch BOTH training and real questions (isAdmin=true bypasses the training
         // filter). Each question is then routed to the right expert pool by
@@ -2614,6 +2952,9 @@ export class AllocationService extends BaseService {
           undefined,
           true,
         ),
+        this.questionSubmissionRepo.findQuestionsWithPendingManualQueue(
+          sources,
+        ),
       ]);
 
       const byCreatedAt = (a: any, b: any) =>
@@ -2624,10 +2965,21 @@ export class AllocationService extends BaseService {
       unallocatedSubmissions.sort(byCreatedAt);
       answeredNeedingReviewer.sort(byCreatedAt);
 
+      const pendingManualQuestionIds = new Set(
+        pendingManualSubmissions.map((s: any) => s.questionId?.toString()),
+      );
+      const filteredUnallocated = unallocatedSubmissions.filter(
+        (s: any) => !pendingManualQuestionIds.has(s.questionId?.toString()),
+      );
+      const filteredNeedsReviewer = answeredNeedingReviewer.filter(
+        (s: any) => !pendingManualQuestionIds.has(s.questionId?.toString()),
+      );
+
       const totalWork =
         stuckSubmissions.length +
-        unallocatedSubmissions.length +
-        answeredNeedingReviewer.length;
+        filteredUnallocated.length +
+        filteredNeedsReviewer.length +
+        pendingManualSubmissions.length;
       //console.log('the total work coming====', totalWork);
       if (!totalWork) {
         return {
@@ -2714,6 +3066,36 @@ export class AllocationService extends BaseService {
       // Track provisional additions during this run to respect cap within batch
       const provisionalCounts = new Map<string, number>(timeBoundCounts);
 
+      // 3a. Promote any ready manually-selected pending experts whose slot is now free
+      for (const pendingSub of pendingManualSubmissions) {
+        const nextPendingId = (pendingSub as any).pendingManualQueue?.[0]?.toString();
+        const q = (pendingSub as any).question as IQuestion | undefined;
+        const qId = pendingSub.questionId?.toString();
+        if (!nextPendingId || !q || !qId) continue;
+
+        const qLen = (pendingSub.queue ?? []).length;
+        const hList = pendingSub.history ?? [];
+        const lastH = hList[hList.length - 1];
+        const isReviewStage = Boolean(
+          lastH && (lastH.answer || lastH.status === 'reviewed'),
+        );
+        const isReady = qLen === 0 || isReviewStage;
+        if (!isReady || hList.length >= 10) continue;
+
+        const currentCount = provisionalCounts.get(nextPendingId) ?? 0;
+        if (currentCount >= MAX_TIME_BOUND) continue;
+
+        const promoted = await this.activatePendingManualExpert(
+          qId,
+          nextPendingId,
+          q,
+          qLen > 0,
+        );
+        if (promoted) {
+          provisionalCounts.set(nextPendingId, currentCount + 1);
+        }
+      }
+
       // ── Full diagnostic dump: every question to allocate + every expert + availability ──
       const summarizeSub = (s: any) => ({
         questionId: (s.questionId ?? s._id)?.toString(),
@@ -2766,11 +3148,11 @@ export class AllocationService extends BaseService {
         })),
         // Opened-but-idle reallocation disabled — see note above. Once a question is
         // opened it stays with its current expert and is NOT added to the work queue.
-        ...unallocatedSubmissions.map((s: any) => ({
+        ...filteredUnallocated.map((s: any) => ({
           type: 'unallocated' as WorkType,
           submission: s,
         })),
-        ...answeredNeedingReviewer.map((s: any) => ({
+        ...filteredNeedsReviewer.map((s: any) => ({
           type: 'needsReviewer' as WorkType,
           submission: s,
         })),
@@ -2826,9 +3208,9 @@ export class AllocationService extends BaseService {
       // and MAY take reviewer work. `unallocatedRemaining` tracks how many never-allocated
       // questions are still pending; the needsReviewer STF guard checks it (not a run-wide
       // flag) so a free STF isn't wrongly blocked from review-level questions.
-      const hasUnallocatedSubmissions = unallocatedSubmissions.length > 0;
+      const hasUnallocatedSubmissions = filteredUnallocated.length > 0;
       let unallocatedProcessed = 0;
-      let unallocatedRemaining = unallocatedSubmissions.length;
+      let unallocatedRemaining = filteredUnallocated.length;
 
       for (const {type, submission} of workQueue) {
         const questionId = submission.questionId?.toString();
