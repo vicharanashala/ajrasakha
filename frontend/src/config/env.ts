@@ -41,7 +41,12 @@ type EnvKey =
   | "VITE_POP_API_URL"
 
   // Festive theme: "auto" (calendar), "off", or "diwali" (force on)
-  | "VITE_FESTIVE_THEME";
+  | "VITE_FESTIVE_THEME"
+
+  // Voice input (speech-to-text) and text-to-speech playback
+  | "VITE_VOICE_INPUT_ENABLED"
+  | "VITE_TTS_ENABLED"
+  | "VITE_VOICE_DEFAULT_LOCALE";
 
 /**
  * Internal getter (single source of truth)
@@ -106,6 +111,13 @@ export const env = {
   popApiUrl: () => getEnv("VITE_POP_API_URL", false, "") || `${apiBase()}/pop`,
 
   festiveTheme: () => getEnv("VITE_FESTIVE_THEME", false, "auto"),
+
+  // Both features default to ON; set a flag to "false" to hide it entirely.
+  voice: {
+    inputEnabled: () => getEnv("VITE_VOICE_INPUT_ENABLED", false, "true") !== "false",
+    ttsEnabled: () => getEnv("VITE_TTS_ENABLED", false, "true") !== "false",
+    defaultLocale: () => getEnv("VITE_VOICE_DEFAULT_LOCALE", false, "en-IN"),
+  },
 };
 
 /** API base URL without a trailing slash, e.g. "https://…run.app/api". */
