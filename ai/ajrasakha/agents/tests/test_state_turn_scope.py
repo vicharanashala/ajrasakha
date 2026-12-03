@@ -3,7 +3,9 @@
 from unittest.mock import Mock, patch
 
 import pytest
+from httpx import Request
 from langchain_core.messages import AIMessage, HumanMessage
+from openai import APIConnectionError
 
 from ajrasakha.agents.location_context import (
     latest_human_text,
@@ -21,7 +23,7 @@ class _StaticPlannerModel:
     def __init__(self, output):
         self.output = output
 
-    def with_structured_output(self, _schema):
+    def with_structured_output(self, _schema, *, method):
         return self
 
     async def ainvoke(self, _messages, config=None):
@@ -31,11 +33,14 @@ class _StaticPlannerModel:
 class _UnavailablePlannerModel:
     """Structured-output stand-in that exercises the planner fallback path."""
 
-    def with_structured_output(self, _schema):
+    def __init__(self, error):
+        self.error = error
+
+    def with_structured_output(self, _schema, *, method):
         return self
 
     async def ainvoke(self, _messages, config=None):
-        raise TimeoutError("planner unavailable")
+        raise self.error
 
 
 def test_state_not_leaked_from_old_karnataka_message():
@@ -122,7 +127,17 @@ async def test_gdb_uses_kerala_from_rephrased_plan_not_stale_gps_punjab():
 
 
 @pytest.mark.asyncio
-async def test_state_does_not_leak_on_new_question_with_gps():
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError("planner unavailable"),
+        APIConnectionError(
+            request=Request("POST", "https://api.minimax.io/v1/chat/completions")
+        ),
+    ],
+    ids=["timeout", "connection-error"],
+)
+async def test_state_does_not_leak_on_new_question_with_gps(error):
     from ajrasakha.agents.planner import planner_node
     from langchain_core.runnables import RunnableConfig
 
@@ -148,10 +163,11 @@ async def test_state_does_not_leak_on_new_question_with_gps():
 
     with patch(
         "ajrasakha.agents.planner.get_minimax_chat_model",
-        return_value=_UnavailablePlannerModel(),
+        return_value=_UnavailablePlannerModel(error),
     ):
         res = await planner_node(state, RunnableConfig())
     new_plan = res["plan"]
+    assert new_plan["reasoning"] == "fallback_default"
     assert new_plan["entities"].get("state") is None
     assert new_plan["entities"].get("district") is None
 

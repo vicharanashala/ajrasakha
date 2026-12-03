@@ -15,9 +15,9 @@ import logging
 import re
 from typing import Optional
 
-from ajrasakha.agents.config import get_minimax_chat_model
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig, patch_config
+from openai import APIConnectionError, APIStatusError, APITimeoutError
 from pydantic import BaseModel, Field
 
 from ajrasakha.agents.config import PLANNER_MODEL, resolve_thread_id, resolve_user_id, get_minimax_chat_model
@@ -507,7 +507,7 @@ async def _apply_domain_and_crop_async(
                 additional_remarks=additional_text,
                 default_crop_required=bool(policy.get("default_crop_required")),
                 llm=get_minimax_chat_model(
-                    max_tokens=16,
+                    max_tokens=512,
                     temperature=0,
                 ),
                 model_name=PLANNER_MODEL,
@@ -795,7 +795,9 @@ async def planner_node(
 
     try:
         planner_llm = get_minimax_chat_model()
-        llm = planner_llm.with_structured_output(PlannerOutput)
+        llm = planner_llm.with_structured_output(
+            PlannerOutput, method="function_calling"
+        )
         output = await llm.ainvoke(llm_messages, config=_planner_invoke_config(config))
         trace_llm_response(
             "planner",

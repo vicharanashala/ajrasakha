@@ -114,7 +114,7 @@ async def is_crop_specific_question(
             domain=domain,
         )
         if llm is None:
-            llm = get_minimax_chat_model(max_tokens=16, temperature=0)
+            llm = get_minimax_chat_model(max_tokens=512, temperature=0)
         response = await llm.ainvoke(llm_messages, config=config)
         raw = response.content if isinstance(response.content, str) else str(response.content)
         decision = parse_crop_classification(raw, fallback=default_crop_required)

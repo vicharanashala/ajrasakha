@@ -17,10 +17,7 @@ The ACC Agent supports two connected use cases:
 2. Extract a query, let a human verify it, then produce an answer using one or
    more domain agents.
 
-Its transcript-extraction node uses Claude Sonnet for reliable structured
-extraction of farmer details and multiple questions. The planning and assembly
-nodes continue to use the shared self-hosted, OpenAI-compatible MiniMax chat
-model.
+Transcript extraction, planning, and answer assembly use the shared MiniMax chat model.
 
 ## Architecture
 
@@ -271,9 +268,9 @@ Example multiple-query extraction:
 Configure MiniMax for all ACC agent operations (transcript extraction, planning, and answer assembly):
 
 ```dotenv
-MINIMAX_BASE_URL=http://100.100.108.41:8001/v1/
+MINIMAX_BASE_URL=https://api.minimax.io/v1
 MINIMAX_API_KEY=<your-api-key>
-MINIMAX_MODEL=MiniMaxAI/MiniMax-M2.7
+MINIMAX_MODEL=MiniMax-M3.1-Flash
 ```
 
 Configure LGD normalization when official state/district matching is needed:
