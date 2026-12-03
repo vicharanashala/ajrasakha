@@ -390,6 +390,7 @@ export interface UserDetailEntry {
   farmerProfile?: FarmerProfile;
   createdAt: Date;
   isVerified?: boolean;
+  emailVerified?: boolean;
 }
 
 export interface PaginatedUserDetails {
@@ -1197,7 +1198,25 @@ export interface IChatbotRepository {
       userRole?: string;
       isVerified?: boolean;
     },
-  ): Promise<boolean>;
+  ): Promise<{
+    success: boolean;
+    userId: string;
+    user: any;
+    verificationToken?: { rawToken: string; expiresAt: Date } | null;
+    verificationEligible: boolean;
+  }>;
+
+  createEmailVerificationToken(
+    userId: string | any,
+    email: string,
+    source?: string,
+  ): Promise<{ rawToken: string; expiresAt: Date }>;
+
+  verifyEmailToken(
+    token: string,
+    userId: string,
+    source?: string,
+  ): Promise<{ success: boolean; message: string; user?: any }>;
 
   verifyUser(
     userId: string,

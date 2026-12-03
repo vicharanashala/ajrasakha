@@ -8,6 +8,12 @@ import {
 import {AnalyticsMongoDatabase} from '../AnalyticsMongoDatabase.js';
 import {AnnamDatabase} from '../AnnamDatabase.js';
 import {GLOBAL_TYPES} from '#root/types.js';
+import {
+  isEmailVerificationEligibleRole,
+  isRupExceptionEmail,
+  generateEmailVerificationToken,
+  hashVerificationToken,
+} from '#root/utils/buildVerificationEmailTemplate.js';
 import type {
   IChatbotRepository,
   KpiSummary,
@@ -132,6 +138,7 @@ interface IUser {
   role?: string;
   userRole?: string;
   isVerified?: boolean;
+  emailVerified?: boolean;
   createdAt: Date;
   updatedAt: Date;
   farmerProfile?: {
@@ -488,6 +495,7 @@ export class ChatbotRepository implements IChatbotRepository {
   private conversations!: Collection<IConversation>;
   private messagesCollection!: Collection<any>;
   private sessionCollection!: Collection<any>;
+  private emailTokensCollection!: Collection<any>;
 
   constructor(
     // @inject(GLOBAL_TYPES.analyticsDatabase) //vicharansahsa
@@ -517,6 +525,7 @@ export class ChatbotRepository implements IChatbotRepository {
     this.conversations = await db.getCollection<IConversation>('conversations');
     this.messagesCollection = await db.getCollection<any>('messages');
     this.sessionCollection = await db.getCollection<any>('sessions');
+    this.emailTokensCollection = await db.getCollection<any>('email_verification_tokens');
   }
   private annamMessagesCollection!: Collection<any>;
 
@@ -8190,6 +8199,7 @@ export class ChatbotRepository implements IChatbotRepository {
           totalQuestions: countMap.get(String(u._id)) ?? 0,
           createdAt: u.createdAt,
           isVerified: u.isVerified ?? true,
+          emailVerified: u.emailVerified ?? false,
           farmerProfile: u.farmerProfile ?? undefined,
         }));
 
@@ -11759,6 +11769,119 @@ async getAllUserMessageIds(
     }
   }
 
+  async createEmailVerificationToken(
+    userId: string | ObjectId,
+    email: string,
+    source = 'annam',
+  ): Promise<{ rawToken: string; expiresAt: Date }> {
+    await this.init(source);
+    const userObjectId = typeof userId === 'string' ? new ObjectId(userId) : userId;
+    const { rawToken, tokenHash, expiresAt } = generateEmailVerificationToken(15);
+
+    try {
+      // Invalidate any existing unused tokens for this user
+      await this.emailTokensCollection.updateMany(
+        { userId: userObjectId, used: false },
+        { $set: { used: true, usedAt: new Date() } }
+      );
+
+      await this.emailTokensCollection.insertOne({
+        userId: userObjectId,
+        email: email.trim().toLowerCase(),
+        tokenHash,
+        expiresAt,
+        used: false,
+        usedAt: null,
+        createdAt: new Date(),
+      });
+    } catch (err: any) {
+      console.error('[createEmailVerificationToken] Error creating token:', err);
+      throw new InternalServerError('Failed to create email verification token');
+    }
+
+    return { rawToken, expiresAt };
+  }
+
+  async verifyEmailToken(
+    token: string,
+    userId: string,
+    source = 'annam',
+  ): Promise<{ success: boolean; message: string; user?: any }> {
+    if (!token || typeof token !== 'string' || !token.trim()) {
+      throw new BadRequestError('Verification token is required');
+    }
+    if (!userId || !ObjectId.isValid(userId)) {
+      throw new BadRequestError('Invalid or missing user ID');
+    }
+
+    await this.init(source);
+    const userObjectId = new ObjectId(userId);
+    const user = await this.users.findOne({ _id: userObjectId });
+    if (!user) {
+      throw new NotFoundError('User not found in web application');
+    }
+
+    const tokenHash = hashVerificationToken(token);
+
+    // 1. Validate token hash and user ID existence
+    const tokenDoc = await this.emailTokensCollection.findOne({
+      userId: userObjectId,
+      tokenHash,
+    });
+
+    if (!tokenDoc) {
+      throw new BadRequestError('Invalid verification link. Token or user does not exist.');
+    }
+
+    // 2. Validate usage status (Prevent token reuse)
+    if (tokenDoc.used) {
+      throw new BadRequestError('This verification link has already been used.');
+    }
+
+    // 3. Validate expiry (token should be valid for 15 minutes)
+    if (tokenDoc.expiresAt.getTime() < Date.now()) {
+      throw new BadRequestError('This verification link has expired. Verification links are valid for 15 minutes.');
+    }
+
+    // 4. Prevent token reuse and concurrent verification atomically
+    const updatedToken = await this.emailTokensCollection.findOneAndUpdate(
+      {
+        _id: tokenDoc._id,
+        used: false,
+        expiresAt: { $gt: new Date() },
+      },
+      {
+        $set: {
+          used: true,
+          usedAt: new Date(),
+        },
+      },
+      { returnDocument: 'after' }
+    );
+
+    if (!updatedToken) {
+      throw new BadRequestError('This verification link has already been used or has expired.');
+    }
+
+    // 5. Update emailVerified field in the web application to true
+    const updatedUser = await this.users.findOneAndUpdate(
+      { _id: userObjectId },
+      {
+        $set: {
+          emailVerified: true,
+          updatedAt: new Date(),
+        },
+      },
+      { returnDocument: 'after' }
+    );
+
+    return {
+      success: true,
+      message: 'Email verified successfully',
+      user: updatedUser,
+    };
+  }
+
   async addUser(
     source: string,
     data: {
@@ -11768,7 +11891,13 @@ async getAllUserMessageIds(
       userRole?: string;
       isVerified?: boolean;
     },
-  ): Promise<boolean> {
+  ): Promise<{
+    success: boolean;
+    userId: string;
+    user: any;
+    verificationToken?: { rawToken: string; expiresAt: Date } | null;
+    verificationEligible: boolean;
+  }> {
     if (source === 'whatsapp') {
       throw new BadRequestError(
         'Add farmer functionality is not supported for whatsapp source',
@@ -11827,7 +11956,29 @@ async getAllUserMessageIds(
       };
 
       const result = await this.users.insertOne(newUserDoc);
-      return result.acknowledged;
+      const insertedUserId = result.insertedId;
+
+      const userRole = data.userRole || 'FARMER';
+      const isEligible = isEmailVerificationEligibleRole(userRole);
+      const isRup = isRupExceptionEmail(data.email);
+      const shouldSendVerification = isEligible && !isRup;
+
+      let verificationToken: { rawToken: string; expiresAt: Date } | null = null;
+      if (shouldSendVerification) {
+        verificationToken = await this.createEmailVerificationToken(
+          insertedUserId,
+          data.email,
+          source,
+        );
+      }
+
+      return {
+        success: result.acknowledged,
+        userId: insertedUserId.toString(),
+        user: { ...newUserDoc, _id: insertedUserId },
+        verificationToken,
+        verificationEligible: shouldSendVerification,
+      };
     } catch (error: any) {
       if (error instanceof BadRequestError) {
         throw error;

@@ -338,7 +338,23 @@ export interface IChatbotService {
       userRole?: string;
       isVerified?: boolean;
     },
-  ): Promise<boolean>;
+  ): Promise<{
+    success: boolean;
+    userId: string;
+    verificationEmailSent: boolean;
+    user?: any;
+  }>;
+
+  verifyEmailToken(
+    token: string,
+    userId: string,
+    source?: string,
+  ): Promise<{ success: boolean; message: string; user?: any }>;
+
+  resendVerificationEmail(
+    email: string,
+    source?: string,
+  ): Promise<{ success: boolean; message: string }>;
   // getDailyActiveUsersTrend(source: string, userType: string,startDate?: Date, endDate?: Date ):Promise<any>;
   // getMonthlyActiveUsersTrend(source: string, userType: string,startDate?: Date, endDate?: Date ): Promise<any>;
   // getWeeklyActiveUsersTrend(source: string, userType: string,startDate?: Date, endDate?: Date ): Promise<any>;

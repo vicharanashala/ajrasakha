@@ -56,22 +56,39 @@ export function useAddUser() {
       );
       return { ...result, reviewResult };
     },
-    onSuccess: (_data, variables) => {
+    onSuccess: (data: any, variables) => {
       queryClient.invalidateQueries({ queryKey: ['user-details'] });
       if (variables.data.target === 'review_system') {
         queryClient.invalidateQueries({ queryKey: ['admin'] });
         toast.success('Review system user added successfully');
         return;
       }
+
+      const emailSent = data?.verificationEmailSent ?? false;
+      const isRupEmail = variables.data.email?.trim().toLowerCase().startsWith('rup');
+
       if (
         variables.data.userRole === 'district_coordinator' ||
         variables.data.userRole === 'block_coordinator'
       ) {
         queryClient.invalidateQueries({ queryKey: ['admin'] });
-        toast.success('User added to both systems successfully');
+        if (emailSent && !isRupEmail) {
+          toast.success(
+            'User added to both systems successfully. Verification email sent, check your email to verify the user'
+          );
+        } else {
+          toast.success('User added to both systems successfully');
+        }
         return;
       }
-      toast.success('Farmer added successfully');
+
+      if (emailSent && !isRupEmail) {
+        toast.success(
+          'Farmer added successfully. Verification email sent, check your email to verify the farmer'
+        );
+      } else {
+        toast.success('Farmer added successfully');
+      }
     },
     onError: (error: any) => {
       toast.error(error?.message || 'Failed to add user');

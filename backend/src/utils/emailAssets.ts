@@ -30,3 +30,7 @@ export function annamLogoInlineAttachment() {
     cid: ANNAM_LOGO_CID,
   };
 }
+
+export function annamLogoDataUri(): string {
+  return `data:image/png;base64,${ANNAM_LOGO_BASE64}`;
+}

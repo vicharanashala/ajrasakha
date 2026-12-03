@@ -52,11 +52,19 @@ function buildTransportOptions(): any | null {
   };
 }
 
+export interface InlineImageAttachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+  cid: string;
+}
+
 export async function sendEmailNotification(
   email: string | string[],
   title: string,
   message: string,
   html?: string,
+  inlineImages?: InlineImageAttachment[],
 ) {
   const transportOptions = buildTransportOptions();
   if (!transportOptions) {
@@ -75,6 +83,7 @@ export async function sendEmailNotification(
       subject: title,
     // text: message,
       html,
+      ...(inlineImages?.length ? {attachments: inlineImages} : {}),
     });
   } catch (error) {
     throw error;

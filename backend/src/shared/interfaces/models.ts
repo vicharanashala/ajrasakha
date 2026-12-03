@@ -60,6 +60,8 @@ export interface IUser {
    *  (Legacy records may hold string[] or { number, name[] }.) */
   kvkCovered?: IKVKCoveredItem[] | null;
   isVerified?: boolean;
+  emailVerified?: boolean;
+  userRole?: string;
   isCallAgentActive?: boolean;
   lastAgentActiveAt?: Date;
   Call_centre_manager?: boolean;

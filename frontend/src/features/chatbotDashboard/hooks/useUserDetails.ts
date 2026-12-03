@@ -45,6 +45,7 @@ export interface UserDetail {
   farmerProfile?: FarmerProfile;
   createdAt?: string;
   isVerified?: boolean;
+  emailVerified?: boolean;
 }
 
 export interface PaginatedUserDetailsResponse {
