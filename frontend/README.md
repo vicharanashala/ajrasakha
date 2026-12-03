@@ -290,6 +290,84 @@ Once we've created the derived store we can use it in the `App` component just l
 
 You can find out everything you need to know on how to use TanStack Store in the [TanStack Store documentation](https://tanstack.com/store/latest).
 
+## Voice Input & Text-to-Speech
+
+Push-to-talk speech input and per-response audio playback, built on the browser's
+[Web Speech API](https://developer.mozilla.org/docs/Web/API/Web_Speech_API). No
+backend, API key or new dependency is needed. All code lives in `src/features/voice/`.
+
+### Where it is used
+
+- **Voice input** - the "Voice" button beside *Question Text* in the add/edit question
+  dialog (`AddOrEditQuestionDialog`). The transcript is **appended** to the field for
+  review; it is never auto-submitted.
+- **Listen (TTS)** - on each answer in the question details view (`AnswerContent`).
+
+To add either to another screen:
+
+```tsx
+import { VoiceInputButton, TtsControls, stopAllSpeech } from "@/features/voice";
+
+<VoiceInputButton onTranscript={(text) => setValue((v) => `${v} ${text}`.trim())} />
+<TtsControls id={`answer-${answer._id}`} text={answer.answer} />
+
+// When a new prompt is submitted:
+stopAllSpeech();
+```
+
+`id` must be unique per response. `lang` (e.g. `"hi-IN"`) is optional on both components.
+
+### Behaviour
+
+| Concern | Behaviour |
+| --- | --- |
+| Input states | `idle` -> `listening` -> `processing` -> `idle`, plus `error` and `unsupported` |
+| Controls | Start, **Done** (stop and use the transcript), **Cancel** (discard) |
+| Errors | Permission denied, no speech, network, no microphone and language errors show a short, non-blocking message. Typing is never disabled. |
+| Unsupported browser | The voice button is disabled with an explanation; the TTS controls are hidden. Text stays fully usable. |
+| One stream at a time | Playing a response stops any other. Audio also stops on unmount, page hide, and when a new voice capture starts. |
+| Missing voice pack | If voices are installed but none speaks the language, a notice is shown instead of reading with the wrong voice. |
+| Microphone release | Recognition is aborted on cancel and on unmount, so no mic session lingers. |
+| Language | Input: explicit `lang` -> browser language -> `VITE_VOICE_DEFAULT_LOCALE`. Playback: explicit `lang` -> script of the text (Devanagari -> `hi-IN`, Telugu -> `te-IN`, ...) -> English browser language -> default. |
+
+### Configuration
+
+Both features are on by default. See `.env.example`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `VITE_VOICE_INPUT_ENABLED` | `true` | `false` hides the voice input button |
+| `VITE_TTS_ENABLED` | `true` | `false` hides the Listen controls |
+| `VITE_VOICE_DEFAULT_LOCALE` | `en-IN` | Fallback BCP-47 locale |
+
+### Architecture
+
+```
+services/   framework-agnostic, no React, injectable engines (this is what tests fake)
+  speechRecognitionService.ts   push-to-talk state machine
+  speechSynthesisService.ts     playback controller (one stream, session tokens, chunking)
+  speechPlayback.ts             app-wide singleton + stopAllSpeech()
+  speechSupport.ts, locale.ts   feature detection and locale resolution
+hooks/      useSpeechRecognition, useSpeechSynthesis (useSyncExternalStore bindings)
+components/ VoiceInputButton, TtsControls (thin, state-driven, accessible)
+```
+
+### Browser support
+
+Speech recognition works in Chromium browsers and Safari (Chrome sends audio to a
+cloud service, so it needs a connection); Firefox does not implement it, so the
+voice button is shown disabled there. Speech synthesis is widely supported, but
+the available voices (and so the available languages) depend on the user's OS.
+
+### Tests
+
+```bash
+pnpm test src/features/voice
+```
+
+Covers state transitions, error and unsupported fallbacks, single-stream playback,
+and unmount cleanup, using fake engines (`services/testFakes.ts`).
+
 # Demo files
 
 Files prefixed with `demo` can be safely deleted. They are there to provide a starting point for you to play around with the features you've installed.

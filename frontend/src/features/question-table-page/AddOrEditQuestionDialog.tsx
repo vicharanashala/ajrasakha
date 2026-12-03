@@ -39,6 +39,7 @@ import {
 } from "../../components/atoms/tooltip";
 import { Button } from "../../components/atoms/button";
 import { Textarea } from "../../components/atoms/textarea";
+import { VoiceInputButton } from "../voice";
 import { ScrollArea } from "../../components/atoms/scroll-area";
 import {
   Select,
@@ -664,9 +665,27 @@ export const AddOrEditQuestionDialog = ({
             <ScrollArea className="flex-1 pr-4">
               <div className="grid gap-4 p-2 pb-4">
                 <div className="flex flex-col gap-4">
-                  <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-                    <MessageSquareText className="h-4 w-4" aria-hidden="true" />
-                    <label>Question Text*</label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+                      <MessageSquareText className="h-4 w-4" aria-hidden="true" />
+                      <label>Question Text*</label>
+                    </div>
+                    {/* Transcript is appended for review; it is never auto-submitted. */}
+                    <VoiceInputButton
+                      onTranscript={(text) => {
+                        onFieldValidatedChange?.("question");
+                        setUpdatedData((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                question: [prev.question?.trim(), text]
+                                  .filter(Boolean)
+                                  .join(" "),
+                              }
+                            : prev
+                        );
+                      }}
+                    />
                   </div>
                   <Textarea
                     placeholder="Enter question text"
