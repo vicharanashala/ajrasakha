@@ -1,6 +1,9 @@
 import 'reflect-metadata';
+import { Readable } from 'stream';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PopUploadsController } from '../controllers/PopUploadsController.js';
+import { PopUploadsService } from '../services/PopUploadsService.js';
+import { faqPopConfig } from '#root/config/faqPop.js';
 import { ObjectId } from 'mongodb';
 
 describe('PopUploadsController', () => {
@@ -79,6 +82,64 @@ describe('PopUploadsController', () => {
       const res = await controller.listMine(mockUser);
       expect(mockPopUploadsService.getMine).toHaveBeenCalledWith(mockUser._id.toString());
       expect(res).toEqual(mockUploads);
+    });
+  });
+
+  describe('PopUploadsService - X-Service-Key forwarding (#1561)', () => {
+    it('forwards X-Service-Key header to POP when popServiceKey is configured and omits when empty', async () => {
+      const mockPendingRepo: any = {
+        resetStuckProcessing: vi.fn().mockResolvedValue(undefined),
+        claimNext: vi.fn().mockResolvedValue(null),
+        readFile: vi.fn().mockImplementation(async () => Readable.from([Buffer.from('%PDF-1.4')])),
+      };
+      const mockPopRepo: any = {};
+      const mockNotificationService: any = { notifyPopUploadQueued: vi.fn().mockResolvedValue(undefined) };
+
+      const service = new PopUploadsService(mockPendingRepo, mockPopRepo, mockNotificationService);
+      const doc: any = {
+        _id: new ObjectId(),
+        gridfsFileId: 'gf-1',
+        mimetype: 'application/pdf',
+        filename: 'doc.pdf',
+        placements: [{ state: 'Punjab', crop: 'Wheat' }],
+        language: 'en',
+        fields: { domain: ['Crop Advisory'] },
+        popUserId: 'pop-u1',
+        popUserRole: 'admin',
+      };
+
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+        ok: true,
+        status: 201,
+      } as any);
+
+      const prevUrl = faqPopConfig.popApiUrl;
+      const prevKey = faqPopConfig.popServiceKey;
+      try {
+        faqPopConfig.popApiUrl = 'https://pop.example.org';
+        faqPopConfig.popServiceKey = 'secret-pop-key';
+        await (service as any).forwardToPop(doc);
+        expect(fetchSpy).toHaveBeenLastCalledWith(
+          'https://pop.example.org/dashboard/uploads',
+          expect.objectContaining({
+            method: 'POST',
+            headers: expect.objectContaining({
+              'X-User-Id': 'pop-u1',
+              'X-User-Role': 'admin',
+              'X-Service-Key': 'secret-pop-key',
+            }),
+          }),
+        );
+
+        faqPopConfig.popServiceKey = '';
+        await (service as any).forwardToPop(doc);
+        const lastHeaders = (fetchSpy.mock.calls.at(-1)?.[1] as any)?.headers || {};
+        expect(lastHeaders['X-Service-Key']).toBeUndefined();
+      } finally {
+        faqPopConfig.popApiUrl = prevUrl;
+        faqPopConfig.popServiceKey = prevKey;
+        fetchSpy.mockRestore();
+      }
     });
   });
 });

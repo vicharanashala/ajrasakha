@@ -62,8 +62,8 @@ export const ALL_FRONTEND_MODULE_SPECS = [
     module: 'dashboard',
     name: 'Workload SLA & Query Analytics',
     desc: 'Author Desk workload metrics, 2-hour SLA breach countdown calculation, elapsed time formatting & farmer query classification',
-    files: ['getTimerStartTime.ts', 'getTimeDifference.ts', 'dashboardEvents.ts', 'AnnamDashboard.tsx'],
-    testPattern: /dashboardanalytics|dashboardevents/i,
+    files: ['getTimerStartTime.ts', 'getTimeDifference.ts', 'dashboardEvents.ts', 'fields.ts', 'AnnamDashboard.tsx'],
+    testPattern: /dashboardanalytics|dashboardevents|faqpopevents/i,
   },
   {
     module: 'whatsappHistory',

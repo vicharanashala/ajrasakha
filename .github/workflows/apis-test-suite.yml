@@ -41,6 +41,19 @@ jobs:
           node-version: 22
           cache: 'npm'
 
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v2
+        with:
+          version: 'latest'
+
+      - name: Install Python Microservice Test Dependencies
+        run: uv pip install --system pytest pytest-asyncio httpx fastapi pydantic python-dotenv wordfreq pypdf pymongo requests socksio langchain-core langgraph anthropic
+
       - name: Install Dependencies
         run: npm install
 

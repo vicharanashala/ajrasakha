@@ -1,6 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { humanize, CHECK_NAMES } from "../utils";
 import { toQueryRange, dayString, PRESETS } from "../dateRange";
+import * as apiFetchMod from "@/hooks/api/api-fetch";
+import { gdbCleaningService } from "@/hooks/services/gdbCleaningService";
 
 describe("Reviewer Frontend - Golden Dataset (GDB) Cleaning & Staging Module", () => {
   // --- Real-World Scenarios ---
@@ -56,5 +58,21 @@ describe("Reviewer Frontend - Golden Dataset (GDB) Cleaning & Staging Module", (
     const range = allTimePreset!.range();
     expect(range).toEqual({ start: "", end: "" });
     expect(toQueryRange(range)).toEqual({});
+  });
+
+  it("SC-GDB-005: draftFromLibrary requests with 450000ms (7.5 min) timeout to match backend drafting budget", async () => {
+    const spy = vi.spyOn(apiFetchMod, "apiFetch").mockResolvedValue({
+      answer: "Draft answer",
+      citations: [],
+    } as any);
+
+    const res = await gdbCleaningService.draftFromLibrary("ans-75");
+    expect(res.answer).toBe("Draft answer");
+    expect(spy).toHaveBeenCalledWith(
+      expect.stringContaining("/gdb-cleaning/ans-75/draft"),
+      { method: "POST" },
+      450000,
+    );
+    spy.mockRestore();
   });
 });

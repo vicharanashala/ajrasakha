@@ -286,5 +286,37 @@ describe('Question Controllers - Comprehensive Unit & Scenario Suite', () => {
       expect(coreModuleControllers).toContain(QuestionAiController);
       expect(coreModuleControllers).toContain(QuestionMaintenanceController);
     });
+
+    it('SC-Q-018: exportQuestionsByState streams XLSX download with attachment headers and handles empty state', async () => {
+      mockQuestionService.exportQuestionsByState = vi
+        .fn()
+        .mockResolvedValueOnce(Uint8Array.from([80, 75, 3, 4]))
+        .mockResolvedValueOnce(null);
+
+      const controller = new QuestionController(mockQuestionService, mockAuditTrailsService);
+      const mockRes: any = {
+        setHeader: vi.fn(),
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn(),
+      };
+
+      const buf = await controller.exportQuestionsByState({ state: 'Uttar Pradesh' } as any, mockAdminUser as any, mockRes);
+      expect(mockQuestionService.exportQuestionsByState).toHaveBeenCalledWith('Uttar Pradesh');
+      expect(mockRes.setHeader).toHaveBeenCalledWith(
+        'Content-Disposition',
+        expect.stringContaining('questions_Uttar_Pradesh_'),
+      );
+      expect(Buffer.isBuffer(buf)).toBe(true);
+      expect(mockAuditTrailsService.createAuditTrail).toHaveBeenCalled();
+
+      // Empty state returns structured non-download response without throwing
+      const emptyRes = await controller.exportQuestionsByState({ state: 'Goa' } as any, mockAdminUser as any, mockRes);
+      expect(emptyRes).toBeUndefined();
+      expect(mockRes.status).toHaveBeenCalledWith(200);
+      expect(mockRes.json).toHaveBeenCalledWith({
+        success: false,
+        message: 'No questions found for state: Goa',
+      });
+    });
   });
 });

@@ -13,6 +13,7 @@ import {
   startAllMcpMocks,
 } from './mock-apis-server.js';
 import { generateQAReport } from './generate-qa-report.js';
+import { runPythonApisTests } from './run-python-apis-tests.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -118,6 +119,7 @@ async function main() {
     promptfoo: null,
     apiTests: null,
     uiTests: null,
+    pythonServices: null,
   };
 
   try {
@@ -175,12 +177,17 @@ async function main() {
     }
   }
 
+  // 4. Isolated Python Microservice Suites (writing_assistant, answer-check, weather_apis, mandi_apis, classifier, ffv, adapter)
+  console.log('\n--- 4. Python Microservices: Unit & FastAPI Endpoint Suites (pytest) ---');
+  results.pythonServices = await runPythonApisTests();
+
   console.log('\n================================================================');
   console.log('                 APIS TEST EXECUTION SUMMARY                    ');
   console.log('================================================================');
-  console.log(`1. Promptfoo LLMs Evaluation: ${results.promptfoo?.code === 0 ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m'}`);
-  console.log(`2. Playwright API Tests:      ${results.apiTests?.code === 0 ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m'}`);
-  console.log(`3. Playwright Web UI Tests:   ${results.uiTests?.code === 0 ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m'}`);
+  console.log(`1. Promptfoo LLMs Evaluation:  ${results.promptfoo?.code === 0 ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m'}`);
+  console.log(`2. Playwright API Tests:       ${results.apiTests?.code === 0 ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m'}`);
+  console.log(`3. Playwright Web UI Tests:    ${results.uiTests?.code === 0 ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m'}`);
+  console.log(`4. Python Microservices Pytest:${results.pythonServices?.code === 0 ? ' \x1b[32mPASSED\x1b[0m' : ' \x1b[31mFAILED\x1b[0m'}`);
   console.log('================================================================\n');
 
   // Generate Quality Gate & Agentic QA Verification Markdown Report with Latency & Bug Reproduction Steps
@@ -193,7 +200,8 @@ async function main() {
   const allPassed =
     results.promptfoo?.code === 0 &&
     results.apiTests?.code === 0 &&
-    results.uiTests?.code === 0;
+    results.uiTests?.code === 0 &&
+    results.pythonServices?.code === 0;
 
   process.exit(allPassed ? 0 : 1);
 }

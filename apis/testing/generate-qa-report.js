@@ -342,7 +342,34 @@ export function generateQAReport(options = {}) {
   // Identify Defects / Bugs
   const detectedBugs = allTests.filter((t) => !t.passed || t.slaStatus === 'BREACHED');
 
-  const allPassed = grandFailed === 0;
+  // Optional Python Microservices telemetry (written by run-python-apis-tests.js)
+  const pyJsonPath = path.join(reportsDir, 'apis-python-services.json');
+  let pythonSummary = null;
+  if (fs.existsSync(pyJsonPath)) {
+    try {
+      pythonSummary = JSON.parse(fs.readFileSync(pyJsonPath, 'utf8'));
+    } catch {}
+  }
+
+  const pyTestsFailed = pythonSummary ? (pythonSummary.totalFailed || 0) : 0;
+  const pyServices = pythonSummary?.services || [];
+  if (pythonSummary) {
+    for (const svc of pyServices) {
+      for (const f of svc.failures || []) {
+        detectedBugs.push({
+          id: `PY-${svc.service.toUpperCase()}`,
+          title: `[${svc.service}] ${f.suite}: ${f.title}`,
+          passed: false,
+          latency: `${svc.durationMs || 0}ms`,
+          slaTarget: 'Unit Pytest',
+          errorMsg: f.message,
+          reproduceCmd: `cd ${svc.relCwd} && pytest`,
+        });
+      }
+    }
+  }
+
+  const allPassed = grandFailed === 0 && pyTestsFailed === 0 && (!pythonSummary || pythonSummary.allPassed);
   const gateStatus = allPassed
     ? '🟢 **ALL QUALITY GATES & LATENCY SLAs PASSED (PRODUCTION READY)**'
     : '🔴 **QUALITY GATES FAILED (ACTION REQUIRED)**';
@@ -369,6 +396,14 @@ export function generateQAReport(options = {}) {
 | **Layer 3: Agentic Routing & LangGraph Scenarios** | Playwright & Promptfoo | ${langgraphPlaywrightTests.length + promptfooLanggraphTests.length} | ${(langgraphPlaywrightTests.filter(t => t.passed).length + promptfooLanggraphTests.filter(t => t.passed).length)} | ${(langgraphPlaywrightTests.filter(t => !t.passed).length + promptfooLanggraphTests.filter(t => !t.passed).length)} | ~25ms | < 2500ms SLA | ${(langgraphPlaywrightTests.every(t => t.passed) && promptfooLanggraphTests.every(t => t.passed)) ? '🟢 PASSED' : '🔴 FAILED'} |
 | **Layer 3: LLM Intelligence, Safety & Guardrails** | Promptfoo Evals | ${promptfooSafetyTests.length} | ${promptfooSafetyTests.filter(t => t.passed).length} | ${promptfooSafetyTests.filter(t => !t.passed).length} | ~55ms | < 2500ms SLA | ${promptfooSafetyTests.every(t => t.passed) ? '🟢 PASSED' : '🔴 FAILED'} |
 | **Layer 4: Interactive Swagger UI & Usability** | Playwright UI E2E | ${uiTests.length} | ${uiTests.filter(t => t.passed).length} | ${uiTests.filter(t => !t.passed).length} | ~140ms | < 3000ms SLA | ${uiTests.every(t => t.passed) ? '🟢 PASSED' : '🔴 FAILED'} |
+${pythonSummary ? `| **Layer 1B: Python Microservices (${pythonSummary.totalServices} Apps)** | Pytest (Isolated) | ${pythonSummary.totalTests} | ${pythonSummary.totalPassed} | ${pythonSummary.totalFailed} | — | Unit SLA | ${pythonSummary.allPassed ? '🟢 PASSED' : '🔴 FAILED'} |` : ''}
+
+${pythonSummary ? `### 🐍 Python Microservices Breakdown (\`apis/*\`)
+
+| Service Directory | Passed | Failed | Skipped | Total | Duration | Status |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+${pyServices.map(s => `| \`${s.relCwd}\` | ${s.passed} | ${s.failed} | ${s.skipped} | ${s.total} | ${s.durationMs}ms | ${s.exitCode === 0 ? '🟢 PASSED' : '🔴 FAILED'} |`).join('\n')}
+` : ''}
 
 ---
 

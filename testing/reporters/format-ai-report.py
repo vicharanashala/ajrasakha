@@ -117,10 +117,10 @@ ALL_AI_MODULE_SPECS = [
     },
     {
         "module": "api_and_shortener",
-        "name": "Live Chat Streaming & Response Shortener",
-        "desc": "Streams chat replies smoothly to web/WhatsApp clients and condenses long answers without losing pesticide dosages.",
-        "files": ["api/models.py", "api/streaming_utils/graph.py", "tools/answer_shortener/service.py"],
-        "pattern": re.compile(r"safety_relevance_and_api|answer_shortener|test_api|test_claude_client|test_config|test_extraction|test_prompts|test_service|test_validation", re.I),
+        "name": "Live Chat Streaming, Shortener & IndicOCR",
+        "desc": "Streams chat replies smoothly to web/WhatsApp clients, condenses answers without losing pesticide dosages, and parses Indic documents.",
+        "files": ["api/models.py", "api/streaming_utils/graph.py", "tools/answer_shortener/service.py", "models/indic-ocr/vllm_recognizer.py", "models/indic-ocr/server.py"],
+        "pattern": re.compile(r"safety_relevance_and_api|answer_shortener|indic_ocr|test_api|test_claude_client|test_config|test_extraction|test_prompts|test_service|test_validation", re.I),
     },
 ]
 

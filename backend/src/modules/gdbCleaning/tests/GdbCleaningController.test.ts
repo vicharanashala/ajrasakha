@@ -1,6 +1,11 @@
 import 'reflect-metadata';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { validate } from 'class-validator';
 import { GdbCleaningController } from '../controllers/GdbCleaningController.js';
+import {
+  SaveGdbCorrectionDto,
+  GdbDecisionDto,
+} from '../classes/validators/GdbCleaningValidators.js';
 import { ObjectId } from 'mongodb';
 
 describe('GdbCleaningController', () => {
@@ -201,6 +206,34 @@ describe('GdbCleaningController', () => {
       const res = await controller.decide(params, body, mockUser);
       expect(mockService.decide).toHaveBeenCalledWith('ans-123', body, mockUser._id.toString());
       expect(res).toEqual({ status: 'FIXED' });
+    });
+  });
+
+  describe('validators - 100000 character answer limit', () => {
+    it('SaveGdbCorrectionDto accepts up to 100000 chars and rejects 100001 chars', async () => {
+      const validDto = new SaveGdbCorrectionDto();
+      validDto.questionId = 'q-1';
+      validDto.correctedAnswer = 'a'.repeat(100000);
+      expect(await validate(validDto)).toHaveLength(0);
+
+      const oversizeDto = new SaveGdbCorrectionDto();
+      oversizeDto.questionId = 'q-1';
+      oversizeDto.correctedAnswer = 'a'.repeat(100001);
+      const errors = await validate(oversizeDto);
+      expect(errors.length).toBeGreaterThan(0);
+    });
+
+    it('GdbDecisionDto accepts up to 100000 chars for optional correctedAnswer and rejects > 100000', async () => {
+      const validDto = new GdbDecisionDto();
+      validDto.action = 'accept';
+      validDto.correctedAnswer = 'b'.repeat(100000);
+      expect(await validate(validDto)).toHaveLength(0);
+
+      const oversizeDto = new GdbDecisionDto();
+      oversizeDto.action = 'accept';
+      oversizeDto.correctedAnswer = 'b'.repeat(100001);
+      const errors = await validate(oversizeDto);
+      expect(errors.length).toBeGreaterThan(0);
     });
   });
 });
