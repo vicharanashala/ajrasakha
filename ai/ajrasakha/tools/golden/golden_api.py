@@ -7,7 +7,9 @@ import logging
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
+from pymongo.errors import OperationFailure
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +36,16 @@ app = FastAPI(
         "All steps use the planner `rephrased_query` (English, spelling/grammar cleaned)."
     ),
 )
+
+
+@app.exception_handler(OperationFailure)
+async def handle_mongo_operation_failure(_request, exc: OperationFailure):
+    if exc.code != 31082:  # SearchNotEnabled
+        raise exc
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Golden search requires a MongoDB deployment with Atlas Search and Vector Search enabled."},
+    )
 
 
 class GDBSearchRequest(BaseModel):
