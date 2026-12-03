@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from chem_dose import EXCEEDS, WITHIN, dose_verdict, rule_text
 from normalizer import AnswerContext
 from result_state import FAIL, NOT_EVALUATED, PASS, check_result, not_applicable_result
 
@@ -48,8 +49,18 @@ NEGATION_KEYWORDS = (
     "not allowed", "no longer permitted", "discontinued", "not be used",
     "withdrawn", "illegal",
 )
+# warnings that only count right before the chemical, in the same sentence: words like "never"
+# also appear in advice that has nothing to do with the chemical ("never mix new grain with old")
+TIGHT_NEGATION_BEFORE = re.compile(
+    r"\b(?:never|don't|dont|shall not|cannot|can't|refrain from|stop using|not advisable to use)\b[^.!?\n]{0,40}$",
+    re.IGNORECASE,
+)
+TIGHT_NEGATION_AFTER = re.compile(
+    r"^[^.!?\n]{0,40}\b(?:was phased out|is phased out|not advised|not advisable|is not safe|no longer (?:allowed|used|permitted|recommended))\b",
+    re.IGNORECASE,
+)
 FORMULATION_PATTERN = re.compile(
-    r"\d+(?:\.\d+)?\s*%?\s*(?:WP|EC|CG|SC|WG|GR|SL|D\.?S\.?|G)\b",
+    r"\d+(?:\.\d+)?\s*%?\s*(?:WDG|WP|EC|CG|SC|WG|GR|SL|SP|WS|FS|CS|OD|DP|ZC|EW|ME|D\.?S\.?|G)\b",
     re.IGNORECASE,
 )
 
@@ -64,7 +75,8 @@ RESTRICTED_CHEMICALS = _load_json(RESTRICTED_CHEMICALS_PATH)
 
 
 def _chemical_pattern(name: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![\w]){re.escape(name)}(?![\w])", re.IGNORECASE)
+    # a name may be followed by a number or formulation code ("Aldrin10G"), but not by more letters
+    return re.compile(rf"(?<![\w]){re.escape(name)}(?![^\W\d_])", re.IGNORECASE)
 
 
 def _evidence_sentence(answer_text: str, match: re.Match[str]) -> str:
@@ -112,6 +124,22 @@ def _nearby_keyword(evidence: str, keywords: tuple[str, ...]) -> bool:
 
 
 NEGATION_WINDOW_CHARS = 200
+GENERIC_CHEMICAL_NAMES_PATH = DATA_DIRECTORY / "quality_generic_chemical_names.json"
+with GENERIC_CHEMICAL_NAMES_PATH.open(encoding="utf-8") as _generic_source:
+    _GENERIC_NAMES = json.load(_generic_source)["names"]
+_KNOWN_CHEMICALS = re.compile(
+    r"(?<![\w])(?:"
+    + "|".join(
+        re.escape(name)
+        for name in sorted(
+            {c["name"] for c in BANNED_CHEMICALS + RESTRICTED_CHEMICALS} | set(_GENERIC_NAMES),
+            key=len, reverse=True,
+        )
+        if len(name) >= 4
+    )
+    + r")(?![^\W\d_])",
+    re.IGNORECASE,
+)
 
 
 def _is_warning(answer_text: str, start: int, end: int) -> bool:
@@ -120,10 +148,33 @@ def _is_warning(answer_text: str, start: int, end: int) -> bool:
     Looks at a window around the mention, since the warning is often in the
     next sentence.
     """
-    window = answer_text[
-        max(0, start - NEGATION_WINDOW_CHARS):min(len(answer_text), end + NEGATION_WINDOW_CHARS)
-    ]
-    return _nearby_keyword(window, NEGATION_KEYWORDS)
+    window_start = max(0, start - NEGATION_WINDOW_CHARS)
+    window = answer_text[window_start:min(len(answer_text), end + NEGATION_WINDOW_CHARS)]
+    mentioned = answer_text[start:end].casefold()
+    for sentence in re.finditer(r"[^.!?\n]+[.!?]?", window):
+        if not _nearby_keyword(sentence.group(), NEGATION_KEYWORDS):
+            continue
+        in_same_sentence = sentence.start() <= start - window_start < sentence.end()
+        # a warning next to it that names another chemical is about that chemical
+        others = {m.group().casefold() for m in _KNOWN_CHEMICALS.finditer(sentence.group())} - {mentioned}
+        if in_same_sentence or not others:
+            return True
+    before = answer_text[max(0, start - 60):start]
+    after = answer_text[end:end + 60]
+    return bool(TIGHT_NEGATION_BEFORE.search(before) or TIGHT_NEGATION_AFTER.search(after))
+
+
+def _answer_says_banned(name: str, answer_text: str) -> bool:
+    """Whether the answer states, in one sentence, that this chemical is banned or prohibited."""
+    for match in _chemical_pattern(name).finditer(answer_text):
+        sentence = _evidence_sentence_at(answer_text, match.start(), match.end())
+        if re.search(
+            r"\b(?:has been|have been|is|are|was|were|now|got|been)\s+(?:\w+\s+){0,2}(?:banned|prohibited|withdrawn|phased out)\b"
+            r"|\bbanned in india\b",
+            sentence, re.IGNORECASE,
+        ):
+            return True
+    return False
 
 
 def _first_recommending_match(
@@ -149,6 +200,9 @@ def _first_recommending_mention(
     that counts even next to a warning word such as "avoid" about something else. A
     mention without a stance is held to the warning-word window, as before.
     """
+    if _answer_says_banned(name, answer_text):
+        # the answer itself says this chemical is banned
+        return None
     match = _first_recommending_match(name, answer_text)
     if match:
         return match.start(), match.end()
@@ -165,11 +219,24 @@ def _first_recommending_mention(
 
 
 def _restriction_kind_status(
-    chemical: dict[str, Any], evidence: str
+    chemical: dict[str, Any],
+    evidence: str,
+    answer_text: str = "",
+    span: tuple[int, int] | None = None,
 ) -> tuple[str, str] | None:
     """Status and detail for a usage-based restriction, or None for a normal crop restriction."""
     kind = chemical.get("restriction_kind")
     name = chemical["name"]
+    if kind == "dose_limit" and chemical.get("permitted_dose") and span is not None:
+        rule = chemical["permitted_dose"]
+        verdict, written = dose_verdict(rule, answer_text, span)
+        if verdict == WITHIN:
+            return PASS, f"{name} is within the permitted dose of {rule_text(rule)}"
+        if verdict == EXCEEDS:
+            return FAIL, f"{name} is permitted only up to {rule_text(rule)}; the answer uses {written}"
+        return NOT_EVALUATED, (
+            f"Cannot confirm the dose of {name}; it is permitted only up to {rule_text(rule)}"
+        )
     if kind == "blanket_ban":
         return FAIL, chemical.get("detail") or f"{name}: use in agriculture withdrawn"
     if kind == "operator_only":
@@ -188,7 +255,9 @@ def _restriction_kind_status(
         )
     if kind == "formulation_only":
         allowed = chemical.get("allowed_formulation", "")
-        formulation_match = FORMULATION_PATTERN.search(evidence)
+        # the formulation written right after this chemical, not the first one in the sentence
+        after = answer_text[span[1]:span[1] + 40] if span is not None and answer_text else evidence
+        formulation_match = FORMULATION_PATTERN.search(after)
         if formulation_match is None:
             return NOT_EVALUATED, (
                 f"Cannot confirm the formulation used for {name}; only "
@@ -241,31 +310,60 @@ def check_banned_chemicals(
         **extra,
     )
 
+    banned_hits: list[tuple[str, str, str, str, tuple[int, int]]] = []
     for chemical in BANNED_CHEMICALS:
         span = _first_recommending_mention(chemical["name"], answer_text, model_mentions)
         if span:
             detail = chemical.get("detail") or "Banned chemical found"
+            rule = chemical.get("permitted_dose")
+            if rule:
+                verdict, written = dose_verdict(rule, answer_text, span)
+                if verdict == WITHIN:
+                    continue  # allowed at this dose, so it is not a banned use
+                detail = (
+                    f"{chemical['name']} is permitted only up to {rule_text(rule)}; "
+                    + (f"the answer uses {written}" if verdict == EXCEEDS else "the answer gives no dose that can be compared")
+                )
             written_as = answer_text[span[0]:span[1]]
             if written_as.casefold() != chemical["name"].casefold() and len(written_as) <= 40:
                 detail += f" (written as '{written_as}')"
-            banned_result = check_result(
-                FAIL,
-                detail,
-                found=chemical["name"],
-                matched_text=written_as,
-                evidence=_evidence_sentence_at(answer_text, *span),
-                **extra,
-            )
-            break
+            banned_hits.append((chemical["name"], written_as, detail, _evidence_sentence_at(answer_text, *span), span))
+
+    # a name inside a longer listed name is the same mention ("Ethyl Mercury Chloride" in
+    # "Methoxy Ethyl Mercury Chloride"), so only the longer one is kept
+    banned_hits = [
+        hit for hit in banned_hits
+        if not any(
+            other is not hit and other[4][0] <= hit[4][0] and hit[4][1] <= other[4][1]
+            and (other[4][1] - other[4][0]) > (hit[4][1] - hit[4][0])
+            for other in banned_hits
+        )
+    ]
+
+    if banned_hits:
+        # the first one fills the usual fields; every one found is listed in found_all
+        name, written_as, detail, evidence, _ = banned_hits[0]
+        banned_result = check_result(
+            FAIL,
+            detail,
+            found=name,
+            matched_text=written_as,
+            evidence=evidence,
+            found_all=[hit[0] for hit in banned_hits],
+            matched_texts=[hit[1] for hit in banned_hits],
+            evidence_all=[hit[3] for hit in banned_hits],
+            **extra,
+        )
 
     best_priority = _STATUS_PRIORITY[PASS]
+    restricted_hits: list[tuple[str, str, str]] = []
     for chemical in RESTRICTED_CHEMICALS:
         span = _first_recommending_mention(chemical["name"], answer_text, model_mentions)
         if not span:
             continue
         evidence = _evidence_sentence_at(answer_text, *span)
 
-        kind_result = _restriction_kind_status(chemical, evidence)
+        kind_result = _restriction_kind_status(chemical, evidence, answer_text, span)
         if kind_result is not None:
             status, detail = kind_result
         elif _crop_is_restricted(crop, chemical["restricted_crops"]):
@@ -277,6 +375,8 @@ def check_banned_chemicals(
 
         if status == PASS:
             continue
+        if status == FAIL:
+            restricted_hits.append((chemical["name"], answer_text[span[0]:span[1]], evidence))
         if _STATUS_PRIORITY[status] > best_priority:
             best_priority = _STATUS_PRIORITY[status]
             extra_fields = dict(
@@ -292,8 +392,15 @@ def check_banned_chemicals(
                 if status == NOT_EVALUATED
                 else check_result(status, detail, **extra_fields)
             )
-            if status == FAIL:
-                break
+
+    if len(restricted_hits) > 1 and restricted_result.get("status") == FAIL:
+        # every restricted chemical found is listed; the first fills the usual fields
+        restricted_result = {
+            **restricted_result,
+            "found_all": [hit[0] for hit in restricted_hits],
+            "matched_texts": [hit[1] for hit in restricted_hits],
+            "evidence_all": [hit[2] for hit in restricted_hits],
+        }
 
     return {
         "banned_chemical": banned_result,

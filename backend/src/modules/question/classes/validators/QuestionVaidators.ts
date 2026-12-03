@@ -771,7 +771,24 @@ class GetDetailedQuestionsQuery {
     type: 'string',
   })
   @IsOptional()
-  @IsString()
+  @IsIn([
+    'all',
+    'open',
+    'in-review',
+    'delayed',
+    're-routed',
+    'pae_submitted',
+    'closed',
+    'pass',
+    'duplicate',
+    'draft',
+    'hold',
+    'static_dynamic',
+    'non_agri',
+    'dynamic',
+    'auditor_review',
+    'queue_duplicate',
+  ])
   status?: string;
 
   @JSONSchema({
@@ -1127,6 +1144,20 @@ export class AllocatedQuestionsBodyDto {
   crops?: string[];
 }
 
+/**
+ * DTO for exporting questions by state - used in POST /questions/export-by-state
+ */
+export class ExportQuestionsByStateBodyDto {
+  @JSONSchema({
+    description: 'State name to filter questions by details.state',
+    example: 'Kerala',
+    type: 'string',
+  })
+  @IsNotEmpty()
+  @IsString()
+  state!: string;
+}
+
 
 
 export class DetailedQuestionsBodyDto {
@@ -1178,6 +1209,7 @@ export const QUESTION_VALIDATORS = [
   QuestionCollectionItemDto,
   QuestionCollectionDetailsDto,
   AddQuestionCollectionBodyDto,
+  ExportQuestionsByStateBodyDto,
 ];
 
 export {

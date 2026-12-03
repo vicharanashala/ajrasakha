@@ -7,7 +7,9 @@ import logging
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
+from pymongo.errors import OperationFailure
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +36,16 @@ app = FastAPI(
         "All steps use the planner `rephrased_query` (English, spelling/grammar cleaned)."
     ),
 )
+
+
+@app.exception_handler(OperationFailure)
+async def handle_mongo_operation_failure(_request, exc: OperationFailure):
+    if exc.code != 31082:  # SearchNotEnabled
+        raise exc
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Golden search requires a MongoDB deployment with Atlas Search and Vector Search enabled."},
+    )
 
 
 class GDBSearchRequest(BaseModel):
@@ -168,8 +180,9 @@ async def health():
         "**Pipeline:**\n"
         "1. **Strict exact** on `rephrased_query` (+ crop/state filters) → if hit, return `exact_match` only.\n"
         "2. Else **vector RAG** on `rephrased_query`.\n"
-        "3. If both return no hits and crop is not `all`, retry steps 1–2 with `crop=all`.\n"
-        "4. **Gemma** relevance + classify + select one answer using the same `rephrased_query`."
+        "3. If both return no hits and crop is not `all`, retry steps 1–2 filtering on `details.crop` instead of `details.normalised_crop`.\n"
+        "4. If still no hits, retry steps 1–2 with `crop=all`.\n"
+        "5. **Gemma** relevance + classify + select one answer using the same `rephrased_query`."
     ),
 )
 async def search_gdb(body: GDBSearchRequest):

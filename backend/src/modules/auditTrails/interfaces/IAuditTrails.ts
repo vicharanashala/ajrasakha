@@ -97,6 +97,8 @@ export enum AuditAction {
   //CROP_MANAGEMENT
   ADD_CROP = 'ADD_CROP',
   UPDATE_CROP = 'UPDATE_CROP',
+  DELETE_CROP = 'DELETE_CROP',
+  REASSIGN_CROP_QUESTIONS = 'REASSIGN_CROP_QUESTIONS',
   CREATE_ALIAS = 'CREATE_ALIAS',
   UPDATE_ALIAS = 'UPDATE_ALIAS',
   DELETE_ALIAS = 'DELETE_ALIAS',
@@ -184,6 +186,24 @@ export interface ModeratorAuditTrail {
 
   createdAt?: Date;
 }
+
+/** Filters for the AgriTech Management audit view (category is always CROP_MANAGEMENT). */
+export type CropManagementAuditFilters = {
+  page: number;
+  limit: number;
+  action?: string;
+  status?: string;
+  start?: string;
+  end?: string;
+  order: 'asc' | 'desc';
+  /** Matches the entry or organization name, the actor, or the import file name. */
+  search?: string;
+  importId?: string;
+  /** AgriTech type recorded on the entry, e.g. crop, weed, chemical. */
+  entryType?: string;
+  /** e.g. sheet_import, to show only changes made by sheet imports. */
+  source?: string;
+};
 
 export type AuditFilters = {
   page?: number;
