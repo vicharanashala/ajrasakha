@@ -67,6 +67,11 @@ import {sendEmailNotification} from '#root/utils/mailer.js';
 import { LGD_TYPES } from '#root/modules/lgd/types.js';
 import {ILocationService} from '#root/modules/lgd/interfaces/ILocationService.js';
 import { ClientSession } from 'mongodb';
+import {
+  buildVerificationEmailHtml,
+  isEmailVerificationEligibleRole,
+  isRupExceptionEmail,
+} from '#root/utils/buildVerificationEmailTemplate.js';
 
 type HeatMapLgdState = {
   stateCode: number;
@@ -3292,9 +3297,52 @@ async getUserQuestionsData(
       userRole?: string;
       isVerified?: boolean;
     },
-  ): Promise<boolean> {
+  ): Promise<{
+    success: boolean;
+    userId: string;
+    verificationEmailSent: boolean;
+    user?: any;
+  }> {
     try {
-      return await this.chatbotRepository.addUser(source, data);
+      const repoResult = await this.chatbotRepository.addUser(source, data);
+      let verificationEmailSent = false;
+
+      if (repoResult.verificationToken && repoResult.verificationEligible) {
+        const rawToken = repoResult.verificationToken.rawToken;
+        const userId = repoResult.userId;
+        const baseUrl = (appConfig.url || 'http://localhost:4000').replace(/\/+$/, '');
+        const verificationLink = `${baseUrl}/api/analytics/users/verify-email?token=${rawToken}&userId=${userId}`;
+
+        const htmlMessage = buildVerificationEmailHtml({
+          name: data.name,
+          verificationLink,
+          expiresInMinutes: 15,
+        });
+
+        try {
+          await sendEmailNotification(
+            data.email.trim().toLowerCase(),
+            'Verify your email address - AjraSakha | annam.ai',
+            `Please verify your email address by clicking on the link below (valid for 15 minutes):\n\n${verificationLink}`,
+            htmlMessage,
+            [annamLogoInlineAttachment()],
+          );
+          verificationEmailSent = true;
+          console.log(`[addUser] Verification email sent successfully to ${data.email}`);
+        } catch (emailError: any) {
+          console.error(
+            `[addUser] Failed to send verification email to ${data.email}:`,
+            emailError?.message || emailError,
+          );
+        }
+      }
+
+      return {
+        success: repoResult.success,
+        userId: repoResult.userId,
+        verificationEmailSent,
+        user: repoResult.user,
+      };
     } catch (error: any) {
       if (error instanceof BadRequestError) {
         throw error;
@@ -3303,6 +3351,74 @@ async getUserQuestionsData(
         `Failed to add user: ${error.message || error}`,
       );
     }
+  }
+
+  async verifyEmailToken(
+    token: string,
+    userId: string,
+    source = 'annam',
+  ): Promise<{ success: boolean; message: string; user?: any }> {
+    return await this.chatbotRepository.verifyEmailToken(token, userId, source);
+  }
+
+  async resendVerificationEmail(
+    email: string,
+    source = 'annam',
+  ): Promise<{ success: boolean; message: string }> {
+    if (!email || !email.trim()) {
+      throw new BadRequestError('Email is required');
+    }
+    const normalizedEmail = email.trim().toLowerCase();
+    if (isRupExceptionEmail(normalizedEmail)) {
+      throw new BadRequestError('Email verification is not supported for this account');
+    }
+
+    const userRepo = (this.chatbotRepository as any);
+    await userRepo.init(source);
+    const user = await userRepo.users.findOne({
+      email: normalizedEmail,
+    });
+    if (!user) {
+      throw new NotFoundError('User not found');
+    }
+    if (user.emailVerified) {
+      return { success: true, message: 'Email is already verified' };
+    }
+
+    const userRole = user.userRole || 'FARMER';
+    if (!isEmailVerificationEligibleRole(userRole)) {
+      throw new BadRequestError('User role is not eligible for email verification');
+    }
+
+    const { rawToken } = await this.chatbotRepository.createEmailVerificationToken(
+      user._id,
+      normalizedEmail,
+      source,
+    );
+
+    const baseUrl = (appConfig.url || 'http://localhost:4000').replace(/\/+$/, '');
+    const verificationLink = `${baseUrl}/api/analytics/users/verify-email?token=${rawToken}&userId=${user._id.toString()}`;
+
+    const htmlMessage = buildVerificationEmailHtml({
+      name: user.name || 'User',
+      verificationLink,
+      expiresInMinutes: 15,
+    });
+
+    try {
+      await sendEmailNotification(
+        normalizedEmail,
+        'Verify your email address - AjraSakha | annam.ai',
+        `Please verify your email address by clicking on the link below (valid for 15 minutes):\n\n${verificationLink}`,
+        htmlMessage,
+        [annamLogoInlineAttachment()],
+      );
+    } catch (emailError: any) {
+      console.error(`[resendVerificationEmail] Failed to send email to ${normalizedEmail}:`, emailError);
+      throw new InternalServerError('Failed to send verification email');
+    }
+
+    return { success: true, message: 'Verification email resent successfully' };
   }
 
   // async getDailyActiveUsersTrend(

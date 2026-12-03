@@ -7,6 +7,7 @@ import {
   QueryParams,
   Authorized,
   Res,
+  Req,
   QueryParam,
   Delete,
   Param,
@@ -16,6 +17,9 @@ import {
   CurrentUser,
   ForbiddenError,
 } from 'routing-controllers';
+import type { Request, Response } from 'express';
+import { env } from '#root/utils/env.js';
+import { renderVerificationResultHtml } from '#root/utils/buildVerificationEmailTemplate.js';
 import {OpenAPI, ResponseSchema} from 'routing-controllers-openapi';
 import {inject, injectable} from 'inversify';
 import {CHATBOT_TYPES} from '../types.js';
@@ -568,17 +572,20 @@ export class ChatbotUserManagementController {
     };
 
     try {
-      const success = await this.chatbotService.addUser(source, body);
+      const addResult = await this.chatbotService.addUser(source, body);
+      const success = typeof addResult === 'boolean' ? addResult : addResult.success;
       if (success) {
-        let createdUser = null;
-        try {
-          const userRepo = (this.chatbotService as any).chatbotRepository;
-          await userRepo.init(source);
-          createdUser = await userRepo.users.findOne({
-            email: body.email.trim().toLowerCase(),
-          });
-        } catch (e) {
-          console.error('Failed to fetch added user for audit trail', e);
+        let createdUser = (addResult as any).user || null;
+        if (!createdUser) {
+          try {
+            const userRepo = (this.chatbotService as any).chatbotRepository;
+            await userRepo.init(source);
+            createdUser = await userRepo.users.findOne({
+              email: body.email.trim().toLowerCase(),
+            });
+          } catch (e) {
+            console.error('Failed to fetch added user for audit trail', e);
+          }
         }
 
         auditPayload = {
@@ -621,6 +628,8 @@ export class ChatbotUserManagementController {
         message: success
           ? 'User created successfully'
           : 'Failed to create user',
+        userId: (addResult as any).userId,
+        verificationEmailSent: (addResult as any).verificationEmailSent ?? false,
       };
     } catch (error: any) {
       auditPayload = {
@@ -643,6 +652,116 @@ export class ChatbotUserManagementController {
       }
       throw error;
     }
+  }
+
+  @OpenAPI({
+    summary: 'Verify user email',
+    description:
+      'Validates token hash, user ID, expiry and usage status. Atomically marks token as used to prevent token reuse and concurrent verification, and sets emailVerified to true in the web application.',
+  })
+  @Get('/users/verify-email')
+  @HttpCode(200)
+  async verifyEmailGet(
+    @QueryParam('token') token: string,
+    @QueryParam('userId') userId: string,
+    @QueryParam('source') source: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    const isJsonRequest =
+      req.headers.accept?.includes('application/json') ||
+      req.query.format === 'json';
+
+    let isSuccess = false;
+    let message = '';
+    let userResult: any = null;
+
+    try {
+      const result = await this.chatbotService.verifyEmailToken(
+        token,
+        userId,
+        source || 'annam',
+      );
+      isSuccess = true;
+      message = result.message || 'Email verified successfully!';
+      userResult = result.user;
+    } catch (error: any) {
+      isSuccess = false;
+      message = error.message || 'Verification failed. The link may be invalid or expired.';
+    }
+
+    if (isJsonRequest) {
+      return res.status(isSuccess ? 200 : 400).json({
+        success: isSuccess,
+        message,
+        emailVerified: isSuccess,
+        user: userResult ? {
+          id: userResult._id?.toString(),
+          email: userResult.email,
+          emailVerified: userResult.emailVerified,
+        } : undefined,
+      });
+    }
+
+    const webAppUrl = env('WEB_APP_URL') || 'https://chat.annam.ai';
+    const loginUrl = `${webAppUrl.replace(/\/+$/, '')}/login`;
+
+    const html = renderVerificationResultHtml({
+      success: isSuccess,
+      message,
+      loginUrl,
+    });
+
+    res.setHeader('Content-Type', 'text/html');
+    return res.status(isSuccess ? 200 : 400).send(html);
+  }
+
+  @OpenAPI({
+    summary: 'Verify user email (POST)',
+    description:
+      'Validates token hash, user ID, expiry and usage status via JSON body. Prevents token reuse and sets emailVerified to true.',
+  })
+  @Post('/users/verify-email')
+  @HttpCode(200)
+  async verifyEmailPost(
+    @Body()
+    body: {
+      token: string;
+      userId: string;
+      source?: string;
+    },
+  ) {
+    if (!body.token || !body.userId) {
+      throw new BadRequestError('Token and userId are required');
+    }
+    return await this.chatbotService.verifyEmailToken(
+      body.token,
+      body.userId,
+      body.source || 'annam',
+    );
+  }
+
+  @OpenAPI({
+    summary: 'Resend verification email',
+    description:
+      'Generates a new 15-minute verification token and sends a verification email to eligible users (farmer/coordinators not starting with rup).',
+  })
+  @Post('/users/resend-verification')
+  @HttpCode(200)
+  async resendEmailVerification(
+    @Body()
+    body: {
+      email: string;
+      source?: string;
+    },
+  ) {
+    if (!body.email) {
+      throw new BadRequestError('Email is required');
+    }
+    return await this.chatbotService.resendVerificationEmail(
+      body.email,
+      body.source || 'annam',
+    );
   }
 
   @Get('/download-chatbot-report')
