@@ -147,6 +147,7 @@ jobs:
             GCP_MEDIA_BUCKET=${{ secrets.GCP_MEDIA_BUCKET }}
             DATA_RELEASE_URL=${{ secrets.DATA_RELEASE_URL }}
             REVIEW_SYSTEM_AUTH_KEY=${{ secrets.REVIEW_SYSTEM_AUTH_KEY }}
+            REVIEW_SYSTEM_API_AUTH_KEY=${{ secrets.REVIEW_SYSTEM_API_AUTH_KEY }}
             POP_DB_URL=${{ secrets.POP_DB_URL }}
             POP_DB_NAME=${{ secrets.POP_DB_NAME }}
             POP_SERVICE_KEY=${{ secrets.POP_SERVICE_KEY }}
