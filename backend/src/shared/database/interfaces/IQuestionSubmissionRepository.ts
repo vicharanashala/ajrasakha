@@ -387,6 +387,8 @@ export interface IQuestionSubmissionRepository {
   /** Single aggregation: returns a Map<expertId, count> of active single-allocation
    *  questions per expert (defaults to time-bound sources). Used to enforce the cap. */
   getTimeBoundActiveCountPerExpert(sources?: QuestionSource[]): Promise<Map<string, number>>;
+  /** Returns the active single-allocation count for a single expert. */
+  getExpertActiveCount(expertId: string, sources?: QuestionSource[]): Promise<number>;
 
    assignPaeValidationReviewer(
     questionId: string,

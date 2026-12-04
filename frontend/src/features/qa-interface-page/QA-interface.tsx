@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState, } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { CheckCircle, RotateCcw, Loader2, Send, FileText, Bot, ChevronsRight } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/atoms/card";
 import { Label } from "../../components/atoms/label";
@@ -65,20 +65,6 @@ export const QAInterface = ({
 
   // toggle sidebar
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
-
-  const [actionType, setActionType] = useState<"allocated" | "reroute">(
-    "reroute"
-  );
-  useEffect(() => {
-    if (!selectQuestionType) return
-    if (selectQuestionType == "re-routed") {
-      setActionType("reroute")
-    }
-    else {
-      setActionType("allocated")
-    }
-    console.log("the selected type===", selectQuestionType)
-  }, [selectQuestionType])
 
   const [selectedQuestion, setSelectedQuestion] = useState<string | null>(null);
   const questionServiceRef = useRef(new QuestionService());
@@ -146,34 +132,99 @@ export const QAInterface = ({
 
   const LIMIT = 10;
   const {
-    data: questionPages,
-    isLoading: isQuestionsLoading,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-    refetch,
-  } = useGetAllocatedQuestions(LIMIT, filter, preferences, actionType, autoSelectQuestionId, reviewLevel);
+    data: allocatedPages,
+    isLoading: isAllocatedLoading,
+    fetchNextPage: fetchNextAllocatedPage,
+    hasNextPage: hasNextAllocatedPage,
+    isFetchingNextPage: isFetchingNextAllocatedPage,
+    refetch: refetchAllocated,
+  } = useGetAllocatedQuestions(LIMIT, filter, preferences, "allocated", autoSelectQuestionId, reviewLevel);
+
+  const {
+    data: reroutePages,
+    isLoading: isRerouteLoading,
+    fetchNextPage: fetchNextReroutePage,
+    hasNextPage: hasNextReroutePage,
+    isFetchingNextPage: isFetchingNextReroutePage,
+    refetch: refetchReroute,
+  } = useGetAllocatedQuestions(LIMIT, filter, preferences, "reroute", autoSelectQuestionId, reviewLevel);
+
+  const isQuestionsLoading = isAllocatedLoading || isRerouteLoading;
+  const isFetchingNextPage = isFetchingNextAllocatedPage || isFetchingNextReroutePage;
+  const hasNextPage = hasNextAllocatedPage || hasNextReroutePage;
+
+  const refetch = useCallback(() => {
+    refetchAllocated();
+    refetchReroute();
+  }, [refetchAllocated, refetchReroute]);
+
+  const fetchNextPage = useCallback(async () => {
+    if (hasNextAllocatedPage && !isFetchingNextAllocatedPage) {
+      await fetchNextAllocatedPage();
+    }
+    if (hasNextReroutePage && !isFetchingNextReroutePage) {
+      await fetchNextReroutePage();
+    }
+  }, [hasNextAllocatedPage, isFetchingNextAllocatedPage, fetchNextAllocatedPage, hasNextReroutePage, isFetchingNextReroutePage, fetchNextReroutePage]);
+
   const { data: exactQuestionPage, isLoading: isLoading } =
     useGetAllocatedQuestionPage(autoSelectQuestionId!);
 
   const questions = useMemo(() => {
-    if (!questionPages?.pages) return [];
-    return questionPages.pages.flat();
-  }, [questionPages, actionType]);
-  const didInit = useRef(false);
+    const allocated = (allocatedPages?.pages?.flat() || []).map((q: any) => ({
+      ...q,
+      actionType: "allocated" as const,
+    }));
+    const rerouted = (reroutePages?.pages?.flat() || []).map((q: any) => ({
+      ...q,
+      actionType: "reroute" as const,
+    }));
 
-  useEffect(() => {
-    // wait until data is loaded
-    if (!questionPages?.pages) return;
+    const map = new Map<string, any>();
+    rerouted.forEach((q: any) => {
+      if (q?.id) map.set(q.id, q);
+    });
+    allocated.forEach((q: any) => {
+      if (q?.id && !map.has(q.id)) {
+        map.set(q.id, q);
+      }
+    });
 
-    // run ONLY once
-    if (didInit.current) return;
-    didInit.current = true;
+    const merged = Array.from(map.values());
 
-    if (questions.length === 0) {
-      setActionType("allocated");
-    }
-  }, [questionPages, questions]);
+    return merged.sort((a, b) => {
+      // 1. Timebound questions (AJRASAKHA / WHATSAPP) always take absolute top priority
+      const aIsTb = a?.source === "AJRASAKHA" || a?.source === "WHATSAPP";
+      const bIsTb = b?.source === "AJRASAKHA" || b?.source === "WHATSAPP";
+      if (aIsTb && !bIsTb) return -1;
+      if (!aIsTb && bIsTb) return 1;
+
+      // 2. Rerouted questions next
+      const aIsReroute = a.actionType === "reroute" || a.status === "re-routed" || !!a.reroute;
+      const bIsReroute = b.actionType === "reroute" || b.status === "re-routed" || !!b.reroute;
+      if (aIsReroute && !bIsReroute) return -1;
+      if (!aIsReroute && bIsReroute) return 1;
+
+      // 3. FIFO / Date sorting based on filter
+      const aTime = new Date(a.assignedAt || a.createdAt).getTime();
+      const bTime = new Date(b.assignedAt || b.createdAt).getTime();
+      return filter === "oldest" ? aTime - bTime : bTime - aTime;
+    });
+  }, [allocatedPages, reroutePages, filter]);
+
+  const selectedQuestionObj = useMemo(() => {
+    return questions.find((q: any) => q?.id === selectedQuestion);
+  }, [questions, selectedQuestion]);
+
+  const isCurrentQuestionReroute = useMemo(() => {
+    return (
+      selectedQuestionObj?.actionType === "reroute" ||
+      selectedQuestionObj?.status === "re-routed" ||
+      !!selectedQuestionObj?.reroute
+    );
+  }, [selectedQuestionObj]);
+
+  const currentActionType = isCurrentQuestionReroute ? "reroute" : "allocated";
 
   // Check if there are any timebound questions (AJRASAKHA or WHATSAPP) in the queue
   const hasTimeboundQuestions = useMemo(() => {
@@ -183,7 +234,7 @@ export const QAInterface = ({
   }, [questions]);
 
   const { data: selectedQuestionData, isLoading: isSelectedQuestionLoading } =
-    useGetQuestionById(selectedQuestion, actionType);
+    useGetQuestionById(selectedQuestion, currentActionType);
 
   const { mutateAsync: respondQuestion, isPending: isResponding } =
     useReviewAnswer();
@@ -248,7 +299,7 @@ export const QAInterface = ({
       const firstId = questions[0]?.id ?? null;
       setSelectedQuestion(firstId);
     }
-  }, [isLoading, questions, autoSelectQuestionId, actionType]);
+  }, [isLoading, questions, autoSelectQuestionId]);
 
   useEffect(() => {
     if (!selectedQuestion) return;
@@ -279,7 +330,7 @@ export const QAInterface = ({
   const lastOpenedTimeBoundRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!selectedQuestion || actionType !== "allocated") return;
+    if (!selectedQuestion || isCurrentQuestionReroute) return;
 
     const q = questionsRef.current.find((q) => q?.id === selectedQuestion);
     const isCurrentTimeBound = q?.source === "AJRASAKHA" || q?.source === "WHATSAPP";
@@ -314,7 +365,7 @@ export const QAInterface = ({
         pendingClearTimerRef.current = null;
       }, 5 * 60 * 1000);
     }
-  }, [selectedQuestion, actionType]);
+  }, [selectedQuestion, isCurrentQuestionReroute]);
 
   // Cleanup timer on unmount
   useEffect(() => {
@@ -350,7 +401,7 @@ export const QAInterface = ({
         },
       };
     });
-  }, [newAnswer, sources, remarks, selectedQuestion, actionType]);
+  }, [newAnswer, sources, remarks, selectedQuestion]);
 
   useEffect(() => {
     if (!isLoaded) return;
@@ -390,8 +441,7 @@ export const QAInterface = ({
       // setIsLoadingTargetQuestion(true);
 
       // Check if question is in currently loaded pages
-      const allLoadedQuestions = questionPages?.pages.flat() || [];
-      const questionExists = allLoadedQuestions.some(
+      const questionExists = questions.some(
         (q) => q?.id === autoSelectQuestionId
       );
 
@@ -406,7 +456,10 @@ export const QAInterface = ({
       // Question is not in loaded pages - we need to load more pages
       try {
         const targetPage = exactQuestionPage;
-        const currentlyLoadedPages = questionPages?.pages.length || 0;
+        const currentlyLoadedPages = Math.max(
+          allocatedPages?.pages.length || 0,
+          reroutePages?.pages.length || 0
+        );
         if (targetPage > currentlyLoadedPages) {
           // Load pages until we reach the target page
           let pagesToLoad = targetPage - currentlyLoadedPages;
@@ -435,7 +488,9 @@ export const QAInterface = ({
   }, [
     exactQuestionPage,
     autoSelectQuestionId,
-    questionPages,
+    questions,
+    allocatedPages,
+    reroutePages,
     isQuestionsLoading,
     fetchNextPage,
     hasNextPage,
@@ -575,7 +630,7 @@ export const QAInterface = ({
       payload.answer = newAnswer;
       payload.sources = sources;
     }
-    payload.type = actionType
+    payload.type = currentActionType;
 
     try {
       await respondQuestion(payload);
@@ -619,14 +674,6 @@ export const QAInterface = ({
     setRemarks("AI Generated Answer");
   };
 
-
-  const handleActionChange = (value: string) => {
-    setActionType(value as "allocated" | "reroute");
-    setSelectedQuestion(null);
-    onManualSelect?.(null); // Clear the auto-select since question doesn't exist
-    onManualSelectQuestionType?.(null)
-
-  };
   return (
     <div className=" mx-auto px-4 md:px-6 bg-transparent py-4 ">
       <div className="flex flex-col space-y-6">
@@ -662,8 +709,6 @@ export const QAInterface = ({
               isLoadingTarget={isLoadingTargetQuestion}
               isFetchingNextPage={isFetchingNextPage}
               onRefresh={refetch}
-              actionType={actionType}
-              onActionTypeChange={handleActionChange}
               reviewLevel={reviewLevel}
               source={source}
               states={states}
@@ -866,7 +911,7 @@ export const QAInterface = ({
             )}
 
           {questions &&
-            questions.length != 0 && actionType == "allocated" &&
+            questions.length != 0 && !isCurrentQuestionReroute &&
             selectedQuestionData &&
             selectedQuestionData?.history?.length > 0 && (
               <div className={`transition-all duration-300 flex-1 min-h-0 flex flex-col`}>
@@ -890,7 +935,7 @@ export const QAInterface = ({
               </div>
             )}
           {questions &&
-            questions.length != 0 && actionType == "reroute" &&
+            questions.length != 0 && isCurrentQuestionReroute &&
             selectedQuestionData && selectedQuestionData?.history?.length > 0 &&
 
             (

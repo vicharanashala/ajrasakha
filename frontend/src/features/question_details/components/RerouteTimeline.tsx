@@ -92,7 +92,7 @@ export const RerouteTimeline = ({
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6 transition-all duration-500 ease-in-out">
           {displayedReroutes.map((reroute, index) => {
-            const statusInfo = getStatusInfo(reroute.status);
+            const statusInfo = getStatusInfo(reroute.status, reroute.isAssigned);
             const StatusIcon = statusInfo.icon;
             const isLast = index === displayedReroutes.length - 1;
             const uniqueId = `${reroute.reroutedTo._id}-${index}`;

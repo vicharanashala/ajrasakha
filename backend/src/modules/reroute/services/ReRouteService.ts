@@ -1,4 +1,5 @@
 import {IQuestionRepository} from '#root/shared/database/interfaces/IQuestionRepository.js';
+import {IQuestionSubmissionRepository} from '#root/shared/database/interfaces/IQuestionSubmissionRepository.js';
 import {BaseService, MongoDatabase} from '#root/shared/index.js';
 import {GLOBAL_TYPES} from '#root/types.js';
 import {inject, injectable} from 'inversify';
@@ -45,6 +46,9 @@ export class ReRouteService extends BaseService implements IReRouteService {
 
     @inject(GLOBAL_TYPES.QuestionRepository)
     private readonly questionRepo: IQuestionRepository,
+
+    @inject(GLOBAL_TYPES.QuestionSubmissionRepository)
+    private readonly submissionRepo: IQuestionSubmissionRepository,
 
     @inject(GLOBAL_TYPES.ModeratorQueueService)
     private readonly moderatorQueueService: IModeratorQueueService,
@@ -166,7 +170,7 @@ if (existingReRoute?.reroutes.at(-1)?.status === "pending") {
     moderatorId: string,
     comment: string,
     status: RerouteStatus,
-  ) {
+  ): Promise<{ isAssigned: boolean }> {
     try {
       const result = await this._withTransaction(async (session: ClientSession) => {
 
@@ -194,6 +198,14 @@ if (existingReRoute?.reroutes.at(-1)?.status === "pending") {
             'The answer is already rerouted, you cannot assign a new expert. Please reload',
           );
         }
+
+        /* ---------------------------------------------------
+         * 2.5️⃣ CHECK EXPERT ACTIVE WORKLOAD
+         * Single-allocation: If activeCount === 0 -> assign immediately;
+         * If activeCount >= 1 -> queue as pending unassigned.
+         * --------------------------------------------------- */
+        const activeCount = await this.submissionRepo.getExpertActiveCount(expertId);
+        const isAssigned = activeCount === 0;
   
         /* ---------------------------------------------------
          * 3️⃣ BUILD reroute history
@@ -206,6 +218,8 @@ if (existingReRoute?.reroutes.at(-1)?.status === "pending") {
           status,
           comment,
           updatedAt: now,
+          isAssigned,
+          assignedAt: isAssigned ? now : null,
         };
   
         /* ---------------------------------------------------
@@ -242,20 +256,28 @@ if (existingReRoute?.reroutes.at(-1)?.status === "pending") {
         /* ---------------------------------------------------
          * 5️⃣ SIDE EFFECTS (ALL WITH SAME SESSION)
          * --------------------------------------------------- */
-        await this.userRepo.updateReputationScore(
-          expertId,
-          true,
-          session,
-        );
-  
-        await this.notificationService.saveTheNotifications(
-          'Moderator has re-routed a review for you',
-          'Re-route review assigned',
-          questionId,
-          expertId,
-          're-routed',
-          session,
-        );
+        if (isAssigned) {
+          await this.userRepo.updateReputationScore(
+            expertId,
+            true,
+            session,
+          );
+    
+          await this.notificationService.saveTheNotifications(
+            'Moderator has re-routed a review for you',
+            'Re-route review assigned',
+            questionId,
+            expertId,
+            're-routed',
+            session,
+          );
+
+          await this.submissionRepo.setCurrentExpertAllocatedAt(
+            questionId,
+            now,
+            session,
+          );
+        }
   
         await this.questionRepo.updateQuestionStatus(
           questionId,
@@ -264,7 +286,7 @@ if (existingReRoute?.reroutes.at(-1)?.status === "pending") {
           session,
         );
   
-        return;
+        return { isAssigned };
       });
 
       // Transaction committed. The question stays with the moderator (moderatorId

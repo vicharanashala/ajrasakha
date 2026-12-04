@@ -877,7 +877,7 @@ export type IRequest = RequestDetails & {
   updatedAt: string | Date;
 };
 
-export type INotificationType = "flag" | "answer_creation" | "peer_review";
+export type INotificationType = "flag" | "answer_creation" | "peer_review" | "re-routed-delayed";
 export interface INotification {
   _id: string;
   enitity_id: string;
@@ -953,7 +953,10 @@ export interface IReroute {
   reroutedBy: IUserReRoute;
   reroutedTo: IUserReRoute;
   answer: Answer;
-  rejectionReason?: string
+  rejectionReason?: string;
+  isAssigned?: boolean;
+  assignedAt?: string | null;
+  delayNotifiedAt?: string | null;
 }
 
 // ---------------------
@@ -1042,6 +1045,9 @@ interface Reroute {
   updatedAt: string;
   reroutedBy: string;
   reroutedTo: string;
+  isAssigned?: boolean;
+  assignedAt?: string | null;
+  delayNotifiedAt?: string | null;
 }
 export interface QuestionRerouteRepo {
   id: string;
@@ -1167,6 +1173,9 @@ export interface RerouteRerouteRepo {
   reroutedBy: string;
   reroutedTo: string;
   answerId: string | null;
+  isAssigned?: boolean;
+  assignedAt?: string | null;
+  delayNotifiedAt?: string | null;
 }
 export type QuestionResponse =
   | {

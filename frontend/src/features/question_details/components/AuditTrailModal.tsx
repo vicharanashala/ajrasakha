@@ -160,6 +160,69 @@ const getOutcomeBadgeClass = (status: string): string => {
   }
 };
 
+const formatChanges = (changes: Record<string, unknown> | undefined) => {
+  if (!changes) return [];
+  const entries: { key: string; value: string }[] = [];
+
+  const expertObj = changes.expertDetails as any;
+  const hasExpertDetails = expertObj && typeof expertObj === "object";
+  const expertName = hasExpertDetails ? expertObj.name : changes.expert;
+  const expertEmail = hasExpertDetails ? expertObj.email : undefined;
+
+  let expertDisplay = "";
+  if (expertName) {
+    expertDisplay = expertEmail ? `${expertName} (${expertEmail})` : String(expertName);
+  }
+
+  let statusDisplay = "";
+  if (changes.isAssigned !== undefined) {
+    statusDisplay = changes.isAssigned ? "Assigned" : "Queued";
+  } else if (changes.allocationStatus) {
+    statusDisplay = changes.allocationStatus === "assigned" ? "Assigned" : "Queued";
+  } else if (changes.status) {
+    const s = String(changes.status);
+    statusDisplay = s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
+  for (const [key, rawValue] of Object.entries(changes)) {
+    if (key === "expertDetails") {
+      if (expertDisplay) {
+        entries.push({ key: "expert", value: expertDisplay });
+      }
+      continue;
+    }
+
+    if (key === "isAssigned" || key === "allocationStatus") {
+      continue;
+    }
+
+    if (key === "status" && statusDisplay) {
+      entries.push({ key: "status", value: statusDisplay });
+      continue;
+    }
+
+    if (key === "expert") {
+      entries.push({ key: "expert", value: expertDisplay || String(rawValue) });
+      continue;
+    }
+
+    const displayValue =
+      rawValue && typeof rawValue === "object"
+        ? (rawValue as any).name && (rawValue as any).email
+          ? `${(rawValue as any).name} (${(rawValue as any).email})`
+          : JSON.stringify(rawValue)
+        : String(rawValue);
+
+    entries.push({ key, value: displayValue });
+  }
+
+  if (statusDisplay && !entries.some(e => e.key === "status")) {
+    entries.push({ key: "status", value: statusDisplay });
+  }
+
+  return entries;
+};
+
 interface AuditItemProps {
   audit: ModeratorAuditTrail;
   entityLabel?: string;
@@ -213,12 +276,10 @@ export const AuditItem = ({ audit, entityLabel }: AuditItemProps) => {
             <div className="p-2 rounded-md bg-red-500/5 border border-red-500/20">
               <p className="text-xs font-medium text-red-600 mb-1">Before:</p>
               <div className="space-y-1">
-                {Object.entries(audit.changes.before).map(([key, value]) => (
+                {formatChanges(audit.changes.before).map(({ key, value }) => (
                   <div key={key} className="text-xs">
                     <span className="text-muted-foreground">{key}:</span>{" "}
-                    <span className="text-foreground">
-                      {typeof value === "object" ? JSON.stringify(value) : String(value)}
-                    </span>
+                    <span className="text-foreground">{value}</span>
                   </div>
                 ))}
               </div>
@@ -228,12 +289,10 @@ export const AuditItem = ({ audit, entityLabel }: AuditItemProps) => {
             <div className="p-2 rounded-md bg-green-500/5 border border-green-500/20">
               <p className="text-xs font-medium text-green-600 mb-1">After:</p>
               <div className="space-y-1">
-                {Object.entries(audit.changes.after).map(([key, value]) => (
+                {formatChanges(audit.changes.after).map(({ key, value }) => (
                   <div key={key} className="text-xs">
                     <span className="text-muted-foreground">{key}:</span>{" "}
-                    <span className="text-foreground">
-                      {typeof value === "object" ? JSON.stringify(value) : String(value)}
-                    </span>
+                    <span className="text-foreground">{value}</span>
                   </div>
                 ))}
               </div>
