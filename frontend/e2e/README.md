@@ -16,6 +16,6 @@ For interactive debugging, run `pnpm test:e2e:ui`. To open the latest HTML repor
 
 ## Coverage and safety boundary
 
-The initial suite verifies the login experience, client-side validation, and unauthenticated protection of ACE chatbot analytics. Authenticated dashboard and QA-review actions require a dedicated QA Firebase account plus isolated backend data, or an approved mocked-auth API harness. Do not point Playwright at a developer or production browser profile.
+The suite runs 10 scenarios: the login experience, client-side validation, the sign-up switch, and unauthenticated protection of the `/`, `/home`, `/chatbot`, `/pae-expert`, and `/audit` routes. That is 40 tests on a macOS host (Firefox excluded) and 50 on CI, where all five browser projects run. Authenticated dashboard and QA-review actions require a dedicated QA Firebase account plus isolated backend data, or an approved mocked-auth API harness. Do not point Playwright at a developer or production browser profile.
 
 On failure, Playwright retains screenshots, video, and a retry trace. These artifacts are ignored locally and uploaded by CI.
