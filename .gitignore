@@ -69,6 +69,8 @@ mcp/reports/*.html
 mcp/reports/*.json
 mcp/reports/*.xml
 mcp/reports/mcp-validation-report.md
+testing/contracts/reports/
+testing/e2e-synthetic/reports/
 
 # GDB draft service: documents downloaded at run time
 gdb-draft/data/

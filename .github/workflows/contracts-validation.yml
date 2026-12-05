@@ -7,12 +7,19 @@ on:
       - feat/*
     paths:
       - 'backend/src/types.ts'
+      - 'backend/src/index.ts'
+      - 'backend/src/shared/interfaces/**'
       - 'backend/src/modules/**/interfaces/**'
       - 'backend/src/modules/**/controllers/**'
+      - 'backend/src/modules/**/validators/**'
+      - 'backend/src/modules/**/services/**'
       - 'frontend/src/types.ts'
-      - 'frontend/src/services/**'
+      - 'frontend/src/features/gdb-cleaning/types.ts'
+      - 'frontend/src/hooks/services/**'
+      - 'ai/ajrasakha/**'
       - 'apis/**'
       - 'mcp/**'
+      - 'gdb-draft/**'
       - 'testing/contracts/**'
       - '.github/workflows/contracts-validation.yml'
   pull_request:
@@ -20,12 +27,19 @@ on:
       - main
     paths:
       - 'backend/src/types.ts'
+      - 'backend/src/index.ts'
+      - 'backend/src/shared/interfaces/**'
       - 'backend/src/modules/**/interfaces/**'
       - 'backend/src/modules/**/controllers/**'
+      - 'backend/src/modules/**/validators/**'
+      - 'backend/src/modules/**/services/**'
       - 'frontend/src/types.ts'
-      - 'frontend/src/services/**'
+      - 'frontend/src/features/gdb-cleaning/types.ts'
+      - 'frontend/src/hooks/services/**'
+      - 'ai/ajrasakha/**'
       - 'apis/**'
       - 'mcp/**'
+      - 'gdb-draft/**'
       - 'testing/contracts/**'
       - '.github/workflows/contracts-validation.yml'
   workflow_dispatch:
@@ -40,9 +54,9 @@ permissions:
 
 jobs:
   validate-contracts:
-    name: Verify Cross-Service Schemas & Contracts
+    name: Verify Cross-Service Schemas, Parity & Live FastAPI Edge Cases
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
 
     steps:
       - name: Checkout Repository
@@ -52,6 +66,20 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v2
+        with:
+          version: 'latest'
+
+      - name: Install Lightweight Python Contract Test Dependencies
+        run: |
+          uv pip install --system fastapi pydantic httpx python-dotenv pymongo uvicorn
 
       - name: Run Layer 2 Contract Verification
         run: node testing/contracts/validate-contracts.js
