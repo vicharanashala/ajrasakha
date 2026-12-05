@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from anthropic import APITimeoutError
+from openai import APITimeoutError
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 
@@ -163,7 +163,7 @@ def test_ec_exec_002_route_after_execute_ignores_previous_turn_unavailable_weath
 
 @pytest.mark.asyncio
 async def test_ec_exec_003_translate_answer_timeout_falls_back_to_english_body(monkeypatch):
-    """EC-EXEC-003 [EDGE CASE]: translate_answer_node falls back to untranslated body + footers on Anthropic APITimeoutError."""
+    """EC-EXEC-003 [EDGE CASE]: translate_answer_node falls back to untranslated body + footers on OpenAI/MiniMax APITimeoutError."""
     monkeypatch.setattr(ta_mod, "_translate_body", AsyncMock(side_effect=APITimeoutError(request=MagicMock())))
 
     body = "Spray Propiconazole 25 EC at 200 ml/acre."

@@ -43,6 +43,7 @@ async function main() {
     layer1_frontend: null,
     layer1_ai: null,
     layer1_gdb_draft: null,
+    layer1_mcp: null,
     layer2_contracts: null,
     layer3_synthetic: null,
   };
@@ -53,6 +54,7 @@ async function main() {
   const shouldRunFrontend = isAll || selectedLayer === 'frontend' || selectedLayer === '1';
   const shouldRunAi = isAll || selectedLayer === 'ai' || selectedLayer === '1';
   const shouldRunGdbDraft = isAll || selectedLayer === 'gdb-draft' || selectedLayer === '1';
+  const shouldRunMcp = isAll || selectedLayer === 'mcp' || selectedLayer === '1';
   const shouldRunLayer2 = isAll || selectedLayer === '2';
   const shouldRunLayer3 = isAll || selectedLayer === '3' || (!selectedLayer && !isAll);
 
@@ -121,6 +123,18 @@ async function main() {
     summary.layer1_gdb_draft = res.code === 0 ? 'PASSED' : 'FAILED';
   }
 
+  // --- LAYER 1: MODEL CONTEXT PROTOCOL (MCP) TEST SUITE ---
+  if (shouldRunMcp) {
+    console.log('\n\x1b[1m--- LAYER 1: MODEL CONTEXT PROTOCOL (MCP) TEST SUITE (mcp/) ---\x1b[0m');
+    console.log('Validates All 11 FastMCP Servers, Unified Markets, Chemical Guards, Scenarios & Edge Cases');
+    const res = await runStep(
+      'Layer 1: MCP Server Validation Suite',
+      'node',
+      ['testing/runners/mcp-runner.js']
+    );
+    summary.layer1_mcp = res.code === 0 ? 'PASSED' : 'FAILED';
+  }
+
   // --- LAYER 2: CROSS-BOUNDARY CONTRACT & SCHEMA GATEWAY ---
   if (shouldRunLayer2 || (!selectedLayer && !isAll)) {
     console.log('\n\x1b[1m--- LAYER 2: CROSS-BOUNDARY CONTRACT & SCHEMA GATEWAY ---\x1b[0m');
@@ -168,6 +182,10 @@ async function main() {
   if (summary.layer1_gdb_draft) {
     const badge = summary.layer1_gdb_draft === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';
     console.log(`Layer 1 (GDB Draft & Anara Research):    ${badge}`);
+  }
+  if (summary.layer1_mcp) {
+    const badge = summary.layer1_mcp === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';
+    console.log(`Layer 1 (MCP Servers Smart Suite):       ${badge}`);
   }
   if (summary.layer2_contracts) {
     const badge = summary.layer2_contracts === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : '\x1b[31mFAILED\x1b[0m';

@@ -82,6 +82,7 @@ export async function runAiTestSuite() {
     ...testTargets,
     '-v',
     '--tb=short',
+    '--continue-on-collection-errors',
     `--junitxml=${resultsXmlPath}`,
     '-p',
     'pytest_json_plugin',

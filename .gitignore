@@ -65,6 +65,10 @@ ai/reports/ai-agents-verification-report.md
 gdb-draft/reports/*.json
 gdb-draft/reports/*.xml
 gdb-draft/reports/gdb-draft-verification-report.md
+mcp/reports/*.html
+mcp/reports/*.json
+mcp/reports/*.xml
+mcp/reports/mcp-validation-report.md
 
 # GDB draft service: documents downloaded at run time
 gdb-draft/data/

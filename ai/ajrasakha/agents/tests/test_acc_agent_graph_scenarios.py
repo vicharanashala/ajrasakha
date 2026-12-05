@@ -28,7 +28,7 @@ async def test_sc_acc_001_farmer_details_stops_after_extract(monkeypatch):
             )
         )
     )
-    monkeypatch.setattr(acc_nodes, "ChatAnthropic", lambda **kw: fake_llm)
+    monkeypatch.setattr(acc_nodes, "get_minimax_chat_model", lambda **kw: fake_llm)
     monkeypatch.setattr(acc_nodes, "normalize_location_from_lgd", AsyncMock(return_value=("Punjab", "Ludhiana")))
     monkeypatch.setattr(acc_nodes, "forward_geocode", AsyncMock(return_value={"latitude": 30.9, "longitude": 75.8}))
     planner_spy = AsyncMock()
@@ -82,7 +82,7 @@ async def test_sc_acc_003_extract_node_prioritizes_stored_location(monkeypatch):
             )
         )
     )
-    monkeypatch.setattr(acc_nodes, "ChatAnthropic", lambda **kw: fake_llm)
+    monkeypatch.setattr(acc_nodes, "get_minimax_chat_model", lambda **kw: fake_llm)
     monkeypatch.setattr(acc_nodes, "normalize_location_from_lgd", AsyncMock(return_value=("Maharashtra", "Yavatmal")))
     monkeypatch.setattr(acc_nodes, "forward_geocode", AsyncMock(return_value={"latitude": 20.38, "longitude": 78.12}))
 
@@ -141,7 +141,7 @@ async def test_ec_acc_002_extract_node_empty_transcript_and_fenced_json(monkeypa
 
     fenced = '```json\n{"queries": [{"query": "Leaf spot in groundnut", "crop": "Groundnut", "standardized_domains": ["Plant Pathology"]}], "state": "Gujarat", "district": "Rajkot"}\n```'
     fake_llm = SimpleNamespace(ainvoke=AsyncMock(return_value=SimpleNamespace(content=fenced)))
-    monkeypatch.setattr(acc_nodes, "ChatAnthropic", lambda **kw: fake_llm)
+    monkeypatch.setattr(acc_nodes, "get_minimax_chat_model", lambda **kw: fake_llm)
     monkeypatch.setattr(acc_nodes, "normalize_location_from_lgd", AsyncMock(return_value=("Gujarat", "Rajkot")))
     monkeypatch.setattr(acc_nodes, "forward_geocode", AsyncMock(return_value={"latitude": 22.3, "longitude": 70.8}))
 

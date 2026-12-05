@@ -49,8 +49,8 @@ ALL_AI_MODULE_SPECS = [
         "module": "gdb_retrieval",
         "name": "Expert-Verified Knowledge Base (Golden DB)",
         "desc": "Searches previously expert-verified Q&As, filters out irrelevant matches, and preserves author & source citations.",
-        "files": ["gdb_agent.py", "retrieval_sanitizer.py", "golden_core.py", "gemma_classifier.py"],
-        "pattern": re.compile(r"gdb|retrieval_sanitizer|parse_sources|crop_fallback|crop_normalize|gemma_selection|pending_duplicate|states_name", re.I),
+        "files": ["gdb_agent.py", "retrieval_sanitizer.py", "golden_core.py", "golden_embeddings.py", "golden_api.py", "gemma_classifier.py"],
+        "pattern": re.compile(r"gdb|retrieval_sanitizer|parse_sources|crop_fallback|crop_normalize|gemma_selection|pending_duplicate|states_name|golden_embeddings|golden_api|v1_prefilter", re.I),
     },
     {
         "module": "weather_agent",
@@ -242,6 +242,21 @@ def _categorize_failure_plain_english(test: dict[str, Any]) -> tuple[str, str, s
     raw_details = f"{test.get('failureMessage') or ''}\n{test.get('failureDetails') or ''}"
     human_title = _humanize_test_title(title, test.get("doc") or "")
 
+    # 0. Missing golden_embeddings module or missing exception imports from recent main commits
+    if "golden_embeddings" in raw_details and "ModuleNotFoundError" in raw_details:
+        return (
+            "Missing Golden Embeddings Module on Main",
+            f"{human_title} should import Golden DB helpers cleanly.",
+            "golden_core.py imports 'golden_embeddings', which was omitted from commit a814e4b07 on main.",
+        )
+
+    if "APITimeoutError" in raw_details and "NameError" in raw_details:
+        return (
+            "Missing Exception Import After MiniMax Refactor",
+            f"{human_title} should gracefully catch LLM timeout/connection errors.",
+            "Agent code removed 'from anthropic import APITimeoutError, ...' in #1604 without importing them from 'openai', causing a NameError.",
+        )
+
     # 1. Translation catalog missing new field
     if "abusive_word_disclaimer" in raw_details and "translation_catalog" in suite:
         return (
@@ -271,12 +286,18 @@ def _categorize_failure_plain_english(test: dict[str, Any]) -> tuple[str, str, s
                 "The filter prompt wording was updated, breaking an older exact-text check.",
             )
 
-    # 3. Live Anthropic 401 in offline unit tests
-    if "401" in raw_details or "AnthropicAuthenticationError" in raw_details or "Invalid bearer token" in raw_details:
+    # 3. Live LLM API calls (Anthropic 401 or MiniMax/OpenAI connection error) in offline unit tests
+    if (
+        "401" in raw_details
+        or "AnthropicAuthenticationError" in raw_details
+        or "Invalid bearer token" in raw_details
+        or "APIConnectionError" in raw_details
+        or "All connection attempts failed" in raw_details
+    ):
         return (
             "Offline Unit Tests Triggering Live AI Calls",
             f"{human_title} should run fully offline using mocked AI responses.",
-            "A downstream translation or classification step called the live Anthropic API without a mock and was rejected (401 Invalid API Key).",
+            "A downstream language detection, translation, or classification step attempted a live LLM API call (MiniMax/OpenAI or Anthropic) without a mock.",
         )
 
     # 4. Crop requirement / completeness / domain policy changes (PM-KISAN, Schemes, State-only, Multi-domain)
@@ -526,9 +547,11 @@ def _categorize_edge_case(case_id: str, suite: str) -> str:
 def _build_failure_groups(failed_tests: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Group individual failed tests into plain-English issue themes for leadership & QA."""
     impact_map = {
+        "Missing Golden Embeddings Module on Main": ("High (Real Code Bug)", "Commit a814e4b07 imported 'golden_embeddings' in golden_core.py without committing golden_embeddings.py, breaking Golden DB module imports."),
+        "Missing Exception Import After MiniMax Refactor": ("High (Real Code Bug)", "Commit #1604 removed anthropic exception imports without importing them from openai, causing NameError in error/timeout fallback paths."),
         "Translation Catalog Template Out of Sync": ("Low (Test Fixture Drift)", "Live app works with the new abusive-language message; older test fixtures need the new field added."),
         "Knowledge Filter Model Updated (Tests Outdated)": ("Low (Test Fixture Drift)", "Live Knowledge Base filter uses MiniMax at threshold 0.70; older unit tests still assert the legacy Claude/0.90 setup."),
-        "Offline Unit Tests Triggering Live AI Calls": ("Medium (CI Reliability)", "These tests fail whenever run offline without a paid Anthropic key because internal translation/classification wasn't mocked."),
+        "Offline Unit Tests Triggering Live AI Calls": ("Medium (CI Reliability)", "These tests fail whenever run offline because internal translation/classification called the live LLM API without a mock."),
         "Crop & Location Requirement Policy Drift": ("High (Check Business Rules)", "Recent domain rules now ask for crop names on scheme/finance queries (like PM-KISAN) or reject state-only queries."),
         "Tool Naming & Ordering Updates": ("Low (Test Assertion Drift)", "Weather tool was renamed to 'new_weather' and reviewer upload moved earlier; tests still check legacy names/order."),
         "AI Instruction Prompt Wording Drift": ("Low (Prompt Copy Drift)", "Prompt instructions were edited for clarity, breaking older keyword checks in tests."),

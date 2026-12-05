@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from anthropic import APITimeoutError
+from openai import APITimeoutError
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 
@@ -71,7 +71,7 @@ def _patch_graph_io(monkeypatch, *, planner_output=None, tool_responses=None, st
         mock_llm = _make_planner_llm(planner_output, detected_lang=detected_lang)
 
     fake_tool_node = _FakeToolNode(tool_responses or {})
-    monkeypatch.setattr(pl_mod, "ChatAnthropic", lambda **kw: mock_llm)
+    monkeypatch.setattr(pl_mod, "get_minimax_chat_model", lambda **kw: mock_llm)
     monkeypatch.setattr(pl_mod, "_llm_detect_language", lambda *a, **kw: detected_lang)
     monkeypatch.setattr(pl_mod, "load_user_location", lambda uid: stored_location)
     monkeypatch.setattr(pl_mod, "maybe_persist_resolved_location", lambda *a, **kw: None)
@@ -263,7 +263,7 @@ async def test_sc_graph_005_follow_up_transforms_previous_answer_without_tools(m
     )
     monkeypatch.setattr(
         fu_mod,
-        "ChatAnthropic",
+        "get_minimax_chat_model",
         lambda **kw: SimpleNamespace(
             ainvoke=AsyncMock(return_value=SimpleNamespace(content="- Spray Imidacloprid 17.8% SL."))
         ),

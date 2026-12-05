@@ -1,5 +1,7 @@
 """Tests for the follow-up node."""
 
+from unittest.mock import MagicMock
+
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 

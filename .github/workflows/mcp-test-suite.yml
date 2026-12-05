@@ -7,12 +7,18 @@ on:
       - feat/*
     paths:
       - 'mcp/**'
+      - 'testing/runners/mcp-runner.js'
+      - 'testing/reporters/format-mcp-report.js'
+      - 'testing/reporters/pytest_json_plugin.py'
       - '.github/workflows/mcp-test-suite.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'mcp/**'
+      - 'testing/runners/mcp-runner.js'
+      - 'testing/reporters/format-mcp-report.js'
+      - 'testing/reporters/pytest_json_plugin.py'
       - '.github/workflows/mcp-test-suite.yml'
   workflow_dispatch:
 
@@ -25,7 +31,7 @@ permissions:
 
 jobs:
   test-mcp:
-    name: MCP Servers Syntax & Container Validation
+    name: MCP Servers Scenarios, Edge Cases & Container Validation
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -33,15 +39,24 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
-      - name: Validate MCP Server Syntax & Compilation
+      - name: Install uv
+        uses: astral-sh/setup-uv@v2
+        with:
+          version: 'latest'
+
+      - name: Install MCP Test Dependencies
         run: |
-          python -m compileall mcp
-          echo "Verified syntax across all MCP servers and container modules."
+          uv pip install --system pytest pytest-asyncio pytest-mock pydantic requests aiohttp httpx python-dotenv pymongo motor fastmcp mcp fastapi uvicorn yarl
 
       - name: Validate MCP Container Dockerfiles
         run: |
@@ -52,11 +67,14 @@ jobs:
             fi
           done
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - name: Run Layer 1 MCP Scenarios & Edge-Case Test Suite
+        run: node testing/runners/mcp-runner.js
 
-      - name: Generate Detailed MCP Verification Report
+      - name: Publish Detailed MCP Verification Report to Job Summary
         if: always()
-        run: node testing/reporters/format-mcp-report.js
+        run: |
+          if [ -f mcp/reports/mcp-validation-report.md ]; then
+            cat mcp/reports/mcp-validation-report.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            node testing/reporters/format-mcp-report.js
+          fi

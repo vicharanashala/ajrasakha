@@ -42,7 +42,6 @@ data/*.xlsx
 logs/
 
 # Testing
-tests/
 .pytest_cache/
 .coverage
 htmlcov/

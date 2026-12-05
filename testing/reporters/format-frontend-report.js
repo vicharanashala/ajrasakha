@@ -49,7 +49,7 @@ export const ALL_FRONTEND_MODULE_SPECS = [
     name: 'QA Inspection & Checklist Gate',
     desc: '6-dimensional review checklist (accuracy, utility, relevance, credibility, insight, readability), dispute escalation & peer annotations',
     files: ['ReviewChecklist.tsx', 'QaHeader.tsx'],
-    testPattern: /qaworkbench|qa-interface/i,
+    testPattern: /qaworkbench|qa-interface|reviewhistorytimeline/i,
   },
   {
     module: 'gdbCleaning',
