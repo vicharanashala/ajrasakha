@@ -38,7 +38,8 @@ RUN uv python install 3.12 \
        python-dotenv \
        pymongo \
        motor \
-       fastmcp \
+       "mcp>=1.26.0,<2.0" \
+       "fastmcp>=3.1.1" \
        uvicorn \
        requests \
        aiohttp \

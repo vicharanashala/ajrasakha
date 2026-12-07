@@ -154,6 +154,7 @@ pipeline {
           steps {
             sh '''
               npm install --no-audit --no-fund
+              npx playwright install chromium
               npm run test:layer1:apis
             '''
           }
