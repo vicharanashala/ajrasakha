@@ -64,8 +64,11 @@ const EMBEDDING_FIELD = 'embedding';
 const VECTOR_NUM_CANDIDATES = 200;
 const VECTOR_COUNT_LIMIT = 20000;
 
-// Fields the questions table (rows, cards, mobile cards, timers) needs. Everything else
-// is loaded on demand through findDetailedQuestions({questionId}).
+// Only the fields the questions table shows: its columns (question, priority, state,
+// crop, domain, status, answers, review level, created/closed), the row badges
+// (source, PAE, dynamic, duplicate), the row timer (hold fields) and the tab filters
+// (source, status, pae_review, isTrainingQuestion). Everything else is loaded on
+// demand through findDetailedQuestions({questionId}).
 const QUESTION_LIST_ROW_FIELDS = {
   _id: 1,
   question: 1,
@@ -74,7 +77,10 @@ const QUESTION_LIST_ROW_FIELDS = {
   status: 1,
   tag: 1,
   auditorReviewType: 1,
-  details: 1,
+  'details.state': 1,
+  'details.crop': 1,
+  'details.normalised_crop': 1,
+  'details.domain': 1,
   pae_review: 1,
   similarityScore: 1,
   referenceQuestionId: 1,
@@ -88,11 +94,23 @@ const QUESTION_LIST_ROW_FIELDS = {
   holdAt: 1,
   accumulatedHoldMs: 1,
   moderatorId: 1,
-  isTesting: 1,
   isTrainingQuestion: 1,
-  isOnHold: 1,
-  isHidden: 1,
-  isAutoAllocate: 1,
+} as const;
+
+// Answer fields the question details view needs before the submission history is
+// opened: enough to tell who answered, approved or rejected what. The answer text,
+// sources, remarks and reviews are loaded on demand.
+const ANSWER_SUMMARY_FIELDS = {
+  _id: 1,
+  questionId: 1,
+  authorId: 1,
+  answerIteration: 1,
+  approvalCount: 1,
+  isFinalAnswer: 1,
+  approvedBy: 1,
+  status: 1,
+  createdAt: 1,
+  updatedAt: 1,
 } as const;
 
 // Joins only the submission history length instead of the whole submission document.
@@ -991,6 +1009,28 @@ export class QuestionRepository implements IQuestionRepository {
       }));
     } catch (error) {
       throw new InternalServerError(`Failed to find questions by IDs: ${error}`);
+    }
+  }
+
+  // Loads questions by id with only the fields the questions table renders.
+  async findQuestionListRowsByIds(ids: ObjectId[]): Promise<IQuestion[]> {
+    try {
+      await this.init();
+
+      if (!ids || ids.length === 0) {
+        return [];
+      }
+
+      const questions = await this.QuestionCollection.find(
+        { _id: { $in: ids } },
+        { projection: QUESTION_LIST_ROW_FIELDS },
+      ).toArray();
+
+      return questions.map(q => ({ ...q, _id: q._id?.toString() }));
+    } catch (error) {
+      throw new InternalServerError(
+        `Failed to find question rows by IDs: ${error}`,
+      );
     }
   }
 
@@ -2474,10 +2514,14 @@ export class QuestionRepository implements IQuestionRepository {
     }
   }
 
+  // Builds the question details view. Without answer details (the default for the
+  // details endpoint) history answers carry only the ids/flags the allocation timeline
+  // needs; text, sources and reviews are fetched on demand with includeAnswerDetails.
   async getQuestionWithFullData(
     questionId: string,
     userId: string,
     isExpert: boolean,
+    includeAnswerDetails = true,
   ) {
     await this.init();
 
@@ -2579,10 +2623,16 @@ export class QuestionRepository implements IQuestionRepository {
 
       const usersMap = new Map(users.map(u => [u._id?.toString(), u]));
 
-      // 6 Fetch all related answers and reviews
-      const answers = await this.AnswersCollection.find({
-        _id: { $in: uniqueAnswerIds },
-      }).toArray();
+      // 6 Fetch all related answers and reviews. Answer embeddings are never sent to
+      // the UI; without answer details only the summary fields are loaded.
+      const answers = await this.AnswersCollection.find(
+        { _id: { $in: uniqueAnswerIds } },
+        {
+          projection: includeAnswerDetails
+            ? { embedding: 0 }
+            : ANSWER_SUMMARY_FIELDS,
+        },
+      ).toArray();
 
       const normalizedAnswers = answers.map(a => ({
         ...a,
@@ -2606,22 +2656,27 @@ export class QuestionRepository implements IQuestionRepository {
         .map(id => id.toString())
         .includes(userId);
 
-      // Fetch associated reviews and reviewer details
-      const reviews = await this.ReviewCollection.find({
-        questionId: new ObjectId(questionId),
-        answerId: { $in: uniqueAnswerIds },
-      })
-        .sort({ createdAt: -1 })
-        .toArray();
+      // Fetch associated reviews and reviewer details (only shown with answer details)
+      const reviews = includeAnswerDetails
+        ? await this.ReviewCollection.find({
+          questionId: new ObjectId(questionId),
+          answerId: { $in: uniqueAnswerIds },
+        })
+          .sort({ createdAt: -1 })
+          .toArray()
+        : [];
 
       const reviewerIds: ObjectId[] = reviews
         .map(r => r.reviewerId.toString())
         .filter(Boolean)
         .map(id => new ObjectId(id));
 
-      const reviewerUsers = await this.UsersCollection.find({
-        _id: { $in: reviewerIds },
-      }).toArray();
+      const reviewerUsers = reviewerIds.length
+        ? await this.UsersCollection.find(
+          { _id: { $in: reviewerIds } },
+          { projection: { firstName: 1, lastName: 1, email: 1 } },
+        ).toArray()
+        : [];
 
       const reviewerMap = new Map(
         reviewerUsers.map(u => [u._id.toString(), u]),
@@ -2895,10 +2950,10 @@ export class QuestionRepository implements IQuestionRepository {
           question.status === 'duplicate_closed') &&
         (submission?.queue?.length ?? 0) === 0
       ) {
-        const fa = await this.AnswersCollection.findOne({
-          questionId: questionObjectId,
-          isFinalAnswer: true,
-        });
+        const fa = await this.AnswersCollection.findOne(
+          { questionId: questionObjectId, isFinalAnswer: true },
+          { projection: { embedding: 0 } },
+        );
         if (fa) {
           closedFinalAnswer = {
             ...fa,

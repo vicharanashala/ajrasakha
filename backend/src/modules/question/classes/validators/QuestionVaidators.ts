@@ -1121,6 +1121,18 @@ class GetDetailedQuestionsQuery {
   questionId?: string;
 }
 
+export class QuestionFullDataQuery {
+  @JSONSchema({
+    description:
+      "Pass 'answers' to also return the answer text, sources and reviews of the submission history. Without it, history answers carry only ids and flags.",
+    example: 'answers',
+    type: 'string',
+  })
+  @IsOptional()
+  @IsIn(['answers'])
+  include?: 'answers';
+}
+
 export interface IQuestionWithAnswerTexts {
   question_id: string;
   question_text: string;
@@ -1200,6 +1212,7 @@ export const QUESTION_VALIDATORS = [
   QuestionIdParam,
   GenerateQuestionsBody,
   GetDetailedQuestionsQuery,
+  QuestionFullDataQuery,
   AddQuestionBodyDto,
   AllocateExpertsRequest,
   BulkPaeAllocateRequest,

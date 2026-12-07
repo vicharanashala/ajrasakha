@@ -108,6 +108,12 @@ export interface IQuestionRepository {
   findByIds(ids: ObjectId[]): Promise<IQuestion[]>;
 
   /**
+   * Retrieves questions by their IDs with only the fields the questions table renders.
+   * @param ids - Array of question ObjectIds to fetch.
+   */
+  findQuestionListRowsByIds(ids: ObjectId[]): Promise<IQuestion[]>;
+
+  /**
    * Retrieves all questions for a specific context.
    * @param contextId - The ID of the context.
    * @param session - Optional MongoDB client session for transactions.
@@ -192,6 +198,8 @@ export interface IQuestionRepository {
     questionId: string,
     userId: string,
     isExpert: boolean,
+    /** When false, history answers carry only ids/flags (no text, sources or reviews). */
+    includeAnswerDetails?: boolean,
   ): Promise<any>;
   /**
    * Retrieves all questions for a specific context.

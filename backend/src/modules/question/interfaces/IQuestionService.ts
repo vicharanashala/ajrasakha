@@ -576,10 +576,12 @@ export interface IQuestionService {
     questionIds: string[],
   ): Promise<{ jobId: string; message: string }>;
 
-  /** Fetch question with answers, history & permissions */
+  /** Fetch question with answers, history & permissions. Answer text, sources and
+   *  reviews are included only when includeAnswerDetails is true (the default). */
   getQuestionFullData(
     questionId: string,
     userId: string,
+    includeAnswerDetails?: boolean,
   ): Promise<{
     question: IQuestion | null;
     approved_moderator: {name: string; email: string};

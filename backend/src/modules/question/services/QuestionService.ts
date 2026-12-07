@@ -596,7 +596,9 @@ export class QuestionService extends BaseService implements IQuestionService {
           });
 
           const feedbackQuestions =
-            await this.questionRepo.findByIds(feedbackQuestionIds);
+            await this.questionRepo.findQuestionListRowsByIds(
+              feedbackQuestionIds,
+            );
           const feedbackQuestionsWithFlag = feedbackQuestions.map(q => ({
             ...q,
             isFeedbackQuestion: true,
@@ -1882,9 +1884,12 @@ export class QuestionService extends BaseService implements IQuestionService {
     };
   }
 
+  // Loads the question details view; answer text, sources and reviews are included
+  // only when includeAnswerDetails is true.
   async getQuestionFullData(
     questionId: string,
     userId: string,
+    includeAnswerDetails = true,
   ): Promise<{
     question: IQuestion | null;
     approved_moderator: {name: string; email: string};
@@ -1902,6 +1907,7 @@ export class QuestionService extends BaseService implements IQuestionService {
         questionId,
         userId,
         isExpert,
+        includeAnswerDetails,
       );
       if (!question) {
         return null;

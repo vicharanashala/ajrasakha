@@ -538,11 +538,15 @@ export class QuestionService {
     });
   }
 
+  // Fetches the question details view. History answers carry only ids and flags
+  // unless includeAnswers is set, which also loads their text, sources and reviews.
   async getQuestionFullDataById(
     id: string,
+    includeAnswers = false,
   ): Promise<QuestionFullDataResponse | null> {
+    const query = includeAnswers ? "?include=answers" : "";
     return apiFetch<QuestionFullDataResponse | null>(
-      `${this._baseUrl}/${id}/full`,
+      `${this._baseUrl}/${id}/full${query}`,
     );
   }
 

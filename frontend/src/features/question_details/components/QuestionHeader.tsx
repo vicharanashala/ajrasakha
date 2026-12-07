@@ -16,12 +16,13 @@ import { useConfirmDuplicate } from "@/hooks/api/answer/useConfirmDuplicate";
 import { Textarea } from "@/components/atoms/textarea";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/atoms/alert-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/atoms/dialog";
-import { CircleCheck, GitCompareArrows, History } from "lucide-react";
+import { CircleCheck, GitCompareArrows, History, Loader2 } from "lucide-react";
 import { diffWords } from "@/utils/wordDifference";
 import { AuditTrailModal } from "./AuditTrailModal";
 import { isEnglishCharacters } from "@/features/questions/utils/checkLanguage";
 import { QuestionLifecycleTable } from "@/features/chatbotDashboard/QuestionLifeCycle";
 import { useSelectedQuestion } from "@/hooks/api/question/useSelectedQuestion";
+import { useGetQuestionAnswerDetails } from "@/hooks/api/question/useGetQuestionAnswerDetails";
 
 interface QuestionHeaderProps {
   question: IQuestionFullData;
@@ -174,8 +175,17 @@ export const QuestionHeader = ({ question, goBack, currentUser, isQuestionAlloca
 
   const finalAnswer = question.closedFinalAnswer;
 
+  // The first details response has no answer text in the history, so load it on
+  // demand only when the duplicate comparison has to fall back to the history.
+  const needsHistoryAnswerText =
+    duplicateModalOpen && question.status === "closed" && !finalAnswer;
+  const { data: answerDetails, isFetching: isLoadingHistoryAnswerText } =
+    useGetQuestionAnswerDetails(question?._id, needsHistoryAnswerText);
+  const historyWithAnswerText =
+    answerDetails?.data?.submission?.history ?? question?.submission?.history ?? [];
+
   // Fallback: last history entry with an answer (used when closedFinalAnswer is absent)
-  const lastHistoryWithAnswer = [...(question?.submission?.history || [])]
+  const lastHistoryWithAnswer = [...historyWithAnswerText]
     .sort((a, b) => new Date(a.updatedAt ?? 0).getTime() - new Date(b.updatedAt ?? 0).getTime())
     .reverse()
     .find((h) => h.answer !== null);
@@ -659,8 +669,13 @@ export const QuestionHeader = ({ question, goBack, currentUser, isQuestionAlloca
                   variant={compareMode ? "default" : "outline"}
                   onClick={() => setCompareMode((prev) => !prev)}
                   className="gap-1.5 shrink-0"
+                  disabled={isLoadingHistoryAnswerText}
                 >
-                  <GitCompareArrows size={14} />
+                  {isLoadingHistoryAnswerText ? (
+                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <GitCompareArrows size={14} />
+                  )}
                   Compare Answer
                 </Button>
               )}
