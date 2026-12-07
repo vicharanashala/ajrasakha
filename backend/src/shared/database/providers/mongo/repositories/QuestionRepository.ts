@@ -373,9 +373,10 @@ export class QuestionRepository implements IQuestionRepository {
           { createdAt: -1, _id: -1 },
           { name: 'questions_list_sort' },
         ),
-        // Holds every field of the table's base filter plus status/source, so the total
-        // count and the status/source summaries are answered from the index alone,
-        // without loading each question document (embeddings make those large).
+        // Holds every field of the table's default filter (including the answers-count
+        // range the UI always sends), so the total count and the status/source summaries
+        // are answered from the index alone, without loading each question document
+        // (embeddings make those large).
         this.QuestionCollection.createIndex(
           {
             status: 1,
@@ -383,8 +384,9 @@ export class QuestionRepository implements IQuestionRepository {
             isTesting: 1,
             isTrainingQuestion: 1,
             pae_review: 1,
+            totalAnswersCount: 1,
           },
-          { name: 'questions_list_filters' },
+          { name: 'questions_list_filter_counts' },
         ),
 
         // ── Queue-details: expert sections ────────────────────────────────
@@ -1126,7 +1128,7 @@ export class QuestionRepository implements IQuestionRepository {
       }
       if (!pae_review) {
         // Same result as "false or missing" (pae_review is only ever set to true), but
-        // unlike $exists:false it can be answered from the questions_list_filters index.
+        // unlike $exists:false it can be answered from the questions_list_filter_counts index.
         filter.pae_review = { $ne: true };
       }
 
