@@ -334,7 +334,7 @@ export class UserRepository implements IUserRepository {
   }
 
   async getActiveReviewStaff(
-    roles: string[] = ['expert', 'moderator', 'pae_expert', 'gate_keeper', 'auditor'],
+    roles: string[] = ['expert', 'moderator', 'gate_keeper', 'auditor'],
     session?: ClientSession,
   ): Promise<IUser[]> {
     await this.init();
@@ -342,7 +342,8 @@ export class UserRepository implements IUserRepository {
       .find(
         {
           role: { $in: roles as any },
-          isBlocked: { $ne: true },
+          status: { $ne: 'in-active' },
+          sendDailyReport: true,
         },
         { session },
       )
@@ -1287,12 +1288,20 @@ export class UserRepository implements IUserRepository {
     const result = await this.usersCollection.updateOne(
       {
         _id: new ObjectId(moderatorId),
-        // Auditor either-or guard (mirrors findAvailableUsersByRole): an auditor's one
-        // time-bound slot must be free — no feedback AND no time-bound assigned
-        // question. A manual-source assigned question is fine. Non-auditors are
-        // unconstrained.
+        // Role allocation guards:
+        // - Gate keepers must be completely free (assignedQuestionIds empty).
+        // - Auditors: one time-bound item (no feedback AND no time-bound question).
+        // - Moderators: unconstrained here.
         $or: [
-          { role: { $ne: 'auditor' } },
+          { role: { $nin: ['auditor', 'gate_keeper'] } },
+          {
+            role: 'gate_keeper',
+            $or: [
+              { assignedQuestionIds: { $exists: false } },
+              { assignedQuestionIds: null },
+              { assignedQuestionIds: { $size: 0 } },
+            ],
+          },
           {
             role: 'auditor',
             $and: [

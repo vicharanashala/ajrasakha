@@ -2,7 +2,9 @@ import {Transform, Type} from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsDateString,
   IsIn,
+  IsMongoId,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -24,6 +26,13 @@ export class GdbCleaningAnswerParam {
   @IsString()
   @IsNotEmpty()
   answerId: string;
+}
+
+export class GdbLibraryDocumentParam {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  documentId: string;
 }
 
 export class GetGdbCleaningListQuery {
@@ -66,10 +75,66 @@ export class GetGdbCleaningListQuery {
   limit?: number;
 }
 
+export class EditGdbQuestionDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2000)
+  question?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  domain?: string;
+}
+
+export class GetGdbCleaningSummaryQuery {
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @IsOptional()
+  @IsDateString()
+  to?: string;
+}
+
+export class GetGdbHistoryQuery {
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @IsOptional()
+  @IsDateString()
+  to?: string;
+
+  // a reviewer's own actions, or everyone's
+  @IsOptional()
+  @IsIn(['mine', 'all'])
+  scope?: 'mine' | 'all';
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  page?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+}
+
 export class SaveGdbCorrectionDto {
   @IsString()
   @IsNotEmpty()
-  @MaxLength(20000)
+  questionId: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100000)
   correctedAnswer: string;
 }
 
@@ -81,7 +146,7 @@ export class GdbDecisionDto {
   // an accepted answer can carry an edited correction
   @IsOptional()
   @IsString()
-  @MaxLength(20000)
+  @MaxLength(100000)
   correctedAnswer?: string;
 
   @IsOptional()
@@ -115,12 +180,22 @@ export class GdbSourceDto {
   @MaxLength(2000)
   source: string;
 
+  @IsOptional()
   @IsString()
   @MaxLength(100)
   page: string;
+
+  @IsOptional()
+  @IsIn(['hyper_local', 'state', 'central', 'district', 'other'])
+  sourceType?: 'hyper_local' | 'state' | 'central' | 'district' | 'other';
 }
 
 export class SaveGdbSourcesDto {
+  @IsString()
+  @IsNotEmpty()
+  questionId: string;
+
+  // the complete list of sources; an empty list is allowed and clears them
   @IsArray()
   @ArrayMaxSize(30)
   @ValidateNested({each: true})
@@ -131,9 +206,12 @@ export class SaveGdbSourcesDto {
 export const GDB_CLEANING_VALIDATORS = [
   GdbCleaningAnswerParam,
   GetGdbCleaningListQuery,
+  GetGdbCleaningSummaryQuery,
+  GetGdbHistoryQuery,
   SaveGdbCorrectionDto,
   GdbDecisionDto,
   EditGdbFlagDto,
+  EditGdbQuestionDto,
   GdbSourceDto,
   SaveGdbSourcesDto,
 ];
