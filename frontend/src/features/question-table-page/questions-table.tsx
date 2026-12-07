@@ -18,6 +18,7 @@ import { useCreateRequest } from "@/hooks/api/request/useCreateRequest";
 import { toast } from "sonner";
 import { useDeleteQuestion } from "@/hooks/api/question/useDeleteQuestion";
 import { useUpdateQuestion } from "@/hooks/api/question/useUpdateQuestion";
+import { useGetDetailedQuestionById } from "@/hooks/api/question/useGetDetailedQuestionById";
 import { QuestionRow } from "./QuestionRow";
 import { MobileQuestionCard } from "./MobileQuestionCard";
 import { AddOrEditQuestionDialog } from "./AddOrEditQuestionDialog";
@@ -79,6 +80,12 @@ export const QuestionsTable = ({
   const [questionIdToDelete, setQuestionIdToDelete] = useState("");
   const [selectedQuestion, setSelectedQuestion] =
     useState<IDetailedQuestion | null>(null);
+
+  // List rows are lean, so the edit dialog loads the question's full data on open.
+  const editQuestionId = editOpen ? (selectedQuestion?._id ?? null) : null;
+  const { data: editQuestionData, isFetching: isLoadingEditQuestion } =
+    useGetDetailedQuestionById(editQuestionId);
+  const editQuestion = isLoadingEditQuestion ? null : (editQuestionData ?? null);
 
   const { mutateAsync: createRequest, isPending: creatingRequest } =
     useCreateRequest();
@@ -175,7 +182,7 @@ export const QuestionsTable = ({
         // they are on the server. Sending the whole question object back would
         // overwrite server-owned fields (e.g. isAutoAllocate, which is toggled
         // through its own endpoint) with stale values from when the dialog opened.
-        const original = selectedQuestion;
+        const original = editQuestion;
         const changed: Partial<IDetailedQuestion> = { _id: entityId };
 
         if (original) {
@@ -301,7 +308,8 @@ export const QuestionsTable = ({
         setUpdatedData={setUpdatedData}
         updatedData={updatedData}
         onSave={handleUpdateQuestion}
-        question={selectedQuestion!}
+        question={editQuestion}
+        isLoadingQuestion={isLoadingEditQuestion}
         userRole={userRole!}
         isLoadingAction={creatingRequest || updatingQuestion}
         mode="edit"

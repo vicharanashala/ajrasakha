@@ -438,6 +438,18 @@ export class QuestionService {
     );
   }
 
+  // Fetches one question's full row data, which the paginated list leaves out.
+  async getDetailedQuestionById(
+    questionId: string,
+  ): Promise<IDetailedQuestion | null> {
+    const params = new URLSearchParams({ questionId });
+    const response = await apiFetch<IDetailedQuestionResponse | null>(
+      `${this._baseUrl}/detailed?${params.toString()}`,
+      { method: "POST", body: JSON.stringify({}) }
+    );
+    return response?.questions?.[0] ?? null;
+  }
+
   async useGetAllocatedQuestions(
     pageParam: number,
     limit: number,

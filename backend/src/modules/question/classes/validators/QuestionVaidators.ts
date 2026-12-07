@@ -1109,6 +1109,16 @@ class GetDetailedQuestionsQuery {
 
   @IsOptional()
   auditorId?: string;
+
+  @JSONSchema({
+    description:
+      'Return only this question with its full row data (fields the paginated list leaves out). All list filters are ignored.',
+    example: '64f1a2b3c4d5e6f7a8b9c0d1',
+    type: 'string',
+  })
+  @IsOptional()
+  @IsMongoId()
+  questionId?: string;
 }
 
 export interface IQuestionWithAnswerTexts {
