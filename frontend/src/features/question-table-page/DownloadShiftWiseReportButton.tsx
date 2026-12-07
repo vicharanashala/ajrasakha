@@ -161,7 +161,7 @@ const DownloadShiftWiseReportButton = ({
       shift: selectedShift,
       source,
       timeRange: timeRange
-    });
+    }, isDateDialogOpen);
 
   const { data: shiftWiseTrends, isFetching: isShiftWiseTrendsLoading } =
     useShiftBasedTrends({
@@ -170,7 +170,7 @@ const DownloadShiftWiseReportButton = ({
       shift: selectedShift,
       source,
       timeRange: timeRange
-    });
+    }, isDateDialogOpen);
 
   const {
     data: questionStatusDistribution,
@@ -181,7 +181,7 @@ const DownloadShiftWiseReportButton = ({
     shift: selectedShift,
     source,
     timeRange: timeRange
-  });
+  }, isDateDialogOpen);
 
   const {
     data: questionLevelDistribution,
@@ -192,7 +192,7 @@ const DownloadShiftWiseReportButton = ({
     shift: selectedShift,
     source,
     timeRange: timeRange
-  });
+  }, isDateDialogOpen);
 
   const { data: topExperts, isFetching: isTopExpertsLoading } =
     useShiftBasedTopExperts({
@@ -201,7 +201,7 @@ const DownloadShiftWiseReportButton = ({
       shift: selectedShift,
       source,
       timeRange: timeRange
-    });
+    }, isDateDialogOpen);
 
   const { data: topApprovingExperts, isFetching: isTopApproversLoading } =
     useShiftBasedTopApprovingExperts({
@@ -210,7 +210,7 @@ const DownloadShiftWiseReportButton = ({
       shift: selectedShift,
       source,
       timeRange: timeRange
-    });
+    }, isDateDialogOpen);
 
   const { data: auditActionCounts, isFetching: isAuditActionCountsLoading } =
     useShiftBasedAuditActionCounts({
@@ -218,7 +218,7 @@ const DownloadShiftWiseReportButton = ({
       // toDate: endDate,
       shift: selectedShift,
       timeRange: timeRange
-    });
+    }, isDateDialogOpen);
 
   const formattedAuditActionCounts = (auditActionCounts?.data ?? []).map(
     (item) => {
