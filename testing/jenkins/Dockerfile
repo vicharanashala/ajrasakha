@@ -22,7 +22,7 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     PYTHON_BIN=/opt/ajrasakha-venv/bin/python \
     CASC_JENKINS_CONFIG=/usr/share/jenkins/ref/casc.yaml \
-    JAVA_OPTS="-Djenkins.install.runSetupWizard=false"
+    JAVA_OPTS="-Djenkins.install.runSetupWizard=false -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true"
 
 # Provision Python 3.12 + pre-cached test dependencies for Layer 1, 2 & 3
 RUN uv python install 3.12 \

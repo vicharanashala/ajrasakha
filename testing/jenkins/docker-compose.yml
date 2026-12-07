@@ -5,11 +5,12 @@ services:
       dockerfile: Dockerfile
     container_name: ajrasakha-jenkins
     ports:
-      - "8080:8080"
+      - "${JENKINS_PORT:-8080}:8080"
       - "50000:50000"
     shm_size: "2g"
     environment:
       - JENKINS_ADMIN_PASSWORD=${JENKINS_ADMIN_PASSWORD:-ajrasakha-admin}
+      - JAVA_OPTS=-Djenkins.install.runSetupWizard=false -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true
       - PYTHON_BIN=/opt/ajrasakha-venv/bin/python
       - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
     volumes:
