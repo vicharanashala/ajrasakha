@@ -17,6 +17,17 @@ const FORCED_TLS_OPTIONS = [
   'tlsAllowInvalidHostnames',
 ] as const;
 
+// Pool settings for connections that go through the Tailscale SOCKS5 proxy. An idle
+// pooled socket can die silently in the tunnel (for example while Cloud Run throttles the
+// container's CPU), and a query sent on it then waits for the full operation timeout.
+// Closing sockets idle for 30s means queries get a fresh connection instead, and a 5s
+// heartbeat notices a broken route sooner. Options passed by the caller still win.
+const TAILNET_POOL_OPTIONS: MongoClientOptions = {
+  maxIdleTimeMS: 30_000,
+  heartbeatFrequencyMS: 5_000,
+  retryReads: true,
+};
+
 // Drops options that force TLS. WireGuard already encrypts tailnet traffic and a
 // self-hosted server may not enable TLS, so a tailnet route takes TLS from the URI.
 const withoutForcedTls = (options: MongoClientOptions): MongoClientOptions => {
@@ -101,7 +112,9 @@ export function createMongoClient(
     proxyOptions || isTailnetMongoUri(uri) ? withoutForcedTls(options) : options;
   const client = new MongoClient(
     uri,
-    proxyOptions ? { ...connectionOptions, ...proxyOptions } : connectionOptions,
+    proxyOptions
+      ? { ...TAILNET_POOL_OPTIONS, ...connectionOptions, ...proxyOptions }
+      : connectionOptions,
   );
 
   console.log(`[${label}] MongoDB client created for ${describeTarget(client)}`);
