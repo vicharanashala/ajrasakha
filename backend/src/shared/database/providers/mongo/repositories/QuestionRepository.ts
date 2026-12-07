@@ -388,6 +388,15 @@ export class QuestionRepository implements IQuestionRepository {
           },
           { name: 'questions_list_filter_counts' },
         ),
+        // Crop and State column sorts on the questions table (both directions).
+        this.QuestionCollection.createIndex(
+          { 'details.crop': 1, _id: 1 },
+          { name: 'questions_list_sort_crop' },
+        ),
+        this.QuestionCollection.createIndex(
+          { 'details.state': 1, _id: 1 },
+          { name: 'questions_list_sort_state' },
+        ),
 
         // ── Queue-details: expert sections ────────────────────────────────
         // received / allocated / autoAllocateOff / autoAllocateOpen /
@@ -448,10 +457,9 @@ export class QuestionRepository implements IQuestionRepository {
         // Every queue-details section that reads submission queue/history does
         // a $lookup from question_submissions on questionId. Without this the
         // join scans the whole collection per question — the biggest win here.
-        this.QuestionSubmissionCollection.createIndex(
-          { questionId: 1 },
-          { name: 'submission_questionId' },
-        ),
+        // Default name (questionId_1) so it matches the index that already exists in the
+        // database instead of failing with "Index already exists with a different name".
+        this.QuestionSubmissionCollection.createIndex({ questionId: 1 }),
         // "Stuck" section: submissions allocated >45min ago and never opened.
         this.QuestionSubmissionCollection.createIndex(
           { currentExpertAllocatedAt: 1 },
@@ -1973,30 +1981,30 @@ export class QuestionRepository implements IQuestionRepository {
           lastUnderscore === -1 ? 'desc' : sort.slice(lastUnderscore + 1);
         const sortOrder = order === 'asc' ? 1 : -1;
 
+        // Column sorts no longer put closed questions last: that needed a computed
+        // statusOrder on every question, which forced a full read and sort of the
+        // collection. The _id tie-breaker follows the column's direction so a single
+        // { field: 1, _id: 1 } index serves both ascending and descending sorts.
         if (field === 'question') {
-          sortStage = { statusOrder: 1, question: sortOrder, _id: -1 };
+          sortStage = { question: sortOrder, _id: sortOrder };
         } else if (field === 'state') {
-          sortStage = { statusOrder: 1, 'details.state': sortOrder, _id: -1 };
+          sortStage = { 'details.state': sortOrder, _id: sortOrder };
         } else if (field === 'crop') {
-          sortStage = { statusOrder: 1, 'details.crop': sortOrder, _id: -1 };
+          sortStage = { 'details.crop': sortOrder, _id: sortOrder };
         } else if (field === 'domain') {
-          sortStage = { statusOrder: 1, 'details.domain': sortOrder, _id: -1 };
+          sortStage = { 'details.domain': sortOrder, _id: sortOrder };
         } else if (field === 'priority') {
           needsPriorityMapping = true;
-          sortStage = { statusOrder: 1, priorityOrder: sortOrder, _id: -1 };
+          sortStage = { priorityOrder: sortOrder, _id: sortOrder };
         } else if (field === 'status') {
-          sortStage = { statusOrder: sortOrder, _id: -1 };
+          sortStage = { statusOrder: sortOrder, _id: sortOrder };
         } else if (field === 'answers') {
-          sortStage = { statusOrder: 1, totalAnswersCount: sortOrder, _id: -1 };
+          sortStage = { totalAnswersCount: sortOrder, _id: sortOrder };
         } else if (field === 'created') {
-          sortStage = { statusOrder: 1, createdAt: sortOrder, _id: -1 };
+          sortStage = { createdAt: sortOrder, _id: sortOrder };
         } else if (field === 'review_level') {
           needsReviewLevelSort = true;
-          sortStage = {
-            statusOrder: 1,
-            review_level_sort_value: sortOrder,
-            _id: -1,
-          };
+          sortStage = { review_level_sort_value: sortOrder, _id: sortOrder };
         }
       }
 
