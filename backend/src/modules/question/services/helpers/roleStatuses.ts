@@ -7,6 +7,7 @@ import {QuestionStatus} from '#root/shared/interfaces/models.js';
  */
 export const GATE_KEEPER_STATUSES: QuestionStatus[] = [
   'dynamic',
+  'static_dynamic',
   'duplicate',
   'queue_duplicate',
 ];

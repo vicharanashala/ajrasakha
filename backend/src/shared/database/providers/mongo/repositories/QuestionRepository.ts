@@ -998,10 +998,16 @@ export class QuestionRepository implements IQuestionRepository {
           filter.status = 'dynamic';
         }
       } else {
-        // --- Status filter with special handling for static_dynamic ---
-        // When status is 'static_dynamic', filter by tag field instead of status field
+        // --- Status filter with handling for static_dynamic ---
+        // Supports both status=static_dynamic and legacy questions tagged static_dynamic
         if (status && status.toLowerCase() === 'static_dynamic') {
-          filter.tag = { $regex: '^static_dynamic$', $options: 'i' };
+          if (!filter.$and) filter.$and = [];
+          filter.$and.push({
+            $or: [
+              { status: { $regex: '^static_dynamic$', $options: 'i' } },
+              { tag: { $regex: '^static_dynamic$', $options: 'i' } },
+            ],
+          });
         } else {
           caseInsensitiveStringFilter('status', status);
         }
@@ -1063,7 +1069,7 @@ export class QuestionRepository implements IQuestionRepository {
       if (gateKeeperId) {
         if (!filter.$and) filter.$and = [];
         filter.$and.push({ gateKeeperId: new ObjectId(gateKeeperId as string) });
-        filter.status = { $in: ['dynamic', 'duplicate', 'queue_duplicate'] };
+        filter.status = { $in: ['dynamic', 'static_dynamic', 'duplicate', 'queue_duplicate'] };
         delete filter.$or;
         delete filter.pae_review;
       }
@@ -7395,24 +7401,14 @@ export class QuestionRepository implements IQuestionRepository {
         ],
         { session },
       ).toArray(),
-      // For static_dynamic status, group by tag instead of status
-      query.status && query.status.toLowerCase() === 'static_dynamic'
-        ? this.QuestionCollection.aggregate(
-            [
-              { $match: filter },
-              { $group: { _id: '$tag', count: { $sum: 1 } } },
-              { $project: { _id: 0, status: '$_id', count: 1 } },
-            ],
-            { session },
-          ).toArray()
-        : this.QuestionCollection.aggregate(
-            [
-              { $match: filter },
-              { $group: { _id: '$source', count: { $sum: 1 } } },
-              { $project: { _id: 0, source: '$_id', count: 1 } },
-            ],
-            { session },
-          ).toArray(),
+      this.QuestionCollection.aggregate(
+        [
+          { $match: filter },
+          { $group: { _id: '$source', count: { $sum: 1 } } },
+          { $project: { _id: 0, source: '$_id', count: 1 } },
+        ],
+        { session },
+      ).toArray(),
     ]);
 
     const statuses = statusResults.map(r => ({
