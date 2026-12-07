@@ -348,6 +348,27 @@ export class QuestionRepository implements IQuestionRepository {
         // Existing status/time index (kept).
         this.QuestionCollection.createIndex({ status: 1, createdAt: 1 }),
 
+        // ── All-questions table (findDetailedQuestions / getQuestionStatusSummary) ──
+        // Matches the table's default sort so a page is read in index order and the
+        // query stops after `limit` rows instead of reading and sorting every question.
+        this.QuestionCollection.createIndex(
+          { createdAt: -1, _id: -1 },
+          { name: 'questions_list_sort' },
+        ),
+        // Holds every field of the table's base filter plus status/source, so the total
+        // count and the status/source summaries are answered from the index alone,
+        // without loading each question document (embeddings make those large).
+        this.QuestionCollection.createIndex(
+          {
+            status: 1,
+            source: 1,
+            isTesting: 1,
+            isTrainingQuestion: 1,
+            pae_review: 1,
+          },
+          { name: 'questions_list_filters' },
+        ),
+
         // ── Queue-details: expert sections ────────────────────────────────
         // received / allocated / autoAllocateOff / autoAllocateOpen /
         // autoAllocateDelayed + allocated-level-counts all filter
@@ -1064,10 +1085,9 @@ export class QuestionRepository implements IQuestionRepository {
         filter.pae_review = { $eq: true };
       }
       if (!pae_review) {
-        filter.$or = [
-          { pae_review: { $eq: false } },
-          { pae_review: { $exists: false } },
-        ];
+        // Same result as "false or missing" (pae_review is only ever set to true), but
+        // unlike $exists:false it can be answered from the questions_list_filters index.
+        filter.pae_review = { $ne: true };
       }
 
       // --- Hidden question filter ---
@@ -1897,9 +1917,6 @@ export class QuestionRepository implements IQuestionRepository {
         ];
       }
 
-      totalCount = await questionsCollection.countDocuments(filter);
-      const totalPages = Math.ceil(totalCount / limit);
-
       // Determine sort order
       // let sortStage: any = { statusOrder: 1, createdAt: -1, _id: -1 };
       let sortStage: any = { createdAt: -1, _id: -1 };
@@ -2026,11 +2043,18 @@ export class QuestionRepository implements IQuestionRepository {
         { $limit: limit },
       );
 
+      // The total count and the page are independent, so run them together.
       // Lean rows: only what the questions table renders. The rest is fetched on
       // demand with ?questionId=<id> (see findDetailedQuestionById).
-      result = await questionsCollection
-        .aggregate([...aggregationPipeline, ...buildQuestionListRowStages()])
-        .toArray();
+      const [matchingCount, pageRows] = await Promise.all([
+        questionsCollection.countDocuments(filter),
+        questionsCollection
+          .aggregate([...aggregationPipeline, ...buildQuestionListRowStages()])
+          .toArray(),
+      ]);
+      totalCount = matchingCount;
+      result = pageRows;
+      const totalPages = Math.ceil(totalCount / limit);
 
       // // --- Total count for pagination ---
       // const totalCount = await this.QuestionCollection.countDocuments(filter);
@@ -7421,7 +7445,7 @@ export class QuestionRepository implements IQuestionRepository {
     if (query.pae_review) {
       filter.pae_review = { $eq: true };
     } else {
-      filter.$or = [{ pae_review: { $eq: false } }, { pae_review: { $exists: false } }];
+      filter.pae_review = { $ne: true };
     }
 
     // Apply is_non_agri / dynamic filter exactly matching findDetailedQuestions logic
