@@ -14,7 +14,7 @@ import {
 } from '#root/shared/interfaces/models.js';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { inject } from 'inversify';
-import { ClientSession, Collection, ObjectId } from 'mongodb';
+import { ClientSession, Collection, MongoServerError, ObjectId } from 'mongodb';
 import { MongoDatabase } from '../MongoDatabase.js';
 import { isValidObjectId } from '#root/utils/isValidObjectId.js';
 import {
@@ -63,6 +63,11 @@ const VECTOR_INDEX_NAME = 'questions_vector_index';
 const EMBEDDING_FIELD = 'embedding';
 const VECTOR_NUM_CANDIDATES = 200;
 const VECTOR_COUNT_LIMIT = 20000;
+const QUEUE_RECEIVED_INDEX = 'queue_received';
+const SOURCE_LIST_COUNT_FIELDS = new Set([
+  'source', 'status', 'isTesting', 'isTrainingQuestion', 'pae_review', '$or',
+  'totalAnswersCount',
+]);
 
 export class QuestionRepository implements IQuestionRepository {
   private QuestionCollection: Collection<IQuestion>;
@@ -122,7 +127,7 @@ export class QuestionRepository implements IQuestionRepository {
         // getReceivedStatusCounts group-by-status.
         this.QuestionCollection.createIndex(
           { source: 1, status: 1, createdAt: -1 },
-          { name: 'queue_received' },
+          { name: QUEUE_RECEIVED_INDEX },
         ),
 
         // ── Queue-details: moderator sections ─────────────────────────────
@@ -755,6 +760,10 @@ export class QuestionRepository implements IQuestionRepository {
     query: GetDetailedQuestionsQuery & { searchEmbedding: number[] | null },
     body?: DetailedQuestionsBodyDto,
   ): Promise<{ questions: IQuestion[]; totalPages: number; totalCount: number }> {
+    const startedAt = Date.now();
+    let stage = 'prepare query';
+    let stageStartedAt = startedAt;
+    let countMs: number | undefined;
     try {
       await this.init();
       const escapeRegex = (str: string) =>
@@ -1652,7 +1661,31 @@ export class QuestionRepository implements IQuestionRepository {
         ];
       }
 
-      totalCount = await questionsCollection.countDocuments(filter);
+      stage = 'count';
+      stageStartedAt = Date.now();
+      if (
+        filter.source &&
+        Object.keys(filter).every(field => SOURCE_LIST_COUNT_FIELDS.has(field))
+      ) {
+        try {
+          totalCount = await questionsCollection.countDocuments(filter, {
+            hint: QUEUE_RECEIVED_INDEX,
+          });
+        } catch (error) {
+          // The index is built in the background on first use and might not exist yet.
+          if (
+            !(error instanceof MongoServerError) ||
+            error.code !== 2 ||
+            !error.message.includes('hint provided does not correspond')
+          ) {
+            throw error;
+          }
+          totalCount = await questionsCollection.countDocuments(filter);
+        }
+      } else {
+        totalCount = await questionsCollection.countDocuments(filter);
+      }
+      countMs = Date.now() - stageStartedAt;
       const totalPages = Math.ceil(totalCount / limit);
 
       // Determine sort order
@@ -1794,6 +1827,8 @@ export class QuestionRepository implements IQuestionRepository {
         { $limit: limit },
       );
 
+      stage = 'load page';
+      stageStartedAt = Date.now();
       result = await questionsCollection
         .aggregate([
           ...aggregationPipeline,
@@ -1978,6 +2013,14 @@ export class QuestionRepository implements IQuestionRepository {
 
       return { questions: formattedQuestions, totalPages, totalCount };
     } catch (error) {
+      console.error('[reviewer questions] database request failed', {
+        stage,
+        stageMs: Date.now() - stageStartedAt,
+        elapsedMs: Date.now() - startedAt,
+        countMs,
+        errorName: error instanceof Error ? error.name : undefined,
+        errorCode: error instanceof MongoServerError ? error.code : undefined,
+      });
       throw new InternalServerError(`Failed to get Questions: ${error}`);
     }
   }
