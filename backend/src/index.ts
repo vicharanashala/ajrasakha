@@ -36,6 +36,7 @@ import { createProxyMiddleware } from 'http-proxy-middleware';
 import { faqPopConfig } from './config/faqPop.js';
 import { aiConfig } from './config/ai.js';
 import { installTailnetProxy, tailnetAgentFor } from './bootstrap/tailnetProxy.js';
+import { checkDatabaseHealth } from './bootstrap/dbHealth.js';
 
 
 // Must run before any service issues a request: the AI / agent / GDB / WhatsApp servers
@@ -60,6 +61,20 @@ app.get(`${appConfig.routePrefix}/health`, (_req, res) => {
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
     environment: NODE_ENV,
+  });
+});
+
+// Liveness check for Cloud Run: returns 503 when this instance cannot reach MongoDB
+// (for example through a broken Tailscale route), so the instance gets restarted
+// instead of failing every database request after a timeout.
+app.get(`${appConfig.routePrefix}/health/db`, async (_req, res) => {
+  const result = await checkDatabaseHealth();
+  if (!result.healthy) {
+    console.error(`[health] MongoDB ping failed after ${result.latencyMs}ms: ${result.error}`);
+  }
+  res.status(result.healthy ? 200 : 503).json({
+    status: result.healthy ? 'healthy' : 'unhealthy',
+    latencyMs: result.latencyMs,
   });
 });
 
