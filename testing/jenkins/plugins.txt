@@ -1,0 +1,10 @@
+workflow-aggregator
+git
+github-branch-source
+junit
+htmlpublisher
+timestamper
+ansicolor
+ws-cleanup
+configuration-as-code
+job-dsl

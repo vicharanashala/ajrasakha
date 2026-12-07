@@ -12,9 +12,10 @@ const reportersDir = path.join(rootDir, 'testing/reporters');
 
 function resolvePythonExecutable() {
   const candidates = [
-    path.join(rootDir, 'ai/.venv/Scripts/python.exe'),
-    path.join(rootDir, 'ai/.venv/bin/python'),
     process.env.PYTHON_BIN,
+    process.platform === 'win32'
+      ? path.join(rootDir, 'ai/.venv/Scripts/python.exe')
+      : path.join(rootDir, 'ai/.venv/bin/python'),
     'python',
     'python3',
   ].filter(Boolean);

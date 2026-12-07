@@ -1,0 +1,51 @@
+jenkins:
+  systemMessage: "Ajrasakha Enterprise 3-Layer Testing Suite CI (Free Self-Hosted Controller + Agent)"
+  numExecutors: 4
+  mode: NORMAL
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "admin"
+          password: "${JENKINS_ADMIN_PASSWORD:-ajrasakha-admin}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+  globalNodeProperties:
+    - envVars:
+        env:
+          - key: "PYTHON_BIN"
+            value: "/opt/ajrasakha-venv/bin/python"
+          - key: "PLAYWRIGHT_BROWSERS_PATH"
+            value: "/ms-playwright"
+          - key: "CI"
+            value: "true"
+
+unclassified:
+  location:
+    url: "http://localhost:8080/"
+
+security:
+  globalJobDslSecurityConfiguration:
+    useScriptSecurity: false
+
+jobs:
+  - script: >
+      pipelineJob('ajrasakha-3layer-suite') {
+        displayName('Ajrasakha 3-Layer Testing Suite')
+        description('Automated Layer 1 (App Suites), Layer 2 (Cross-Boundary Contracts), and Layer 3 (E2E Synthetic Journey)')
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote {
+                  url('file:///repo-origin')
+                }
+                branch('*/feat/jenkins-testing-integration')
+              }
+            }
+            scriptPath('Jenkinsfile')
+            lightweight(false)
+          }
+        }
+      }

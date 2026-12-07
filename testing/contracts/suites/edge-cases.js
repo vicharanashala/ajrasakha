@@ -309,9 +309,10 @@ export function runEdgeCasesSuite(rootDir, record) {
 
   // ─── 9. Real In-Process Python FastAPI TestClient Edge-Case Suite ───
   const pythonCandidates = [
-    path.join(rootDir, 'ai/.venv/Scripts/python.exe'),
-    path.join(rootDir, 'ai/.venv/bin/python'),
     process.env.PYTHON_BIN,
+    process.platform === 'win32'
+      ? path.join(rootDir, 'ai/.venv/Scripts/python.exe')
+      : path.join(rootDir, 'ai/.venv/bin/python'),
     'python3',
     'python',
   ].filter(Boolean);

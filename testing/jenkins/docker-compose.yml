@@ -1,0 +1,24 @@
+services:
+  jenkins:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ajrasakha-jenkins
+    ports:
+      - "8080:8080"
+      - "50000:50000"
+    shm_size: "2g"
+    environment:
+      - JENKINS_ADMIN_PASSWORD=${JENKINS_ADMIN_PASSWORD:-ajrasakha-admin}
+      - PYTHON_BIN=/opt/ajrasakha-venv/bin/python
+      - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - pnpm_store:/var/jenkins_home/.local/share/pnpm/store
+      # Mount repo read-only as local git origin so Linux builds never collide with host node_modules
+      - ../../:/repo-origin:ro
+    restart: unless-stopped
+
+volumes:
+  jenkins_home:
+  pnpm_store:
