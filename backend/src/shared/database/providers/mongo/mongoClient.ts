@@ -1,12 +1,12 @@
 import { MongoClient, MongoClientOptions, MongoServerSelectionError } from 'mongodb';
-import { tailnetMongoProxyOptions } from '#root/bootstrap/tailnetProxy.js';
+import { isTailnetMongoUri, tailnetMongoProxyOptions } from '#root/bootstrap/tailnetProxy.js';
 
 /**
  * Every MongoClient the app opens is built here, so all of them share one routing rule
  * and the same connection logging.
  *
- * A database on the tailnet is reachable only through the Tailscale SOCKS5 proxy started
- * by scripts/start.sh (userspace networking gives the container no 100.x interface).
+ * Containers using Tailscale userspace networking reach the tailnet through the SOCKS5
+ * proxy started by scripts/start.sh. Hosts with a tailnet interface can connect directly.
  * Log lines name hosts and the route, never the credentials in the URI.
  */
 
@@ -97,9 +97,11 @@ export function createMongoClient(
   options: MongoClientOptions = {},
 ): MongoClient {
   const proxyOptions = tailnetMongoProxyOptions(uri);
+  const connectionOptions =
+    proxyOptions || isTailnetMongoUri(uri) ? withoutForcedTls(options) : options;
   const client = new MongoClient(
     uri,
-    proxyOptions ? { ...withoutForcedTls(options), ...proxyOptions } : options,
+    proxyOptions ? { ...connectionOptions, ...proxyOptions } : connectionOptions,
   );
 
   console.log(`[${label}] MongoDB client created for ${describeTarget(client)}`);

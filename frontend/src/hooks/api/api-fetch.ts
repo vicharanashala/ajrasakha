@@ -23,7 +23,7 @@ export const getAuthToken = async (): Promise<string | null> => {
 export const apiFetch = async <T>(
   url: string,
   options: RequestInit = {},
-  timeoutMs = 60000
+  timeoutMs = 120_000
 ): Promise<T | null> => {
   let token: string | null = null;
   try {
@@ -51,8 +51,6 @@ export const apiFetch = async <T>(
 
   try {
     const res = await fetch(url, { ...options, headers, signal: controller.signal });
-    clearTimeout(timeoutId);
-
     if (res.status === 204) {
       return undefined as T;
     }
@@ -93,10 +91,11 @@ export const apiFetch = async <T>(
 
     return data as T;
   } catch (error: any) {
-    clearTimeout(timeoutId);
     if (error.name === "AbortError") {
       throw new Error("Request timed out. Please try again.");
     }
     throw error;
+  } finally {
+    clearTimeout(timeoutId);
   }
 };

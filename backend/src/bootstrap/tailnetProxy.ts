@@ -65,6 +65,11 @@ const mongoHostsOf = (uri: string): string[] => {
     .filter(Boolean);
 };
 
+export const isTailnetMongoUri = (uri: string): boolean => {
+  const hosts = uri ? mongoHostsOf(uri) : [];
+  return hosts.length > 0 && hosts.every(isTailnetHost);
+};
+
 // Returns MongoClient SOCKS5 proxy options when the database is on the tailnet: a host in
 // the URI is a tailnet address, or MONGO_FORCE_TAILNET_PROXY=true says it is.
 // The Mongo driver opens raw TCP sockets, so the axios/fetch patching below does not
