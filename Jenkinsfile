@@ -72,7 +72,10 @@ pipeline {
           env.RUN_L1_GDB_DRAFT = (forceAll || changed.contains('gdb-draft/') || changed.contains('testing/runners/gdb-draft-runner.js')).toString()
           env.RUN_L1_APIS = (params.INCLUDE_APIS_PLAYWRIGHT && (forceAll || changed.contains('apis/'))).toString()
 
-          echo "Runtime check -> Node: $(sh(script: 'node -v', returnStdout: true).trim()), pnpm: $(sh(script: 'pnpm -v', returnStdout: true).trim()), Python: $(sh(script: '$PYTHON_BIN --version', returnStdout: true).trim())"
+          def nodeVer = sh(script: 'node -v', returnStdout: true).trim()
+          def pnpmVer = sh(script: 'pnpm -v', returnStdout: true).trim()
+          def pyVer = sh(script: '"$PYTHON_BIN" --version', returnStdout: true).trim()
+          echo "Runtime check -> Node: ${nodeVer}, pnpm: ${pnpmVer}, Python: ${pyVer}"
           echo "Scope -> Layer1=${env.RUN_LAYER1} (BE=${env.RUN_L1_BACKEND}, FE=${env.RUN_L1_FRONTEND}, TD=${env.RUN_L1_TESTERS}, AI=${env.RUN_L1_AI}, MCP=${env.RUN_L1_MCP}, GDB=${env.RUN_L1_GDB_DRAFT}, APIs=${env.RUN_L1_APIS}) | Layer2=${env.RUN_LAYER2} | Layer3=${env.RUN_LAYER3}"
         }
       }
