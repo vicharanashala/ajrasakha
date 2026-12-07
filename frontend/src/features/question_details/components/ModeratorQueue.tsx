@@ -125,6 +125,7 @@ export const ModeratorQueue = ({
     canManageModerator &&
     question.status !== "auditor_review" &&
     question.status !== "dynamic" &&
+    question.status !== "static_dynamic" &&
     question.status !== "duplicate";
 
   const assignedModerator = question.assigned_moderator;

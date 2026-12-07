@@ -199,7 +199,7 @@ export const MobileQuestionCard: React.FC<QuestionRowProps> = ({
             Dynamic
           </Badge>
         )}
-        {q.tag === "static_dynamic" && (
+        {(q.tag === "static_dynamic" || q.status === "static_dynamic") && (
           <Badge
             variant="outline"
             className="bg-blue-500/10 text-blue-600 border-blue-500/30"

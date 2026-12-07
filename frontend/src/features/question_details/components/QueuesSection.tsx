@@ -59,7 +59,7 @@ export const QueuesSection = ({
 
   const defaultTab = useMemo<QueueTab>(() => {
     const status = question.status;
-    if (["dynamic", "duplicate", "queue_duplicate"].includes(status)) {
+    if (["dynamic", "static_dynamic", "duplicate", "queue_duplicate"].includes(status)) {
       return "gate_keeper";
     }
     if (status === "auditor_review") {
