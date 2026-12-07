@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ajrasakha - Tester Dashboard</title>
+  <style>
+    body { margin: 0; font-family: Arial, sans-serif; background: #f4f6f9; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; background: #1e293b; color: white; }
+    .mobile-menu-btn { background: #3b82f6; color: white; border: none; padding: 8px 12px; border-radius: 6px; font-size: 16px; cursor: pointer; }
+    .drawer-content { display: none; background: #0f172a; color: white; padding: 16px; flex-direction: column; gap: 14px; }
+    .drawer-content.open { display: flex; }
+    .drawer-content a { color: #e2e8f0; text-decoration: none; font-size: 16px; padding: 8px; border-bottom: 1px solid #1e293b; }
+    .card { background: white; margin: 16px; padding: 16px; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,0.1); }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Ajrasakha Review System</strong>
+    <button aria-label="menu" class="mobile-menu-btn" onclick="document.getElementById('drawer').classList.toggle('open')">
+      ☰ Menu
+    </button>
+  </header>
+
+  <nav id="drawer" role="dialog" class="drawer-content mobile-nav">
+    <a href="#analytics">Analytics</a>
+    <a href="#logs">Logs</a>
+    <a href="#queue">Queue</a>
+  </nav>
+
+  <div class="card">
+    <h3>Tester Overview</h3>
+    <p>Pending Reviews: 14 | Approved: 82</p>
+  </div>
+</body>
+</html>
