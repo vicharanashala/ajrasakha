@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { performance } from 'perf_hooks';
 import { fileURLToPath } from 'url';
-import { escapeHtml, renderHtmlReport, renderStatusBadge } from '../reporters/html-summary.js';
+import { escapeHtml, renderHtmlReport, renderProgressBar, renderStatusBadge } from '../reporters/html-summary.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -934,42 +934,132 @@ async function runEnhancedSyntheticMatrix() {
   fs.writeFileSync(reportPath, md, 'utf8');
 
   const htmlPath = path.join(reportsDir, 'synthetic-journey-report.html');
+  const failedScenarios = results.filter((r) => r.status !== 'PASSED');
+  const failedStages = pipelineStages.filter((st) => st.status !== 'PASSED');
   const html = renderHtmlReport({
     title: 'Ajrasakha Layer 3: E2E Synthetic Verification Scorecard',
-    subtitle: `Execution Timestamp: ${new Date().toISOString()}`,
+    layerBadge: 'Layer 3 • Scheduled End-to-End Synthetic Matrix',
+    subtitle: `In-Process FastAPI / FastMCP / Agent Pipeline Execution across 7 Question Types & 19 Categories • ${new Date().toISOString()}`,
+    banner: {
+      ok: allPassed,
+      html: allPassed
+        ? `<strong>ALL PIPELINES & SCENARIOS VERIFIED:</strong> <strong>${stagesPassed}/${pipelineStages.length}</strong> interconnected stages and <strong>${passedCount}/${totalCount}</strong> synthetic farmer journeys passed within SLA (mean latency <strong>${meanMs}ms</strong>).`
+        : `<strong>E2E FAILURES DETECTED:</strong> <strong>${failedStages.length}</strong> pipeline stage(s) and <strong>${failedCount}</strong> scenario(s) failed verification.`,
+    },
     cards: [
-      { label: 'Pipeline Stages', value: `${stagesPassed}/${pipelineStages.length}` },
-      { label: 'Scenarios Passed', value: `${passedCount}/${totalCount}` },
-      { label: 'SLA Pass Rate', value: `${passPct}%` },
-      { label: 'Mean Latency', value: `${meanMs}ms` },
+      {
+        label: 'Gate Status',
+        value: allPassed ? 'VERIFIED' : 'FAILED',
+        badge: allPassed ? 'E2E Healthy' : 'Regressions',
+        badgeType: allPassed ? 'pass' : 'fail',
+      },
+      {
+        label: 'Pipeline Stages',
+        value: `${stagesPassed}/${pipelineStages.length}`,
+        badge: 'Live FastAPI & MCP',
+        badgeType: stagesPassed === pipelineStages.length ? 'pass' : 'fail',
+      },
+      {
+        label: 'Scenarios Passed',
+        value: `${passedCount}/${totalCount}`,
+        badge: `${passPct}% SLA Pass Rate`,
+        badgeType: allPassed ? 'pass' : 'fail',
+      },
+      {
+        label: 'Mean Latency',
+        value: `${meanMs}ms`,
+        sub: `Total suite time: ${totalTime}ms`,
+      },
+      {
+        label: 'Coverage Matrix',
+        value: `${Object.keys(byType).length} Types / ${Object.keys(byCategory).length} Cats`,
+        badge: 'Full Taxonomy',
+        badgeType: 'info',
+      },
+    ],
+    failures: [
+      ...failedStages.map((st) => ({
+        title: `Pipeline Stage [${st.id}] ${st.title}`,
+        detail: st.detail,
+      })),
+      ...failedScenarios.map((r) => ({
+        title: `Scenario [${r.id}] ${r.type} — ${r.category}`,
+        detail: r.checkDetail,
+      })),
     ],
     sections: [
       {
         title: 'Interconnected Pipeline Stages',
-        headers: ['Stage ID', 'Pipeline', 'Status', 'Measured', 'Summary'],
+        meta: `${stagesPassed}/${pipelineStages.length} Passed`,
+        headers: ['Stage ID', 'Interconnected Pipeline', 'Status', 'Measured', 'Verification Summary'],
         rows: pipelineStages.map((st) => [
           `<code>${escapeHtml(st.id)}</code>`,
-          escapeHtml(st.title),
-          renderStatusBadge(st.status, st.status === 'PASSED'),
-          `${st.durationMs}ms`,
+          `<strong>${escapeHtml(st.title)}</strong>`,
+          renderStatusBadge(st.status, st.status === 'PASSED' ? 'pass' : 'fail'),
+          `<strong>${st.durationMs}ms</strong>`,
           escapeHtml(st.detail),
         ]),
       },
       {
+        title: 'Breakdown by Question Type',
+        meta: `${Object.keys(byType).length} Question Types`,
+        headers: ['Question Type', 'Scenarios', 'Passed', 'Mean Latency', 'Primary Routing Target', 'SLA Rate'],
+        rows: Object.entries(byType).map(([type, data]) => {
+          const avg = Math.round(data.totalMs / data.count);
+          const pct = Math.round((data.passed / data.count) * 100);
+          const target =
+            type === 'GDB'
+              ? 'Golden API / MongoDB Atlas'
+              : type.includes('Dynamic')
+              ? 'FastMCP & Live APIs'
+              : 'Ajrasakha Reviewer System';
+          return [
+            `<strong>${escapeHtml(type)}</strong>`,
+            data.count,
+            `${data.passed}/${data.count}`,
+            `<strong>${avg}ms</strong>`,
+            escapeHtml(target),
+            renderProgressBar(pct, data.passed === data.count),
+          ];
+        }),
+      },
+      {
+        title: 'Coverage across 19 Question Categories',
+        meta: `${Object.keys(byCategory).length} Categories`,
+        headers: ['Category', 'Scenarios', 'Passed', 'Coverage Rate', 'Status'],
+        rows: Object.entries(byCategory).map(([cat, data]) => {
+          const pct = Math.round((data.passed / data.count) * 100);
+          const ok = data.passed === data.count;
+          return [
+            `<strong>${escapeHtml(cat)}</strong>`,
+            data.count,
+            `${data.passed}/${data.count}`,
+            renderProgressBar(pct, ok),
+            renderStatusBadge(ok ? 'PASSED' : 'FAILED', ok ? 'pass' : 'fail'),
+          ];
+        }),
+      },
+      {
         title: `Complete ${totalCount}-Scenario Audit Matrix`,
-        headers: ['ID', 'Status', 'Type', 'Category', 'Channel', 'Measured', 'SLA', 'Details'],
-        rows: results.map((r) => [
-          `<code>${escapeHtml(r.id)}</code>`,
-          renderStatusBadge(r.status, r.status === 'PASSED'),
-          escapeHtml(r.type),
-          escapeHtml(r.category),
-          escapeHtml(r.channel),
-          `${r.measuredDurationMs}ms`,
-          `&lt; ${r.slaTargetMs}ms`,
-          escapeHtml(r.checkDetail),
-        ]),
+        meta: `${totalCount} Scenarios`,
+        filterable: true,
+        headers: ['ID', 'Status', 'Question Type', 'Category', 'Channel', 'Measured', 'SLA Target', 'Verification Details'],
+        rows: results.map((r) => ({
+          status: r.status === 'PASSED' ? 'pass' : 'fail',
+          cells: [
+            `<code>${escapeHtml(r.id)}</code>`,
+            renderStatusBadge(r.status, r.status === 'PASSED' ? 'pass' : 'fail'),
+            `<strong>${escapeHtml(r.type)}</strong>`,
+            escapeHtml(r.category),
+            escapeHtml(r.channel),
+            `<strong>${r.measuredDurationMs}ms</strong>`,
+            `<code>&lt; ${r.slaTargetMs}ms</code>`,
+            escapeHtml(r.checkDetail),
+          ],
+        })),
       },
     ],
+    footerText: 'Generated by Ajrasakha Layer 3 Real End-to-End Synthetic Verification Engine',
   });
 
   fs.writeFileSync(htmlPath, html, 'utf8');

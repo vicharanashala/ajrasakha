@@ -63,10 +63,11 @@ RUN uv python install 3.12 \
 RUN npx --yes playwright@1.65.0 install --with-deps chromium \
     && chown -R jenkins:jenkins /opt/ajrasakha-venv /opt/uv-python /ms-playwright
 
-# Pre-install Jenkins plugins + JCasC config
+# Pre-install Jenkins plugins + JCasC config + HTML Publisher CSP policy
 COPY plugins.txt /usr/share/jenkins/ref/plugins.txt
 RUN jenkins-plugin-cli --plugin-file /usr/share/jenkins/ref/plugins.txt
 COPY casc.yaml /usr/share/jenkins/ref/casc.yaml
+COPY init.groovy.d/relax-csp.groovy /usr/share/jenkins/ref/init.groovy.d/relax-csp.groovy
 
 # Allow git to read host-mounted /repo-origin safely
 RUN git config --system --add safe.directory '*'

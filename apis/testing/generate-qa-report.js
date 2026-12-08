@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { escapeHtml, renderHtmlReport, renderProgressBar, renderStatusBadge } from '../../testing/reporters/html-summary.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -550,6 +551,122 @@ All results, latency SLA scorecards, and bug reproduction details are automatica
   const reportFilePath = path.join(reportsDir, 'qa-verification-report.md');
   fs.writeFileSync(reportFilePath, report, 'utf8');
   console.log(`\n\x1b[32m[qa-reporter]\x1b[0m QA verification report written to: ${reportFilePath}`);
+
+  const totalCombined = grandTotal + (pythonSummary?.totalTests || 0);
+  const passedCombined = grandPassed + (pythonSummary?.totalPassed || 0);
+  const failedCombined = grandFailed + pyTestsFailed;
+  const passRateCombined = totalCombined ? Math.round((passedCombined / totalCombined) * 100) : 100;
+
+  const htmlSuites = [
+    { name: 'Microservices Core API Contracts', tests: coreApiTests },
+    { name: 'Extended Cross-Service Contracts', tests: extendedContractTests },
+    { name: 'MCP Connectivity Checks', tests: mcpTests },
+    { name: 'LangGraph Agentic Scenarios (Playwright)', tests: langgraphPlaywrightTests },
+    { name: 'LangGraph Agent Evaluation (Promptfoo)', tests: promptfooLanggraphTests },
+    { name: 'LLM Safety & Guardrails (Promptfoo)', tests: promptfooSafetyTests },
+    { name: 'Swagger UI E2E Checks (Playwright)', tests: uiTests },
+  ];
+
+  const htmlPath = path.join(reportsDir, 'qa-verification-report.html');
+  const htmlDoc = renderHtmlReport({
+    title: 'Ajrasakha Layer 1: APIs, Playwright & Promptfoo QA Report',
+    layerBadge: 'Layer 1 • APIs Microservices & Agentic QA',
+    subtitle: `Playwright API/UI, Promptfoo LLM Guardrails & FastAPI Pytest Suites • Generated ${timestamp}`,
+    banner: {
+      ok: allPassed,
+      html: allPassed
+        ? `<strong>ALL API &amp; LLM GATES PASSED:</strong> Verified <strong>${passedCombined}/${totalCombined}</strong> assertions (P95 latency <strong>${p95Latency}ms</strong>, SLA pass rate <strong>${slaPassPercent}%</strong>).`
+        : `<strong>QA DEFECTS DETECTED:</strong> <strong>${failedCombined}</strong> failure(s) detected across ${totalCombined} assertions.`,
+    },
+    cards: [
+      {
+        label: 'Gate Status',
+        value: allPassed ? 'PASSED' : 'FAILED',
+        badge: `${passRateCombined}% Pass Rate`,
+        badgeType: allPassed ? 'pass' : 'fail',
+      },
+      {
+        label: 'Total Assertions',
+        value: totalCombined,
+        sub: `${passedCombined} passed • ${failedCombined} failed`,
+      },
+      {
+        label: 'SLA Compliance',
+        value: `${slaPassPercent}%`,
+        badge: `Avg ${avgLatency}ms • P95 ${p95Latency}ms`,
+        badgeType: slaPassPercent === 100 ? 'pass' : 'warn',
+      },
+      {
+        label: 'Python Services',
+        value: pyServices.length,
+        sub: pythonSummary ? `${pythonSummary.totalPassed}/${pythonSummary.totalTests} pytest checks` : 'Playwright & Promptfoo',
+      },
+    ],
+    failures: detectedBugs.map((b) => ({
+      title: `[${b.id}] ${b.title || b.scenario || b.target || 'Failure'}`,
+      detail: b.errorMsg || b.error || 'Assertion or SLA threshold failed',
+    })),
+    sections: [
+      {
+        title: 'Suite Breakdown',
+        meta: `${htmlSuites.length} API & Agentic Suites`,
+        headers: ['Suite', 'Total', 'Passed', 'Failed', 'Pass Rate', 'Status'],
+        rows: htmlSuites.map((s) => {
+          const p = s.tests.filter((t) => t.passed).length;
+          const f = s.tests.length - p;
+          const pct = s.tests.length ? Math.round((p / s.tests.length) * 100) : 100;
+          return [
+            `<strong>${escapeHtml(s.name)}</strong>`,
+            s.tests.length,
+            p,
+            f,
+            renderProgressBar(pct, f === 0),
+            renderStatusBadge(f === 0 ? 'PASS' : 'FAIL', f === 0 ? 'pass' : 'fail'),
+          ];
+        }),
+      },
+      ...(pyServices.length > 0
+        ? [
+            {
+              title: 'Python FastAPI Microservice Pytest Suites',
+              meta: `${pyServices.length} Services`,
+              headers: ['Microservice', 'Total', 'Passed', 'Failed', 'Skipped', 'Pass Rate', 'Status'],
+              rows: pyServices.map((svc) => {
+                const pct = svc.total ? Math.round((svc.passed / svc.total) * 100) : 100;
+                const ok = (svc.failed || 0) === 0;
+                return [
+                  `<code>${escapeHtml(svc.service)}</code>`,
+                  svc.total,
+                  svc.passed,
+                  svc.failed,
+                  svc.skipped || 0,
+                  renderProgressBar(pct, ok),
+                  renderStatusBadge(ok ? 'PASS' : 'FAIL', ok ? 'pass' : 'fail'),
+                ];
+              }),
+            },
+          ]
+        : []),
+      {
+        title: 'Playwright & Promptfoo Assertions Matrix',
+        meta: `${allTests.length} Assertions`,
+        filterable: true,
+        headers: ['ID', 'Scenario / Endpoint', 'Latency', 'SLA Target', 'Status'],
+        rows: allTests.map((t) => ({
+          status: t.passed ? 'pass' : 'fail',
+          cells: [
+            `<code>${escapeHtml(t.id)}</code>`,
+            escapeHtml(t.title || t.scenario || ''),
+            `<strong>${escapeHtml(t.latency || `${t.durationMs || 0}ms`)}</strong>`,
+            `<code>${escapeHtml(t.slaTarget || '< 1000ms')}</code>`,
+            renderStatusBadge(t.passed ? 'PASS' : 'FAIL', t.passed ? 'pass' : 'fail'),
+          ],
+        })),
+      },
+    ],
+    footerText: 'Generated by Ajrasakha Layer 1 APIs & Agentic QA Gatekeeper',
+  });
+  fs.writeFileSync(htmlPath, htmlDoc, 'utf8');
 
   if (process.env.GITHUB_STEP_SUMMARY) {
     try {

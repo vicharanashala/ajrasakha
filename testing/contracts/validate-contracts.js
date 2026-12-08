@@ -7,7 +7,7 @@ import { runAiMcpSuite } from './suites/ai-mcp-contracts.js';
 import { runMicroservicesSuite } from './suites/microservices.js';
 import { runTypeParitySuite } from './suites/type-parity.js';
 import { runEdgeCasesSuite } from './suites/edge-cases.js';
-import { escapeHtml, renderHtmlReport, renderStatusBadge } from '../reporters/html-summary.js';
+import { escapeHtml, renderHtmlReport, renderProgressBar, renderStatusBadge } from '../reporters/html-summary.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -114,39 +114,82 @@ md += `*Report generated automatically by Ajrasakha Layer 2 Enterprise Contract 
 fs.writeFileSync(reportPath, md, 'utf8');
 
 const htmlPath = path.join(reportsDir, 'contracts-verification-report.html');
+const gatePassed = results.failed === 0;
+const failedDetails = results.details.filter((d) => d.status !== 'PASS');
 const html = renderHtmlReport({
   title: 'Ajrasakha Layer 2: Cross-Boundary Contract Gate',
-  subtitle: `Execution Time: ${results.timestamp}`,
+  layerBadge: 'Layer 2 • Cross-Boundary Contract Gateway',
+  subtitle: `Frontend ↔ Backend, AI ↔ FastMCP, Microservices & Live FastAPI TestClient • ${results.timestamp}`,
+  banner: {
+    ok: gatePassed,
+    html: gatePassed
+      ? `<strong>ALL CONTRACTS SATISFIED:</strong> Verified <strong>${results.passed}/${results.contractsChecked}</strong> cross-service contracts and boundary checks with <strong>100% compliance</strong>.`
+      : `<strong>CONTRACT REGRESSIONS DETECTED:</strong> <strong>${results.failed}</strong> of <strong>${results.contractsChecked}</strong> contract checks failed.`,
+  },
   cards: [
-    { label: 'Total Contracts', value: results.contractsChecked },
-    { label: 'Passed', value: results.passed },
-    { label: 'Failed', value: results.failed },
-    { label: 'Compliance', value: `${complianceScore}%` },
+    {
+      label: 'Gate Status',
+      value: gatePassed ? 'PASSED' : 'FAILED',
+      badge: gatePassed ? 'PR Eligible' : 'Blocked',
+      badgeType: gatePassed ? 'pass' : 'fail',
+    },
+    {
+      label: 'Contracts Checked',
+      value: results.contractsChecked,
+      sub: `${Object.keys(results.categories).length} contract categories`,
+    },
+    {
+      label: 'Passed',
+      value: results.passed,
+      badge: `${complianceScore}% Compliance`,
+      badgeType: gatePassed ? 'pass' : 'warn',
+    },
+    {
+      label: 'Failed',
+      value: results.failed,
+      badge: results.failed === 0 ? 'Zero Regressions' : 'Action Required',
+      badgeType: results.failed === 0 ? 'pass' : 'fail',
+    },
   ],
+  failures: failedDetails.map((d) => ({
+    title: `[${d.category}] ${d.name}`,
+    detail: d.message,
+  })),
   sections: [
     {
-      title: 'Category Summary',
-      headers: ['Category', 'Total', 'Passed', 'Failed', 'Rate'],
+      title: 'Category Score Summary',
+      meta: `${Object.keys(results.categories).length} Categories`,
+      headers: ['Category', 'Total', 'Passed', 'Failed', 'Compliance', 'Status'],
       rows: Object.entries(results.categories).map(([cat, stats]) => {
         const rate = Math.round((stats.passed / stats.total) * 100);
-        const badge =
-          stats.failed === 0
-            ? renderStatusBadge('100% PASS', true)
-            : renderStatusBadge(`${rate}% (${stats.failed} FAIL)`, false);
-        return [`<strong>${escapeHtml(cat)}</strong>`, stats.total, stats.passed, stats.failed, badge];
+        const catOk = stats.failed === 0;
+        return [
+          `<strong>${escapeHtml(cat)}</strong>`,
+          stats.total,
+          stats.passed,
+          stats.failed,
+          renderProgressBar(rate, catOk),
+          renderStatusBadge(catOk ? 'PASS' : 'FAIL', catOk ? 'pass' : 'fail'),
+        ];
       }),
     },
     {
       title: 'Contract & Edge Case Details',
+      meta: `${results.details.length} Checks`,
+      filterable: true,
       headers: ['Category', 'Contract / Service', 'Status', 'Verification Summary'],
-      rows: results.details.map((d) => [
-        `<strong>${escapeHtml(d.category)}</strong>`,
-        `<code>${escapeHtml(d.name)}</code>`,
-        renderStatusBadge(d.status, d.status === 'PASS'),
-        escapeHtml(d.message),
-      ]),
+      rows: results.details.map((d) => ({
+        status: d.status === 'PASS' ? 'pass' : 'fail',
+        cells: [
+          `<strong>${escapeHtml(d.category)}</strong>`,
+          `<code>${escapeHtml(d.name)}</code>`,
+          renderStatusBadge(d.status, d.status === 'PASS' ? 'pass' : 'fail'),
+          escapeHtml(d.message),
+        ],
+      })),
     },
   ],
+  footerText: 'Generated automatically by Ajrasakha Layer 2 Enterprise Contract Gatekeeper',
 });
 
 fs.writeFileSync(htmlPath, html, 'utf8');

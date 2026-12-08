@@ -519,13 +519,13 @@ export function writeBackendHtml(report, outputPath) {
       --accent: #8b5cf6;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 32px 20px; line-height: 1.5; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: radial-gradient(circle at top right, rgba(56, 189, 248, 0.08), transparent 36%), var(--bg); color: var(--text); padding: 32px 20px; line-height: 1.5; font-variant-numeric: tabular-nums; }
     .container { max-width: 1400px; margin: 0 auto; }
-    header { margin-bottom: 28px; }
-    h1 { font-size: 26px; font-weight: 700; color: #fff; margin-bottom: 6px; display: flex; align-items: center; gap: 10px; }
-    .subtitle { color: var(--text-muted); font-size: 14px; }
+    header { background: linear-gradient(135deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.95)); border: 1px solid var(--border); border-radius: 14px; padding: 22px 26px; margin-bottom: 24px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25); }
+    h1 { font-size: 26px; font-weight: 800; background: linear-gradient(90deg, #f8fafc, #38bdf8 60%, #818cf8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 6px; display: flex; align-items: center; gap: 10px; }
+    .subtitle { color: var(--text-muted); font-size: 13px; }
     .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 32px; }
-    .kpi-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; }
+    .kpi-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); }
     .kpi-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); margin-bottom: 6px; }
     .kpi-value { font-size: 26px; font-weight: 700; color: #fff; }
     .kpi-badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; margin-top: 6px; }

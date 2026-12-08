@@ -318,6 +318,15 @@ pipeline {
         allowMissing: true,
         alwaysLinkToLastBuild: true,
         keepAll: true,
+        reportDir: 'apis/testing/reports',
+        reportFiles: 'qa-verification-report.html',
+        reportName: 'L1 APIs QA Report'
+      ])
+
+      publishHTML(target: [
+        allowMissing: true,
+        alwaysLinkToLastBuild: true,
+        keepAll: true,
         reportDir: 'testing/contracts/reports',
         reportFiles: 'contracts-verification-report.html',
         reportName: 'L2 Cross-Boundary Contracts Report'
@@ -332,7 +341,7 @@ pipeline {
         reportName: 'L3 E2E Synthetic Journey Report'
       ])
 
-      archiveArtifacts allowEmptyArchive: true, artifacts: 'backend/reports/*.md,backend/reports/*.json,frontend/reports/*.md,frontend/reports/*.json,frontend/reports/*.log,ai/reports/*.md,ai/reports/*.json,mcp/reports/*.md,mcp/reports/*.json,gdb-draft/reports/*.md,gdb-draft/reports/*.json,apis/testing/reports/*.md,apis/testing/reports/*.json,testing/contracts/reports/*.md,testing/contracts/reports/*.html,testing/e2e-synthetic/reports/*.md,testing/e2e-synthetic/reports/*.html'
+      archiveArtifacts allowEmptyArchive: true, artifacts: 'backend/reports/*.md,backend/reports/*.json,frontend/reports/*.md,frontend/reports/*.json,frontend/reports/*.log,ai/reports/*.md,ai/reports/*.json,mcp/reports/*.md,mcp/reports/*.json,gdb-draft/reports/*.md,gdb-draft/reports/*.json,apis/testing/reports/*.md,apis/testing/reports/*.html,apis/testing/reports/*.json,testing/contracts/reports/*.md,testing/contracts/reports/*.html,testing/e2e-synthetic/reports/*.md,testing/e2e-synthetic/reports/*.html'
     }
   }
 }
