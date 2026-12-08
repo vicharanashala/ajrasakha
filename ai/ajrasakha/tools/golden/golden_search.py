@@ -22,7 +22,7 @@ RAG_TOP_K_CROP_FALLBACK = int(os.getenv("RAG_TOP_K_CROP_FALLBACK", "3"))  # Top 
 
 try:
     from .gemma_classifier import (
-        GEMMA_MODEL,
+        classifier_model,
         _decision_to_score,
         classify_pair,
         filter_relevance_batch,
@@ -43,7 +43,7 @@ try:
     from .keyword_extractor import extract_keywords, extract_keywords_for_bm25
 except ImportError:
     from gemma_classifier import (
-        GEMMA_MODEL,
+        classifier_model,
         _decision_to_score,
         classify_pair,
         filter_relevance_batch,
@@ -107,7 +107,7 @@ def _exact_match_response(
         "selected_match": None,
         "classification_audit": {
             "status": "exact_bypass",
-            "model": GEMMA_MODEL,
+            "model": classifier_model(),
             "evaluations": [],
             "selected_question_id": pair.question_id,
             "selection_rule": "strict_exact",
@@ -369,7 +369,7 @@ async def gdb_search(
         "selected_match": None,
         "classification_audit": {
             "status": "empty",
-            "model": GEMMA_MODEL,
+            "model": classifier_model(),
             "relevance_filter_mode": "batch_all_candidates",
             "evaluations": [],
             "selected_question_id": None,
@@ -834,7 +834,7 @@ async def gdb_search_v2(
             "selected_match": None,
             "classification_audit": {
                 "status": "empty",
-                "model": GEMMA_MODEL,
+                "model": classifier_model(),
                 "search_mode": "v2_combined",
                 "keywords_used": keywords,
                 "evaluations": [],
@@ -865,7 +865,7 @@ async def gdb_search_v2(
         "selected_match": None,
         "classification_audit": {
             "status": "empty",
-            "model": GEMMA_MODEL,
+            "model": classifier_model(),
             "search_mode": "v2_combined",
             "relevance_filter_mode": "batch_all_candidates",
             "evaluations": [],

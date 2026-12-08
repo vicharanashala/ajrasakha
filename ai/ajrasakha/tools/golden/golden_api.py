@@ -14,6 +14,7 @@ from pymongo.errors import OperationFailure
 log = logging.getLogger(__name__)
 
 try:
+    from .gemma_classifier import use_v1_classifier
     from .golden_search import gdb_search, gdb_search_v2
     from .golden_pending_duplicate import check_pending_duplicate
     from .query_refinement import refine_query_to_core_farming_question
@@ -21,6 +22,7 @@ try:
     from .translate import translate_to_english
     from .query_preprocessor import classify_query_combined
 except ImportError:
+    from gemma_classifier import use_v1_classifier
     from golden_search import gdb_search, gdb_search_v2
     from golden_pending_duplicate import check_pending_duplicate
     from query_refinement import refine_query_to_core_farming_question
@@ -32,7 +34,7 @@ app = FastAPI(
     title="AjraSakha Golden API",
     version="1.0.0",
     description=(
-        "Golden DB retrieval: strict exact match, then vector RAG + Gemma classification. "
+        "Golden DB retrieval: strict exact match, then vector RAG + LLM classification. "
         "All steps use the planner `rephrased_query` (English, spelling/grammar cleaned)."
     ),
 )
@@ -53,7 +55,7 @@ class GDBSearchRequest(BaseModel):
         ...,
         description=(
             "Planner English query (spelling/grammar cleaned). Used for strict exact match, "
-            "vector RAG embedding, and all Gemma relevance/classification/tie-break steps."
+            "vector RAG embedding, and all LLM relevance/classification/tie-break steps."
         ),
         examples=["What causes pale tips on wheat leaves?"],
     )
@@ -85,7 +87,7 @@ class GDBSearchResponse(BaseModel):
     state: str
     exact_match: dict = Field(
         default_factory=dict,
-        description="Non-empty when strict exact match on `rephrased_query` succeeded (Gemma skipped).",
+        description="Non-empty when strict exact match on `rephrased_query` succeeded (LLM skipped).",
     )
     selected_match: Optional[dict] = Field(
         None,
@@ -182,18 +184,19 @@ async def health():
         "2. Else **vector RAG** on `rephrased_query`.\n"
         "3. If both return no hits and crop is not `all`, retry steps 1–2 filtering on `details.crop` instead of `details.normalised_crop`.\n"
         "4. If still no hits, retry steps 1–2 with `crop=all`.\n"
-        "5. **Gemma** relevance + classify + select one answer using the same `rephrased_query`."
+        "5. **LLM** relevance + classify + select one answer using the same `rephrased_query`."
     ),
 )
 async def search_gdb(body: GDBSearchRequest):
-    result = await gdb_search(
-        rephrased_query=body.rephrased_query,
-        crop=body.crop,
-        state=body.state,
-        season=body.season,
-        domain=body.domain,
-        embedding_field="embedding",  # V1 uses "embedding" field
-    )
+    with use_v1_classifier():
+        result = await gdb_search(
+            rephrased_query=body.rephrased_query,
+            crop=body.crop,
+            state=body.state,
+            season=body.season,
+            domain=body.domain,
+            embedding_field="embedding",  # V1 uses "embedding" field
+        )
     return result
 
 
@@ -205,20 +208,22 @@ async def search_gdb(body: GDBSearchRequest):
         "**Pipeline:**\n"
         "1. Resolve query/crop/state from `question_id` or request fields.\n"
         "2. **Exact** normalized text match among open/delayed/in-review AJRASAKHA/WHATSAPP questions.\n"
-        "3. Else **vector top-3** + Gemma question-only duplicate verification.\n"
+        "3. Else **vector top-3** + LLM question-only duplicate verification.\n"
         "4. Return `referenceQuestionId` when the matched question has one, else matched `_id`.\n"
         "5. Optional `created_before` limits candidates to questions created earlier."
     ),
 )
 async def check_pending_duplicate_endpoint(body: PendingDuplicateCheckRequest):
     try:
-        result = await check_pending_duplicate(
-            question_id=body.question_id,
-            rephrased_query=body.rephrased_query,
-            crop=body.crop,
-            state=body.state,
-            created_before=body.created_before,
-        )
+        with use_v1_classifier():
+            result = await check_pending_duplicate(
+                question_id=body.question_id,
+                rephrased_query=body.rephrased_query,
+                crop=body.crop,
+                state=body.state,
+                created_before=body.created_before,
+                embedding_field="embedding",
+            )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
