@@ -285,11 +285,19 @@ export class UserRepository implements IUserRepository {
   async getUsersByIds(
     ids: string[],
     session?: ClientSession,
+    projection?: Record<string, 0 | 1>,
   ): Promise<IUser[]> {
     await this.init();
-    const objectIds = ids.map(id => new ObjectId(id));
+    const objectIds = ids
+      .filter(id => ObjectId.isValid(id))
+      .map(id => new ObjectId(id));
+    if (!objectIds.length) return [];
+    const options: any = {session};
+    if (projection) {
+      options.projection = projection;
+    }
     const users = await this.usersCollection
-      .find({_id: {$in: objectIds}}, {session})
+      .find({_id: {$in: objectIds}}, options)
       .toArray();
 
     return users.map(user => ({
@@ -298,12 +306,12 @@ export class UserRepository implements IUserRepository {
     }));
   }
 
-  async findAll(session?: ClientSession, isTrainingUser?: boolean, isAdmin?: boolean): Promise<IUser[]> {
+  async findAll(session?: ClientSession, isTrainingUser?: boolean, canViewAllUsers?: boolean): Promise<IUser[]> {
     await this.init();
     const allUsers = await this.usersCollection.find(
       {
         ...(
-          !isAdmin &&
+          !canViewAllUsers &&
           (isTrainingUser
             ? { isTrainingUser: true }
             : { isTrainingUser: { $ne: true } })
@@ -325,6 +333,23 @@ export class UserRepository implements IUserRepository {
     return uniqueUsers;
   }
 
+  async getActiveReviewStaff(
+    roles: string[] = ['expert', 'moderator', 'gate_keeper', 'auditor'],
+    session?: ClientSession,
+  ): Promise<IUser[]> {
+    await this.init();
+    return this.usersCollection
+      .find(
+        {
+          role: { $in: roles as any },
+          status: { $ne: 'in-active' },
+          sendDailyReport: true,
+        },
+        { session },
+      )
+      .toArray();
+  }
+
   async findAllUsers(
     page: number,
     limit: number,
@@ -335,6 +360,7 @@ export class UserRepository implements IUserRepository {
     isBlockedFilter?: boolean,
     isVerifiedFilter?: boolean,
     isSTFFilter?: boolean,
+    isTMUFilter?: boolean,
     session?: ClientSession,
   ): Promise<{
     users: IUser[];
@@ -373,8 +399,17 @@ export class UserRepository implements IUserRepository {
         matchQuery.isBlocked = isBlockedFilter;
       }
 
+      if (isVerifiedFilter !== undefined) {
+        matchQuery.isVerified = isVerifiedFilter ? true : { $ne: true };
+      }
+
       if (isSTFFilter !== undefined) {
         matchQuery.special_task_force = isSTFFilter;
+      }
+
+      // Training-user filter: true → training users; false → non-training (false/missing).
+      if (isTMUFilter !== undefined) {
+        matchQuery.isTrainingUser = isTMUFilter ? true : { $ne: true };
       }
 
       const sortMap: any = {
@@ -1253,12 +1288,20 @@ export class UserRepository implements IUserRepository {
     const result = await this.usersCollection.updateOne(
       {
         _id: new ObjectId(moderatorId),
-        // Auditor either-or guard (mirrors findAvailableUsersByRole): an auditor's one
-        // time-bound slot must be free — no feedback AND no time-bound assigned
-        // question. A manual-source assigned question is fine. Non-auditors are
-        // unconstrained.
+        // Role allocation guards:
+        // - Gate keepers must be completely free (assignedQuestionIds empty).
+        // - Auditors: one time-bound item (no feedback AND no time-bound question).
+        // - Moderators: unconstrained here.
         $or: [
-          { role: { $ne: 'auditor' } },
+          { role: { $nin: ['auditor', 'gate_keeper'] } },
+          {
+            role: 'gate_keeper',
+            $or: [
+              { assignedQuestionIds: { $exists: false } },
+              { assignedQuestionIds: null },
+              { assignedQuestionIds: { $size: 0 } },
+            ],
+          },
           {
             role: 'auditor',
             $and: [
@@ -1336,6 +1379,41 @@ export class UserRepository implements IUserRepository {
         $pull: {assignedQuestionIds: {questionId: qid}},
         $set: {updatedAt: new Date()},
       },
+      {session},
+    );
+  }
+
+  /**
+   * Remove a (deleted) question from every user's assignment arrays — the moderator
+   * `assignedQuestionIds`, the PAE `paeValidationAssigned`, and the feedback
+   * `feedbacksAssigned`. Called on question deletion so no user is left holding an orphan
+   * reference to a question that no longer exists. Matches both ObjectId and string forms
+   * since the id arrays may store either.
+   */
+  async removeQuestionFromAllUsers(
+    questionId: string,
+    session?: ClientSession,
+  ): Promise<void> {
+    await this.init();
+    const qid = new ObjectId(questionId);
+    // paeValidationAssigned / feedbacksAssigned may hold ids as ObjectId or string.
+    const idForms = [qid, questionId] as (ObjectId | string)[];
+    await this.usersCollection.updateMany(
+      {
+        $or: [
+          {'assignedQuestionIds.questionId': qid},
+          {paeValidationAssigned: {$in: idForms}},
+          {feedbacksAssigned: {$in: idForms}},
+        ],
+      },
+      {
+        $pull: {
+          assignedQuestionIds: {questionId: qid},
+          paeValidationAssigned: {$in: idForms},
+          feedbacksAssigned: {$in: idForms},
+        },
+        $set: {updatedAt: new Date()},
+      } as any,
       {session},
     );
   }
@@ -2998,9 +3076,26 @@ export class UserRepository implements IUserRepository {
    *  - isBlocked must NOT be true
    *  - status must NOT be 'in-active'
    *  - paeValidationAssigned must be empty or null (not currently holding any question)
+   *
+   *  Uses a lean projection to only retrieve fields needed for PAE queue display
+   *  and domain/state matching (isQuestionMatchForPaeExpert).
    */
   async findAvailablePaeExperts(session?: ClientSession): Promise<IUser[]> {
     await this.init();
+
+    // Lean projection: only fields needed for PAE queue display and domain/state matching
+    const leanProjection = {
+      _id: 1,
+      firstName: 1,
+      lastName: 1,
+      email: 1,
+      role: 1,
+      reputation_score: 1,
+      special_task_force: 1,
+      isTrainingUser: 1,
+      preference: 1,
+    };
+
     return this.usersCollection
       .find({
         role: 'pae_expert',
@@ -3012,7 +3107,8 @@ export class UserRepository implements IUserRepository {
           { paeValidationAssigned: { $size: 0 } },
         ],
       })
-      .toArray();
+      .project(leanProjection)
+      .toArray() as Promise<IUser[]>;
   }
 
   /** Add a question ID to the user's paeValidationAssigned array.

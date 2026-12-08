@@ -51,6 +51,15 @@ export interface IQuestionRepository {
     sources?: string[],
   ): Promise<{status: string; count: number}[]>;
 
+  /** Per-level counts for the "Questions Allocated" section — the level of the currently
+   *  allocated expert (history.length - 1). Mirrors the allocated filter so totals match. */
+  getAllocatedLevelCounts(
+    sources?: string[],
+    requirePaeReviewNotDone?: boolean,
+    isTrainingUser?: boolean,
+    isAdmin?: boolean,
+  ): Promise<{level: number; count: number}[]>;
+
   /**
    * Adds multiple questions for a specific context and user.
    * @param userId - The ID of the user creating the questions.
@@ -147,6 +156,22 @@ export interface IQuestionRepository {
    * @returns A promise that resolves to an array of questions.
    */
   getById(questionId: string, session?: ClientSession): Promise<IQuestion>;
+
+  /**
+   * Retrieves a question by its messageId.
+   * @param messageId - The message ID of the question.
+   * @param session - Optional MongoDB client session for transactions.
+   * @returns A promise that resolves to a question or null if not found.
+   */
+  getByMessageId(messageId: string, session?: ClientSession): Promise<IQuestion | null>;
+
+  /**
+   * Retrieves a question by its threadId.
+   * @param threadId - The thread ID of the question.
+   * @param session - Optional MongoDB client session for transactions.
+   * @returns A promise that resolves to a question or null if not found.
+   */
+  getByThreadId(threadId: string, session?: ClientSession): Promise<IQuestion | null>;
 
   /** Find questions referencing the given question (referenceQuestionId), optionally
    *  by status. Used to propagate a close to queue-duplicate children. */
@@ -274,7 +299,7 @@ export interface IQuestionRepository {
    */
   updateExpiredAfterFourHours(): Promise<void>;
 
-  insertMany(questions: IQuestion[]): Promise<string[]>;
+  insertMany(questions: IQuestion[], session?: ClientSession): Promise<string[]>;
 
   updateQuestionStatus(
     id: string,
@@ -575,7 +600,19 @@ export interface IQuestionRepository {
     limit?: number,
   ): Promise<{ _id: ObjectId; question: string; text?: string }[]>;
 
-  updateQuestionEmbedding(questionId: string, embedding: number[]): Promise<void>;
+  /** Same as {@link getQuestionsWithEmptyEmbeddings} but also returns `status`, so a
+   *  backfill can rebuild a closed question's embedding from its Q+A text (matching the
+   *  approval flow) rather than the raw question text. */
+  getQuestionsMissingEmbedding(
+    limit?: number,
+  ): Promise<
+    { _id: ObjectId; question: string; text?: string; status?: string }[]
+  >;
+
+  updateQuestionEmbedding(
+    questionId: string,
+    embedding: number[],
+  ): Promise<{ matchedCount: number; modifiedCount: number }>;
   getShiftBasedMetrics(
     startDate:string,
     // endDate:string,
@@ -650,6 +687,13 @@ export interface IQuestionRepository {
 
   findUnassignedInReviewQuestions(sources?: QuestionSource[], isTrainingUser?: boolean, isAdmin?: boolean): Promise<IQuestion[]>
   findModeratorAssignedQuestions(sources?: QuestionSource[], isTrainingUser?: boolean, isAdmin?: boolean): Promise<IQuestion[]>
+  findModeratorAssignedQuestionsPaged(
+    sources: QuestionSource[] | undefined,
+    isTrainingUser: boolean | undefined,
+    isAdmin: boolean | undefined,
+    skip: number,
+    limit: number,
+  ): Promise<{ count: number; items: IQuestion[] }>
   findQuestionsWithOpenFeedbacks(
     requireAutoAllocate?: boolean,
   ): Promise<IQuestion[]>;
@@ -665,6 +709,13 @@ export interface IQuestionRepository {
     assigneeField: 'gateKeeperId' | 'auditorId',
     autoAllocateField: 'autoAllocateGateKeeper' | 'autoAllocateAuditor',
   ): Promise<IQuestion[]>;
+  findUnassignedQuestionsForRolePaged(
+    statuses: QuestionStatus[],
+    assigneeField: 'gateKeeperId' | 'auditorId',
+    autoAllocateField: 'autoAllocateGateKeeper' | 'autoAllocateAuditor',
+    skip: number,
+    limit: number,
+  ): Promise<{ count: number; items: IQuestion[] }>;
   findQuestionsForTatReport(
     from: Date,
     to: Date,
@@ -675,6 +726,12 @@ export interface IQuestionRepository {
     assigneeField: 'gateKeeperId' | 'auditorId',
     statuses: QuestionStatus[],
   ): Promise<IQuestion[]>;
+  findQuestionsAssignedToRolePaged(
+    assigneeField: 'gateKeeperId' | 'auditorId',
+    statuses: QuestionStatus[],
+    skip: number,
+    limit: number,
+  ): Promise<{ count: number; items: IQuestion[] }>;
   findLeakedRoleAssignments(
     assigneeField: 'gateKeeperId' | 'auditorId',
     finishedAtField: 'gateKeeperFinishedAt' | 'auditorFinishedAt',
@@ -694,6 +751,39 @@ export interface IQuestionRepository {
   ): Promise<{
     assignedCount: number;
     submittedCount: number;
+    questions: any[];
+    totalPages: number;
+    totalCount: number;
+  }>;
+  getModeratorDashboard(
+    userId: string,
+    page: number,
+    limit: number,
+    search?: string,
+    startDate?: Date,
+    endDate?: Date,
+    dateFilterType?: 'assigned' | 'completed' | 'both',
+  ): Promise<{
+    assignedCount: number;
+    submittedCount: number;
+    questions: any[];
+    totalPages: number;
+    totalCount: number;
+  }>;
+  getPaeAnswerDashboard(
+    userId: string,
+    page: number,
+    limit: number,
+    search?: string,
+    startDate?: Date,
+    endDate?: Date,
+  ): Promise<{
+    assignedCount: number;
+    submittedCount: number;
+    feedbackAssigned: number;
+    feedbackPending: number;
+    feedbackCompleted: number;
+    feedbackCompletedQuestions: any[];
     questions: any[];
     totalPages: number;
     totalCount: number;
@@ -814,4 +904,126 @@ export interface IQuestionRepository {
   findQuestionsWithOpenPaeValidation(
     requireAutoAllocate?: boolean,
   ): Promise<IQuestion[]>;
+
+  /**
+   * Get paginated PAE validation queue data using MongoDB aggregation.
+   * This is the MOST EFFICIENT approach - single query with $facet to get:
+   * - Count per section (waitingAuto, waitingManual, assigned)
+   * - Paginated items per section
+   * 
+   * @param page - Page number (1-indexed)
+   * @param limit - Items per page
+   * @param section - Optional: filter to specific section
+   */
+  getPaeValidationQueuePaginated(params: {
+    page?: number;
+    limit?: number;
+    section?: 'waitingAuto' | 'waitingManual' | 'assigned';
+  }): Promise<{
+    waitingAuto: { count: number; totalPages: number; items: IQuestion[] };
+    waitingManual: { count: number; totalPages: number; items: IQuestion[] };
+    assigned: { count: number; totalPages: number; items: IQuestion[] };
+  }>;
+
+  /**
+   * Get available PAE experts count (lightweight query)
+   */
+  getAvailablePaeExpertsCount(): Promise<number>;
+
+  /**
+   * Update only the normalised_crop field of a question using MongoDB dot notation.
+   * This avoids replacing the entire details object.
+   */
+  updateNormalisedCrop(questionId: string, normalisedCrop: string): Promise<{ modifiedCount: number }>;
+
+  /**
+   * Find questions where details.normalised_crop matches a given crop name (case-insensitive).
+   */
+  findQuestionsByNormalisedCrop(
+    cropName: string,
+    options?: { page?: number; limit?: number; search?: string },
+  ): Promise<{
+    questions: IQuestion[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  }>;
+
+  /**
+   * Count questions where details.normalised_crop matches a given crop name.
+   */
+  countQuestionsByNormalisedCrop(cropName: string): Promise<number>;
+
+  /**
+   * Reassign all questions matching a given normalized crop to a new crop name in a single atomic update.
+   */
+  reassignAllQuestionsByNormalisedCrop(
+    fromCropName: string,
+    toCropName: string,
+  ): Promise<{ modifiedCount: number }>;
+
+  /**
+   * Bulk update details.normalised_crop for multiple questions by their IDs.
+   */
+  updateQuestionsNormalisedCrop(
+    questionIds: string[],
+    normalisedCrop: string,
+  ): Promise<{ modifiedCount: number }>;
+
+  /**
+   * Bulk update embeddings for multiple questions using bulkWrite.
+   * @param updates Array of { questionId, embedding, normalisedCrop? }
+   */
+  bulkUpdateEmbeddings(
+    updates: Array<{
+      questionId: string;
+      embedding: number[];
+      normalisedCrop?: string;
+    }>,
+  ): Promise<{ modifiedCount: number }>;
+
+  /**
+   * Aggregate activity metrics for a specific user across authoring, reviewing,
+   * moderating, auditing, and gatekeeping within a date range.
+   */
+  getUserActivityMetrics(
+    userId: string,
+    startDate: Date,
+    endDate: Date,
+    activeSessions?: Array<{ start: number; end: number }>,
+  ): Promise<IUserActivityMetrics>;
+
+  /**
+   * Find all questions where details.state matches the given state name.
+   * Returns a cursor for streaming large datasets.
+   */
+  findByDetailsState(state: string): Promise<IQuestion[]>;
+
+  /**
+   * Count questions where details.state matches the given state name.
+   */
+  countByDetailsState(state: string): Promise<number>;
 }
+
+export interface IUserActivityMetrics {
+  authoredCount: number;
+  totalAuthoringMs: number;
+  reviewedCount: number;
+  totalReviewingMs: number;
+  revCounts: number[];
+  moderatedCount: number;
+  totalModeratingMs: number;
+  auditedCount: number;
+  totalAuditingMs: number;
+  gatekeepedCount: number;
+  totalGatekeepingMs: number;
+  gdbPushedCount: number;
+  reroutedCount: number;
+  totalReroutingMs: number;
+  expertReroutedCount: number;
+  totalExpertReroutingMs: number;
+  heldCount: number;
+  totalHoldingMs: number;
+}
+

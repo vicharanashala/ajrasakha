@@ -1,4 +1,4 @@
-import { IQuestionRepository } from '#root/shared/database/interfaces/IQuestionRepository.js';
+import { IQuestionRepository, IUserActivityMetrics } from '#root/shared/database/interfaces/IQuestionRepository.js';
 import {
   IAnswer,
   IContext,
@@ -74,6 +74,10 @@ export class QuestionRepository implements IQuestionRepository {
   private ReviewCollection: Collection<IReview>;
   private ReRouteCollection: Collection<IReroute>;
 
+  /** Queue/moderator-details indexes are built once per process (createIndex is idempotent
+   *  but we still avoid the extra round-trips on every init()). */
+  private indexesEnsured = false;
+
   constructor(
     @inject(GLOBAL_TYPES.Database)
     private db: MongoDatabase,
@@ -92,13 +96,96 @@ export class QuestionRepository implements IQuestionRepository {
     this.AnswersCollection = await this.db.getCollection<IAnswer>('answers');
     this.ReviewCollection = await this.db.getCollection<IReview>('reviews');
     this.ReRouteCollection = await this.db.getCollection<IReroute>('reroutes');
+
+    // Build the queue/moderator-details indexes once, in the background, on first use.
+    if (!this.indexesEnsured) {
+      this.indexesEnsured = true;
+      void this.ensureIndexes();
+    }
   }
 
   private async ensureIndexes() {
     try {
-      await this.QuestionCollection.createIndex({ status: 1, createdAt: 1 });
+      await Promise.all([
+        // Existing status/time index (kept).
+        this.QuestionCollection.createIndex({ status: 1, createdAt: 1 }),
+
+        // ── Queue-details: expert sections ────────────────────────────────
+        // received / allocated / autoAllocateOff / autoAllocateOpen /
+        // autoAllocateDelayed + allocated-level-counts all filter
+        // source(+isAutoAllocate)+status and sort by createdAt desc.
+        this.QuestionCollection.createIndex(
+          { source: 1, isAutoAllocate: 1, status: 1, createdAt: -1 },
+          { name: 'queue_expert_sections' },
+        ),
+        // "received" (source only, optional createdAt range) and the
+        // getReceivedStatusCounts group-by-status.
+        this.QuestionCollection.createIndex(
+          { source: 1, status: 1, createdAt: -1 },
+          { name: 'queue_received' },
+        ),
+
+        // ── Queue-details: moderator sections ─────────────────────────────
+        // findUnassignedInReviewQuestions (waiting moderator queue).
+        this.QuestionCollection.createIndex(
+          {
+            status: 1,
+            autoAllocateModerator: 1,
+            moderatorId: 1,
+            createdAt: 1,
+          },
+          { name: 'queue_moderator_waiting' },
+        ),
+        // findModeratorAssignedQuestions (allocated moderator queue).
+        this.QuestionCollection.createIndex(
+          { status: 1, moderatorId: 1, createdAt: 1 },
+          { name: 'queue_moderator_allocated' },
+        ),
+        // findQuestionsWithOpenFeedbacks (waiting-feedback questions merged into the
+        // moderator queue): closed questions with an open feedback entry, ordered by
+        // recentFeedback. (feedbacks.status is multikey — feedbacks is an array.)
+        this.QuestionCollection.createIndex(
+          {
+            status: 1,
+            'feedbacks.status': 1,
+            recentFeedback: 1,
+            createdAt: 1,
+          },
+          { name: 'queue_feedback_waiting' },
+        ),
+
+        // ── Queue-details: gate keeper / auditor role sections ────────────
+        // findUnassignedQuestionsForRole (per assignee field).
+        this.QuestionCollection.createIndex(
+          { source: 1, status: 1, gateKeeperId: 1, createdAt: 1 },
+          { name: 'queue_gatekeeper' },
+        ),
+        this.QuestionCollection.createIndex(
+          { source: 1, status: 1, auditorId: 1, createdAt: 1 },
+          { name: 'queue_auditor' },
+        ),
+
+        // ── The $lookup join key used by nearly every queue aggregation ───
+        // Every queue-details section that reads submission queue/history does
+        // a $lookup from question_submissions on questionId. Without this the
+        // join scans the whole collection per question — the biggest win here.
+        this.QuestionSubmissionCollection.createIndex(
+          { questionId: 1 },
+          { name: 'submission_questionId' },
+        ),
+        // "Stuck" section: submissions allocated >45min ago and never opened.
+        this.QuestionSubmissionCollection.createIndex(
+          { currentExpertAllocatedAt: 1 },
+          { name: 'submission_stuck' },
+        ),
+        // "Opened but idle" section: submissions opened >45min ago.
+        this.QuestionSubmissionCollection.createIndex(
+          { currentExpertOpenedAt: 1 },
+          { name: 'submission_opened_idle' },
+        ),
+      ]);
     } catch (error) {
-      console.error('Failed to create index:', error);
+      console.error('Failed to create queue-details indexes:', error);
     }
   }
 
@@ -575,6 +662,56 @@ export class QuestionRepository implements IQuestionRepository {
     }
   }
 
+  async getByMessageId(
+    messageId: string,
+    session?: ClientSession,
+  ): Promise<IQuestion | null> {
+    try {
+      await this.init();
+      if (!messageId) {
+        throw new BadRequestError('Invalid or missing messageId');
+      }
+      const question = await this.QuestionCollection.findOne(
+        { messageId },
+        { session },
+      );
+      if (!question) return null;
+      return {
+        ...question,
+        _id: question._id?.toString(),
+        userId: question.userId?.toString(),
+        contextId: question.contextId?.toString(),
+      };
+    } catch (error) {
+      throw new InternalServerError(`Failed to get Question by messageId: ${error}`);
+    }
+  }
+
+  async getByThreadId(
+    threadId: string,
+    session?: ClientSession,
+  ): Promise<IQuestion | null> {
+    try {
+      await this.init();
+      if (!threadId) {
+        throw new BadRequestError('Invalid or missing threadId');
+      }
+      const question = await this.QuestionCollection.findOne(
+        { threadId },
+        { session },
+      );
+      if (!question) return null;
+      return {
+        ...question,
+        _id: question._id?.toString(),
+        userId: question.userId?.toString(),
+        contextId: question.contextId?.toString(),
+      };
+    } catch (error) {
+      throw new InternalServerError(`Failed to get Question by threadId: ${error}`);
+    }
+  }
+
   async findByIds(ids: ObjectId[]): Promise<IQuestion[]> {
     try {
       await this.init();
@@ -664,6 +801,7 @@ export class QuestionRepository implements IQuestionRepository {
         unallocatedQuestions,
         pae_review,
         is_non_agri,
+        is_dynamic,
         is_testing,
         isTrainingQuestion,
         moderatorId,
@@ -818,7 +956,56 @@ export class QuestionRepository implements IQuestionRepository {
 
       // --- Filters ---
 
-      caseInsensitiveStringFilter('status', status);
+      const isDynamicTab =
+        is_dynamic === 'true' ||
+        is_dynamic === true ||
+        (status && status.toLowerCase() === 'dynamic');
+
+      if (isDynamicTab) {
+        const isHoldFilter =
+          isOnHold === 'true' ||
+          (isOnHold as any) === true ||
+          (status && status.toLowerCase() === 'hold');
+        const isPassFilter =
+          hiddenQuestions === 'true' ||
+          (hiddenQuestions as any) === true ||
+          (status && status.toLowerCase() === 'pass');
+
+        if (isHoldFilter) {
+          filter.isOnHold = { $eq: true };
+          delete filter.status;
+          if (!filter.$and) filter.$and = [];
+          filter.$and.push({
+            $or: [
+              { tag: { $in: ['dynamic', 'static_dynamic'] } },
+              { previousStatus: 'dynamic' },
+            ],
+          });
+        } else if (isPassFilter) {
+          filter.isHidden = { $eq: true };
+          filter.status = 'pass';
+          if (!filter.$and) filter.$and = [];
+          filter.$and.push({
+            tag: { $in: ['dynamic', 'static_dynamic'] },
+          });
+        } else if (status && status.toLowerCase() !== 'all' && status.toLowerCase() !== 'dynamic') {
+          caseInsensitiveStringFilter('status', status);
+          if (!filter.$and) filter.$and = [];
+          filter.$and.push({
+            tag: { $in: ['dynamic', 'static_dynamic'] },
+          });
+        } else {
+          filter.status = 'dynamic';
+        }
+      } else {
+        // --- Status filter with special handling for static_dynamic ---
+        // When status is 'static_dynamic', filter by tag field instead of status field
+        if (status && status.toLowerCase() === 'static_dynamic') {
+          filter.tag = { $regex: '^static_dynamic$', $options: 'i' };
+        } else {
+          caseInsensitiveStringFilter('status', status);
+        }
+      }
       caseInsensitiveStringFilter('source', source);
       caseInsensitiveStringFilter('priority', priority);
 
@@ -828,7 +1015,7 @@ export class QuestionRepository implements IQuestionRepository {
       // Dynamic tab sends status=dynamic via caseInsensitiveStringFilter above.
       if (is_non_agri === 'true' || is_non_agri === true) {
         filter.status = 'non_agri';
-      } else if (filter.status === undefined) {
+      } else if (!isDynamicTab && filter.status === undefined) {
         filter.status = { $nin: ['non_agri'] };
       }
 
@@ -908,7 +1095,18 @@ export class QuestionRepository implements IQuestionRepository {
           };
         }
       }
-      caseInsensitiveStringFilter('details.domain', domain);
+      // --- Domain filter: multi-select — `domain` is a comma-joined list of selected
+      // domains ("all"/empty = no filter). details.domain is stored as an array, so $in
+      // on case-insensitive regexes matches a question when ANY of its domains is selected.
+      const selectedDomains = (domain ?? '')
+        .split(',')
+        .map(d => d.trim())
+        .filter(d => d && d !== 'all');
+      if (selectedDomains.length > 0) {
+        filter['details.domain'] = {
+          $in: selectedDomains.map(d => new RegExp(`^${escapeRegex(d)}$`, 'i')),
+        };
+      }
 
       // --- Normalized Crop Filter (from body array) ---
       if (body?.normalisedCrops && body.normalisedCrops.length > 0) {
@@ -2587,6 +2785,8 @@ export class QuestionRepository implements IQuestionRepository {
         status: string;
         details: Record<string, any>;
         text: string;
+        /** The reference question's approved final-answer text (shown in "Reference Question"). */
+        answer: string;
         sources: {
           source: string;
           page?: string | number | null;
@@ -2618,7 +2818,7 @@ export class QuestionRepository implements IQuestionRepository {
             ) as any,
             this.AnswersCollection.findOne(
               { questionId: refId, isFinalAnswer: true },
-              { projection: { sources: 1 } },
+              { projection: { sources: 1, answer: 1 } },
             ) as any,
           ]);
 
@@ -2628,6 +2828,7 @@ export class QuestionRepository implements IQuestionRepository {
               status: refQuestion.status || '',
               details: refQuestion.details || {},
               text: refQuestion.text || '',
+              answer: refFinalAnswer?.answer || '',
               sources: refFinalAnswer?.sources || [],
             };
           }
@@ -3192,11 +3393,14 @@ export class QuestionRepository implements IQuestionRepository {
     return Math.floor(index / limit) + 1;
   }
 
-  async insertMany(questions: IQuestion[]): Promise<string[]> {
+  async insertMany(
+    questions: IQuestion[],
+    session?: ClientSession,
+  ): Promise<string[]> {
     await this.init();
     if (!Array.isArray(questions) || questions.length === 0) return [];
     try {
-      const result = await this.QuestionCollection.insertMany(questions);
+      const result = await this.QuestionCollection.insertMany(questions, { session });
       if (!result.acknowledged) {
         throw new InternalServerError('Failed to insert questions');
       }
@@ -5914,38 +6118,58 @@ export class QuestionRepository implements IQuestionRepository {
     try {
       await this.init();
 
-      const pending = await this.QuestionCollection.countDocuments(
-        {
-          status: 'in-review',
-          ...(
-            !isAdmin &&
-            (isTrainingUser
-              ? { isTrainingQuestion: true }
-              : { isTrainingQuestion: { $ne: true } })
-          ),
-        },
-        { session },
-      );
+      let pendingTraining = 0;
+      let pendingOther = 0;
+      let approvedTraining = 0;
+      let approvedOther = 0;
 
-      const approved = await this.QuestionCollection.countDocuments(
-        {
-          status: 'closed',
-          ...(
-            !isAdmin &&
-            (isTrainingUser
-              ? { isTrainingQuestion: true }
-              : { isTrainingQuestion: { $ne: true } })
+      if (isAdmin) {
+        [pendingTraining, pendingOther, approvedTraining, approvedOther] =
+          await Promise.all([
+            this.QuestionCollection.countDocuments(
+              { status: 'in-review', isTrainingQuestion: true },
+              { session },
+            ),
+            this.QuestionCollection.countDocuments(
+              { status: 'in-review', isTrainingQuestion: { $ne: true } },
+              { session },
+            ),
+            this.QuestionCollection.countDocuments(
+              { status: 'closed', isTrainingQuestion: true },
+              { session },
+            ),
+            this.QuestionCollection.countDocuments(
+              { status: 'closed', isTrainingQuestion: { $ne: true } },
+              { session },
+            ),
+          ]);
+      } else if (isTrainingUser) {
+        [pendingTraining, approvedTraining] = await Promise.all([
+          this.QuestionCollection.countDocuments(
+            { status: 'in-review', isTrainingQuestion: true },
+            { session },
           ),
-        },
-        { session },
-      );
+          this.QuestionCollection.countDocuments(
+            { status: 'closed', isTrainingQuestion: true },
+            { session },
+          ),
+        ]);
+      } else {
+        [pendingOther, approvedOther] = await Promise.all([
+          this.QuestionCollection.countDocuments(
+            { status: 'in-review', isTrainingQuestion: { $ne: true } },
+            { session },
+          ),
+          this.QuestionCollection.countDocuments(
+            { status: 'closed', isTrainingQuestion: { $ne: true } },
+            { session },
+          ),
+        ]);
+      }
 
+      const pending = pendingTraining + pendingOther;
+      const approved = approvedTraining + approvedOther;
       const totalReviews = pending + approved || 0;
-
-      // const approvedCount = await this.QuestionCollection.countDocuments(
-      //   {status: 'closed'},
-      //   {session},
-      // );
 
       const approvalRate =
         totalReviews > 0
@@ -5955,6 +6179,10 @@ export class QuestionRepository implements IQuestionRepository {
       return {
         approved,
         pending,
+        pendingTraining,
+        pendingOther,
+        approvedTraining,
+        approvedOther,
         approvalRate,
       };
     } catch (error) {
@@ -7086,14 +7314,53 @@ export class QuestionRepository implements IQuestionRepository {
       // filter.status = {$nin: ['non_agri', 'dynamic']};
     }
 
-    // Apply isOnHold filter exactly matching findDetailedQuestions logic
-    if (query.isOnHold === 'true') {
-      filter.isOnHold = { $eq: true };
-    }
+    const isDynamicTab =
+      query.is_dynamic === 'true' ||
+      query.is_dynamic === true ||
+      (query.status && query.status.toLowerCase() === 'dynamic');
 
-    // Apply isHidden filter exactly matching findDetailedQuestions logic
-    if (query.hiddenQuestions === 'true' || query.status === 'pass') {
-      filter.isHidden = { $eq: true };
+    if (isDynamicTab) {
+      const isHoldFilter =
+        query.isOnHold === 'true' ||
+        (query.isOnHold as any) === true ||
+        (query.status && query.status.toLowerCase() === 'hold');
+      const isPassFilter =
+        query.hiddenQuestions === 'true' ||
+        (query.hiddenQuestions as any) === true ||
+        (query.status && query.status.toLowerCase() === 'pass');
+
+      if (isHoldFilter) {
+        filter.isOnHold = { $eq: true };
+        delete filter.status;
+        if (!filter.$and) filter.$and = [];
+        filter.$and.push({
+          $or: [
+            { tag: { $in: ['dynamic', 'static_dynamic'] } },
+            { previousStatus: 'dynamic' },
+          ],
+        });
+      } else if (isPassFilter) {
+        filter.isHidden = { $eq: true };
+        filter.status = 'pass';
+        if (!filter.$and) filter.$and = [];
+        filter.$and.push({
+          tag: { $in: ['dynamic', 'static_dynamic'] },
+        });
+      } else if (query.status && query.status.toLowerCase() !== 'all' && query.status.toLowerCase() !== 'dynamic') {
+        filter.tag = { $in: ['dynamic', 'static_dynamic'] };
+      } else {
+        filter.status = 'dynamic';
+      }
+    } else {
+      // Apply isOnHold filter exactly matching findDetailedQuestions logic
+      if (query.isOnHold === 'true') {
+        filter.isOnHold = { $eq: true };
+      }
+
+      // Apply isHidden filter exactly matching findDetailedQuestions logic
+      if (query.hiddenQuestions === 'true' || query.status === 'pass') {
+        filter.isHidden = { $eq: true };
+      }
     }
 
     // Apply states/normalisedCrops from body if provided (matching findDetailedQuestions logic)
@@ -7128,14 +7395,24 @@ export class QuestionRepository implements IQuestionRepository {
         ],
         { session },
       ).toArray(),
-      this.QuestionCollection.aggregate(
-        [
-          { $match: filter },
-          { $group: { _id: '$source', count: { $sum: 1 } } },
-          { $project: { _id: 0, source: '$_id', count: 1 } },
-        ],
-        { session },
-      ).toArray(),
+      // For static_dynamic status, group by tag instead of status
+      query.status && query.status.toLowerCase() === 'static_dynamic'
+        ? this.QuestionCollection.aggregate(
+            [
+              { $match: filter },
+              { $group: { _id: '$tag', count: { $sum: 1 } } },
+              { $project: { _id: 0, status: '$_id', count: 1 } },
+            ],
+            { session },
+          ).toArray()
+        : this.QuestionCollection.aggregate(
+            [
+              { $match: filter },
+              { $group: { _id: '$source', count: { $sum: 1 } } },
+              { $project: { _id: 0, source: '$_id', count: 1 } },
+            ],
+            { session },
+          ).toArray(),
     ]);
 
     const statuses = statusResults.map(r => ({
@@ -7343,15 +7620,77 @@ export class QuestionRepository implements IQuestionRepository {
     ).toArray() as Promise<{ _id: ObjectId; question: string; text?: string }[]>;
   }
 
+  async getQuestionsMissingEmbedding(
+    limit = 50,
+  ): Promise<
+    { _id: ObjectId; question: string; text?: string; status?: string }[]
+  > {
+    await this.init();
+
+    return this.QuestionCollection.find(
+      {
+        $or: [
+          { embedding: { $exists: false } },
+          { embedding: null },
+          { embedding: { $size: 0 } },
+        ],
+      },
+      {
+        projection: { _id: 1, question: 1, text: 1, status: 1 },
+        limit,
+      },
+    ).toArray() as Promise<
+      { _id: ObjectId; question: string; text?: string; status?: string }[]
+    >;
+  }
+
   async updateQuestionEmbedding(
     questionId: string,
     embedding: number[],
-  ): Promise<void> {
+  ): Promise<{ matchedCount: number; modifiedCount: number }> {
     await this.init();
-    await this.QuestionCollection.updateOne(
+    const res = await this.QuestionCollection.updateOne(
       { _id: new ObjectId(questionId) },
       { $set: { embedding, updatedAt: new Date() } },
     );
+    return { matchedCount: res.matchedCount, modifiedCount: res.modifiedCount };
+  }
+
+  async bulkUpdateEmbeddings(
+    updates: Array<{
+      questionId: string;
+      embedding: number[];
+      normalisedCrop?: string;
+    }>,
+  ): Promise<{ modifiedCount: number }> {
+    await this.init();
+    if (!Array.isArray(updates) || updates.length === 0) {
+      return { modifiedCount: 0 };
+    }
+
+    const bulkOps = updates.map(update => {
+      const setObj: any = {
+        updatedAt: new Date(),
+      };
+
+      // Always include embedding
+      setObj.embedding = update.embedding;
+
+      // Only add normalised_crop if provided
+      if (update.normalisedCrop !== undefined) {
+        setObj['details.normalised_crop'] = update.normalisedCrop;
+      }
+
+      return {
+        updateOne: {
+          filter: { _id: new ObjectId(update.questionId) },
+          update: { $set: setObj },
+        },
+      };
+    });
+
+    const result = await this.QuestionCollection.bulkWrite(bulkOps);
+    return { modifiedCount: result.modifiedCount };
   }
 
   async getShiftBasedMetrics(
@@ -8401,6 +8740,38 @@ export class QuestionRepository implements IQuestionRepository {
       .toArray();
   }
 
+  /** Paginated variant of {@link findModeratorAssignedQuestions}: exact total count plus a
+   *  single DB page (skip/limit), so the queue-details UI doesn't load the whole list into
+   *  memory just to show one page. Same filter/sort as the non-paged method. */
+  async findModeratorAssignedQuestionsPaged(
+    sources: QuestionSource[] | undefined,
+    isTrainingUser: boolean | undefined,
+    isAdmin: boolean | undefined,
+    skip: number,
+    limit: number,
+  ): Promise<{ count: number; items: IQuestion[] }> {
+    await this.init();
+    const filter: Record<string, unknown> = {
+      status: { $in: ['in-review', 're-routed', 'duplicate', 'pae_submitted'] },
+      moderatorId: { $exists: true, $ne: null },
+    };
+    if (sources && sources.length > 0) {
+      filter.source = { $in: sources };
+    }
+    if (isAdmin !== true && isTrainingUser !== undefined) {
+      filter.isTrainingQuestion = isTrainingUser ? true : { $ne: true };
+    }
+    const [count, items] = await Promise.all([
+      this.QuestionCollection.countDocuments(filter as any),
+      this.QuestionCollection.find(filter)
+        .sort({ createdAt: 1 })
+        .skip(skip)
+        .limit(limit)
+        .toArray(),
+    ]);
+    return { count, items };
+  }
+
   /** Mark ONE feedback source's entry (DATASET / WEB_APPLICATION / PAE_Validation) as
    *  closed on the question, then report whether EVERY feedback entry is now closed.
    *  Used so a reviewer's feedbacksAssigned id is removed and the review round is
@@ -8489,6 +8860,34 @@ export class QuestionRepository implements IQuestionRepository {
       .toArray();
   }
 
+  /** Paginated variant of {@link findUnassignedQuestionsForRole}: exact total count plus a
+   *  single DB page (skip/limit). Same filter/sort as the non-paged method. */
+  async findUnassignedQuestionsForRolePaged(
+    statuses: QuestionStatus[],
+    assigneeField: 'gateKeeperId' | 'auditorId',
+    autoAllocateField: 'autoAllocateGateKeeper' | 'autoAllocateAuditor',
+    skip: number,
+    limit: number,
+  ): Promise<{ count: number; items: IQuestion[] }> {
+    await this.init();
+    const filter: Record<string, unknown> = {
+      status: { $in: statuses },
+      source: { $in: ['AJRASAKHA', 'WHATSAPP'] },
+      [assigneeField]: { $in: [null, undefined] },
+      [autoAllocateField]: { $eq: true },
+      isOnHold: { $ne: true },
+    };
+    const [count, items] = await Promise.all([
+      this.QuestionCollection.countDocuments(filter as any),
+      this.QuestionCollection.find(filter as any)
+        .sort({ createdAt: 1 })
+        .skip(skip)
+        .limit(limit)
+        .toArray(),
+    ]);
+    return { count, items };
+  }
+
   /** Questions created in a window, for the TAT (turnaround-time) lifecycle report.
    *  Mirrors scripts/timebound-question-cycle-report.js: default scope is time-bound
    *  (AJRASAKHA/WHATSAPP + isAutoAllocate), test questions excluded. `allSources` drops
@@ -8520,8 +8919,24 @@ export class QuestionRepository implements IQuestionRepository {
       ...(expandedStatuses ? { status: { $in: expandedStatuses } } : {}),
     };
     return this.QuestionCollection.find(match as any)
+      .project({
+        _id: 1,
+        question: 1,
+        source: 1,
+        status: 1,
+        referenceQuestionId: 1,
+        tag: 1,
+        createdAt: 1,
+        closedAt: 1,
+        userId: 1,
+        moderatorId: 1,
+        gateKeeperId: 1,
+        auditorId: 1,
+        firstAllocationAt: 1,
+        moderatorAssignedAt: 1,
+      })
       .sort({ createdAt: 1 })
-      .toArray();
+      .toArray() as any;
   }
 
   /** Questions currently assigned to a given role assignee (gateKeeperId / auditorId),
@@ -8538,6 +8953,31 @@ export class QuestionRepository implements IQuestionRepository {
       source: { $in: ['AJRASAKHA', 'WHATSAPP'] },
     } as any)
       .toArray();
+  }
+
+  /** Paginated variant of {@link findQuestionsAssignedToRole}: exact total count plus a
+   *  single DB page (skip/limit), ordered oldest-first for stable pagination. */
+  async findQuestionsAssignedToRolePaged(
+    assigneeField: 'gateKeeperId' | 'auditorId',
+    statuses: QuestionStatus[],
+    skip: number,
+    limit: number,
+  ): Promise<{ count: number; items: IQuestion[] }> {
+    await this.init();
+    const filter = {
+      [assigneeField]: { $ne: null, $exists: true },
+      status: { $in: statuses },
+      source: { $in: ['AJRASAKHA', 'WHATSAPP'] },
+    };
+    const [count, items] = await Promise.all([
+      this.QuestionCollection.countDocuments(filter as any),
+      this.QuestionCollection.find(filter as any)
+        .sort({ createdAt: 1 })
+        .skip(skip)
+        .limit(limit)
+        .toArray(),
+    ]);
+    return { count, items };
   }
 
   /** "Leaked" role assignments: a question still points to a gate keeper / auditor
@@ -8662,6 +9102,304 @@ export class QuestionRepository implements IQuestionRepository {
       questions: questions.map(q => ({ ...q, _id: q._id?.toString() })),
       totalCount,
       totalPages: Math.max(1, Math.ceil(totalCount / safeLimit)),
+    };
+  }
+
+  /** Dashboard for a single moderator: assigned + completed counts and a paginated
+   *  list of the questions they hold (moderatorId). Unlike gate keeper / auditor,
+   *  a moderator has no persisted "finished" field — a question is treated as
+   *  completed once it is closed or passed (moderatorCompletedAt = closedAt || passedAt),
+   *  so completion filters/counts run over closedAt / passedAt instead of a single field. */
+  async getModeratorDashboard(
+    userId: string,
+    page: number,
+    limit: number,
+    search?: string,
+    startDate?: Date,
+    endDate?: Date,
+    dateFilterType: 'assigned' | 'completed' | 'both' = 'both',
+  ): Promise<{
+    assignedCount: number;
+    submittedCount: number;
+    questions: any[];
+    totalPages: number;
+    totalCount: number;
+  }> {
+    await this.init();
+    if (!isValidObjectId(userId)) {
+      return { assignedCount: 0, submittedCount: 0, questions: [], totalPages: 0, totalCount: 0 };
+    }
+    const oid = new ObjectId(userId);
+
+    // A moderator "completes" a question when it is closed or passed.
+    const completedOr = [{ closedAt: { $ne: null } }, { passedAt: { $ne: null } }];
+    const range =
+      startDate && endDate ? { $gte: startDate, $lte: endDate } : null;
+
+    // Date-window clauses (ANDed into a match) depending on the selected filter type.
+    const dateClauses = (): Record<string, unknown>[] => {
+      if (!range) return [];
+      if (dateFilterType === 'assigned') return [{ moderatorAssignedAt: range }];
+      if (dateFilterType === 'completed') {
+        return [{ $or: [{ closedAt: range }, { passedAt: range }] }];
+      }
+      // 'both' — assigned OR completed within the range.
+      return [
+        {
+          $or: [
+            { moderatorAssignedAt: range },
+            { closedAt: range },
+            { passedAt: range },
+          ],
+        },
+      ];
+    };
+
+    const baseMatch: Record<string, unknown> = { moderatorId: oid };
+    if (search && search.trim()) {
+      baseMatch.question = {
+        $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+        $options: 'i',
+      };
+    }
+    const baseDate = dateClauses();
+    if (baseDate.length) baseMatch.$and = baseDate;
+
+    const assignedCountMatch: Record<string, unknown> = { moderatorId: oid };
+    const assignedDate = dateClauses();
+    if (assignedDate.length) assignedCountMatch.$and = assignedDate;
+
+    // Completed (closed/passed) count — completion $or plus any date window, ANDed
+    // together so the two $or groups don't collide at the top level.
+    const submittedCountMatch: Record<string, unknown> = {
+      moderatorId: oid,
+      $and: [{ $or: completedOr }, ...dateClauses()],
+    };
+
+    const safePage = Math.max(1, Math.floor(page) || 1);
+    const safeLimit = Math.min(Math.max(1, Math.floor(limit) || 11), 100);
+
+    const [assignedCount, submittedCount, totalCount, questions] = await Promise.all([
+      this.QuestionCollection.countDocuments(assignedCountMatch as any),
+      this.QuestionCollection.countDocuments(submittedCountMatch as any),
+      this.QuestionCollection.countDocuments(baseMatch as any),
+      this.QuestionCollection.find(baseMatch as any, {
+        projection: {
+          _id: 1, question: 1, status: 1, source: 1, priority: 1, createdAt: 1,
+          moderatorAssignedAt: 1, closedAt: 1, passedAt: 1,
+          'details.state': 1, 'details.crop': 1,
+        },
+      })
+        .sort({ moderatorAssignedAt: -1, createdAt: -1 } as any)
+        .skip((safePage - 1) * safeLimit)
+        .limit(safeLimit)
+        .toArray(),
+    ]);
+
+    return {
+      assignedCount,
+      submittedCount,
+      questions: questions.map(q => ({
+        ...q,
+        _id: q._id?.toString(),
+        // Surface the computed completion time so the client can show a "done" marker.
+        moderatorCompletedAt: (q as any).closedAt ?? (q as any).passedAt ?? null,
+      })),
+      totalCount,
+      totalPages: Math.max(1, Math.ceil(totalCount / safeLimit)),
+    };
+  }
+
+  /** Gate-keeper-style dashboard for a single PAE (the answering flow). PAE assignment
+   *  lives in the submission `queue`; "submitted" means the PAE authored an answer in
+   *  the submission `history`. Returns assigned + submitted counts and a paginated list
+   *  of the PAE's questions, each flagged `submitted` (true) or pending (false). */
+  async getPaeAnswerDashboard(
+    userId: string,
+    page: number,
+    limit: number,
+    search?: string,
+    startDate?: Date,
+    endDate?: Date,
+  ): Promise<{
+    assignedCount: number;
+    submittedCount: number;
+    feedbackAssigned: number;
+    feedbackPending: number;
+    feedbackCompleted: number;
+    feedbackCompletedQuestions: any[];
+    questions: any[];
+    totalPages: number;
+    totalCount: number;
+  }> {
+    await this.init();
+    if (!isValidObjectId(userId)) {
+      return {
+        assignedCount: 0,
+        submittedCount: 0,
+        feedbackAssigned: 0,
+        feedbackPending: 0,
+        feedbackCompleted: 0,
+        feedbackCompletedQuestions: [],
+        questions: [],
+        totalPages: 0,
+        totalCount: 0,
+      };
+    }
+    const paeOid = new ObjectId(userId);
+    const safePage = Math.max(1, Math.floor(page) || 1);
+    const safeLimit = Math.min(Math.max(1, Math.floor(limit) || 11), 100);
+
+    // Base pipeline: submissions this PAE is involved in, joined to their question,
+    // with a `paeAnswered` flag (they authored a history entry carrying an answer).
+    const baseStages: any[] = [
+      { $match: { $or: [{ queue: paeOid }, { 'history.updatedBy': paeOid }] } },
+      {
+        $addFields: {
+          paeAnswered: {
+            $gt: [
+              {
+                $size: {
+                  $filter: {
+                    input: { $ifNull: ['$history', []] },
+                    as: 'h',
+                    cond: {
+                      $and: [
+                        { $eq: ['$$h.updatedBy', paeOid] },
+                        { $ne: [{ $ifNull: ['$$h.answer', null] }, null] },
+                        { $ne: [{ $ifNull: ['$$h.answer', ''] }, ''] },
+                      ],
+                    },
+                  },
+                },
+              },
+              0,
+            ],
+          },
+          inQueue: { $in: [paeOid, { $ifNull: ['$queue', []] }] },
+        },
+      },
+      // Keep only questions the PAE answered OR is still assigned (in queue).
+      { $match: { $or: [{ paeAnswered: true }, { inQueue: true }] } },
+      { $lookup: { from: 'questions', localField: 'questionId', foreignField: '_id', as: 'q' } },
+      { $addFields: { q: { $arrayElemAt: ['$q', 0] } } },
+      { $match: { q: { $ne: null } } },
+    ];
+
+    if (startDate && endDate) {
+      baseStages.push({ $match: { 'q.createdAt': { $gte: startDate, $lte: endDate } } });
+    }
+
+    const searchStages: any[] =
+      search && search.trim()
+        ? [
+            {
+              $match: {
+                'q.question': {
+                  $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+                  $options: 'i',
+                },
+              },
+            },
+          ]
+        : [];
+
+    const facet = (
+      await this.QuestionSubmissionCollection.aggregate([
+        ...baseStages,
+        {
+          $facet: {
+            assignedCount: [...searchStages, { $count: 'n' }],
+            submittedCount: [{ $match: { paeAnswered: true } }, ...searchStages, { $count: 'n' }],
+            questions: [
+              ...searchStages,
+              { $sort: { 'q.createdAt': -1 } },
+              { $skip: (safePage - 1) * safeLimit },
+              { $limit: safeLimit },
+              {
+                $project: {
+                  _id: '$q._id',
+                  question: '$q.question',
+                  status: '$q.status',
+                  source: '$q.source',
+                  createdAt: '$q.createdAt',
+                  submitted: '$paeAnswered',
+                  'details.state': '$q.details.state',
+                  'details.crop': '$q.details.crop',
+                },
+              },
+            ],
+          },
+        },
+      ]).toArray()
+    )[0] ?? {};
+
+    const assignedCount = facet.assignedCount?.[0]?.n ?? 0;
+    const submittedCount = facet.submittedCount?.[0]?.n ?? 0;
+    const questions = (facet.questions ?? []).map((q: any) => ({
+      ...q,
+      _id: q._id?.toString(),
+    }));
+
+    // Feedback / validation counts.
+    // Pending = the questions currently in the PAE's paeValidationAssigned array — the
+    // same source the validation list uses (completed ones are pulled from it).
+    const userDoc = await this.UsersCollection.findOne(
+      { _id: paeOid },
+      { projection: { paeValidationAssigned: 1 } },
+    );
+    const feedbackPending = Array.isArray((userDoc as any)?.paeValidationAssigned)
+      ? (userDoc as any).paeValidationAssigned.length
+      : 0;
+
+    // Completed = questions whose submission validation was done by this PAE (submission
+    // paeValidation.paeId = this PAE) and whose question-level paeValidation is 'completed'
+    // (reliably set on approve/feedback). Returns both the count and the question list.
+    const fbFacet = (
+      await this.QuestionSubmissionCollection.aggregate([
+        { $match: { 'paeValidation.paeId': { $in: [paeOid, userId] } } },
+        { $lookup: { from: 'questions', localField: 'questionId', foreignField: '_id', as: 'q' } },
+        { $addFields: { q: { $arrayElemAt: ['$q', 0] } } },
+        { $match: { 'q.paeValidation': 'completed' } },
+        {
+          $facet: {
+            count: [{ $count: 'n' }],
+            list: [
+              { $sort: { 'q.updatedAt': -1 } },
+              { $limit: 50 },
+              {
+                $project: {
+                  _id: '$q._id',
+                  question: '$q.question',
+                  status: '$q.status',
+                  source: '$q.source',
+                  createdAt: '$q.createdAt',
+                  'details.state': '$q.details.state',
+                  'details.crop': '$q.details.crop',
+                },
+              },
+            ],
+          },
+        },
+      ]).toArray()
+    )[0] ?? {};
+    const feedbackCompleted = fbFacet.count?.[0]?.n ?? 0;
+    const feedbackCompletedQuestions = (fbFacet.list ?? []).map((q: any) => ({
+      ...q,
+      _id: q._id?.toString(),
+    }));
+    const feedbackAssigned = feedbackPending + feedbackCompleted;
+
+    return {
+      assignedCount,
+      submittedCount,
+      feedbackAssigned,
+      feedbackPending,
+      feedbackCompleted,
+      feedbackCompletedQuestions,
+      questions,
+      totalCount: assignedCount,
+      totalPages: Math.max(1, Math.ceil(assignedCount / safeLimit)),
     };
   }
 
@@ -8920,6 +9658,78 @@ export class QuestionRepository implements IQuestionRepository {
     return { count, items };
   }
 
+  /**
+   * Per-level counts for the "Questions Allocated" section. Reuses the same allocated
+   * filter as getQueueQuestionSection('allocated', ...) — open/delayed, auto-allocate,
+   * a non-empty queue, and a fresh (unacted) last history entry — then groups by the
+   * currently-allocated expert's level = max(1, history.length - 1). Totals therefore
+   * match the section's own count.
+   */
+  async getAllocatedLevelCounts(
+    sources: string[] = ['AJRASAKHA', 'WHATSAPP'],
+    requirePaeReviewNotDone: boolean = false,
+    isTrainingUser?: boolean,
+    isAdmin?: boolean,
+  ): Promise<{ level: number; count: number }[]> {
+    await this.init();
+
+    const paeScope = requirePaeReviewNotDone ? { pae_review: { $ne: true } } : {};
+    const allocatedMatch = {
+      source: { $in: sources },
+      isAutoAllocate: { $eq: true },
+      status: { $in: ['open', 'delayed'] },
+      ...paeScope,
+    };
+
+    const rows = await this.QuestionCollection.aggregate<{ level: number; count: number }>([
+      { $match: allocatedMatch },
+      ...(!isAdmin
+        ? [
+            {
+              $match: isTrainingUser
+                ? { isTrainingQuestion: true }
+                : { isTrainingQuestion: { $ne: true } },
+            },
+          ]
+        : []),
+      {
+        $lookup: {
+          from: 'question_submissions',
+          localField: '_id',
+          foreignField: 'questionId',
+          as: 'sub',
+        },
+      },
+      { $addFields: { sub: { $arrayElemAt: ['$sub', 0] } } },
+      { $match: { 'sub.queue.0': { $exists: true } } },
+      { $addFields: { lastHistory: { $arrayElemAt: [{ $ifNull: ['$sub.history', []] }, -1] } } },
+      {
+        $match: {
+          'lastHistory.answer': { $in: [null] },
+          'lastHistory.approvedAnswer': { $in: [null] },
+          'lastHistory.modifiedAnswer': { $in: [null] },
+          'lastHistory.rejectedAnswer': { $in: [null] },
+        },
+      },
+      {
+        $addFields: {
+          // Author=0, Level 1=reviewer 1 … so the current expert's level is history.length-1.
+          level: {
+            $max: [
+              0,
+              { $subtract: [{ $size: { $ifNull: ['$sub.history', []] } }, 1] },
+            ],
+          },
+        },
+      },
+      { $group: { _id: '$level', count: { $sum: 1 } } },
+      { $project: { _id: 0, level: '$_id', count: 1 } },
+      { $sort: { level: 1 } },
+    ]).toArray();
+
+    return rows;
+  }
+
   /** Per-status counts for the "Questions Received" section.
    *  Uses the same receivedMatch as getQueueQuestionSection so the totals are
    *  always in sync. Returns an array sorted by count descending. */
@@ -9075,14 +9885,26 @@ export class QuestionRepository implements IQuestionRepository {
   /** Find all questions with paeValidation status of 'pending' that are ready for
    *  PAE expert validation. Questions are sorted by createdAt in ascending order
    *  (oldest first).
+   *
+   *  Uses a lean projection to only retrieve fields needed by the PAE assignment
+   *  algorithm (domain/state matching via isQuestionMatchForPaeExpert).
    */
   async findQuestionsPendingPaeValidation(
     session?: ClientSession,
   ): Promise<IQuestion[]> {
     await this.init();
+
+    // Lean projection: only fields needed for domain/state matching
+    // isQuestionMatchForPaeExpert needs: details.domain, details.state, _id
+    const leanProjection = {
+      _id: 1,
+      'details.domain': 1,
+      'details.state': 1,
+    };
+
     return this.QuestionCollection.find(
-      { paeValidation: 'pending',autoAllocatePaeValidationExpert:true },
-      { session },
+      { paeValidation: 'pending', autoAllocatePaeValidationExpert: true },
+      { session, projection: leanProjection },
     )
       .sort({ createdAt: 1 })
       .toArray();
@@ -9404,23 +10226,879 @@ export class QuestionRepository implements IQuestionRepository {
       filter.autoAllocatePaeValidationExpert = true;
     }
 
+    // INCLUSION projection: retrieve ONLY the fields actually consumed by submissionToQueueItem()
+    // and the PAE queue service logic. This dramatically reduces memory usage compared to the
+    // previous exclusion projection which still loaded unnecessary large fields like metrics,
+    // feedbacks, authors_history, etc.
+    //
+    // Fields required by submissionToQueueItem(q):
+    //   _id, question, status, source, isTrainingQuestion, priority, createdAt,
+    //   details.state, details.district, details.crop
+    // Additional fields needed by PaeValidationService.getPaeValidationQueueDetails():
+    //   autoAllocatePaeValidationExpert
+    const leanProjection = {
+      _id: 1,
+      question: 1,
+      status: 1,
+      source: 1,
+      isTrainingQuestion: 1,
+      priority: 1,
+      createdAt: 1,
+      'details.state': 1,
+      'details.district': 1,
+      'details.crop': 1,
+      autoAllocatePaeValidationExpert: 1,
+    };
+
     return this.QuestionCollection.find(filter as any, {
-      // Exclude the heavy per-document fields — above all the `embedding` vector.
-      // This query is unbounded (every closed question pending PAE validation), so
-      // loading full docs (thousands, each with an embedding array) OOM-crashes the
-      // Cloud Run instance → 503. The PAE queue only needs lightweight fields
-      // (question/details/status), so drop the big ones.
-      projection: {
-        embedding: 0,
-        text: 0,
-        aiInitialAnswer: 0,
-        aiApprovedSources: 0,
-        aiApprovedAnswer: 0,
-        popContext: 0,
-        referenceQuestionDetails: 0,
-      },
+      projection: leanProjection,
     } as any)
       .sort({ createdAt: 1 })
       .toArray();
+  }
+
+  /**
+   * Get paginated PAE validation queue data with TRUE server-side pagination.
+   * 
+   * Strategy:
+   * 1. First get assigned question IDs from submissions (small query)
+   * 2. Then use MongoDB $facet aggregation to:
+   *    - Categorize questions into sections (waitingAuto, waitingManual, assigned)
+   *    - Count per section
+   *    - Paginate per section
+   * 
+   * This fetches ONLY the needed documents from MongoDB, not all ~40k questions.
+   */
+  async getPaeValidationQueuePaginated(params: {
+    page?: number;
+    limit?: number;
+    section?: 'waitingAuto' | 'waitingManual' | 'assigned';
+  }): Promise<{
+    waitingAuto: { count: number; totalPages: number; items: IQuestion[] };
+    waitingManual: { count: number; totalPages: number; items: IQuestion[] };
+    assigned: { count: number; totalPages: number; items: IQuestion[] };
+  }> {
+    await this.init();
+
+    const page = Math.max(1, params.page ?? 1);
+    const limit = Math.min(Math.max(1, params.limit ?? 50), 100);
+    const skip = (page - 1) * limit;
+
+    // Step 1: Get assigned question IDs from submissions (lightweight query - just IDs)
+    // This is necessary because "assigned" status comes from question_submissions collection
+    const assignedIds = await this.getAssignedPaeValidationQuestionIds();
+    console.log("Assigned ids@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@ ",assignedIds)
+    console.log("Assigned ids@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@ length ",assignedIds.length)
+    // Step 2: Build the base filter for questions with open PAE validation
+    const baseFilter: Record<string, unknown> = {
+      status: { $in: ['closed', 'dynamic_closed', 'duplicate_closed'] },
+      paeValidation: { $ne: 'completed' },
+    };
+
+    // Lean projection - only fields needed for queue display
+    const leanProjection = {
+      _id: 1,
+      question: 1,
+      status: 1,
+      source: 1,
+      isTrainingQuestion: 1,
+      priority: 1,
+      createdAt: 1,
+      'details.state': 1,
+      'details.district': 1,
+      'details.crop': 1,
+      autoAllocatePaeValidationExpert: 1,
+    };
+
+    // Step 3: Use $facet for server-side categorization and pagination
+    // This runs ONE query but handles all 3 sections efficiently
+    const pipeline: object[] = [
+      { $match: baseFilter },
+      {
+        $facet: {
+          // waitingAuto: questions with autoAllocatePaeValidationExpert = true
+          waitingAuto: [
+            { $match: { autoAllocatePaeValidationExpert: true, paeValidation:"pending" } },
+            { $count: 'total' },
+          ],
+          waitingAutoItems: [
+            { $match: { autoAllocatePaeValidationExpert: true, paeValidation:"pending" } },
+            { $sort: { createdAt: 1 } },
+            { $skip: skip },
+            { $limit: limit },
+            { $project: leanProjection },
+          ],
+          // waitingManual: questions WITHOUT auto allocation (false, undefined, or missing)
+          waitingManual: [
+            { $match: { autoAllocatePaeValidationExpert: { $ne: true }, paeValidation: "pending" } },
+            { $count: 'total' },
+          ],
+          waitingManualItems: [
+            { $match: { autoAllocatePaeValidationExpert: { $ne: true }, paeValidation: "pending" } },
+            { $sort: { createdAt: 1 } },
+            { $skip: skip },
+            { $limit: limit },
+            { $project: leanProjection },
+          ],
+          // assigned: questions that have an active PAE validation review
+          assigned: [
+            { $match: { _id: { $in: assignedIds } } },
+            { $count: 'total' },
+          ],
+          assignedItems: [
+            { $match: { _id: { $in: assignedIds } } },
+            { $sort: { createdAt: 1 } },
+            { $skip: skip },
+            { $limit: limit },
+            { $project: leanProjection },
+          ],
+        },
+      },
+    ];
+
+    console.log(`[PAE REPO] Executing paginated aggregation for page ${page}, limit ${limit}`);
+
+    const [result] = await this.QuestionCollection.aggregate(pipeline as any, {
+      allowDiskUse: true,
+      // Note: Let MongoDB query planner choose the best index automatically
+    }).toArray();
+
+    // Extract and format results
+    const waitingAutoCount = result?.waitingAuto?.[0]?.total ?? 0;
+    const waitingManualCount = result?.waitingManual?.[0]?.total ?? 0;
+    const assignedCount = result?.assigned?.[0]?.total ?? 0;
+
+    return {
+      waitingAuto: {
+        count: waitingAutoCount,
+        totalPages: Math.ceil(waitingAutoCount / limit),
+        items: result?.waitingAutoItems ?? [],
+      },
+      waitingManual: {
+        count: waitingManualCount,
+        totalPages: Math.ceil(waitingManualCount / limit),
+        items: result?.waitingManualItems ?? [],
+      },
+      assigned: {
+        count: assignedCount,
+        totalPages: Math.ceil(assignedCount / limit),
+        items: result?.assignedItems ?? [],
+      },
+    };
+  }
+
+  /**
+   * Helper: Get IDs of questions with active PAE validation reviews
+   * This is a lightweight query - only returns _id field
+   * Uses paeValidation array with paeFinishedAt = null (matching findOpenPaeValidationReviews logic)
+   */
+  private async getAssignedPaeValidationQuestionIds(): Promise<ObjectId[]> {
+    await this.init();
+    
+    const submissions = await this.QuestionSubmissionCollection.aggregate([
+      { $match: { paeValidation: { $elemMatch: { paeFinishedAt: null } } } },
+      { $project: { questionId: 1 } },
+    ]).toArray();
+    return submissions
+      .map((s) => s.questionId)
+      .filter((id): id is ObjectId => id != null);
+  }
+
+  /**
+   * Get count of available PAE experts
+   */
+  async getAvailablePaeExpertsCount(): Promise<number> {
+    await this.init();
+
+    return this.UsersCollection.countDocuments({
+      role: 'pae_expert',
+      isPaused: false,
+      $expr: {
+        $lt: [{ $size: { $ifNull: ['$assignedValidationQuestions', []] } }, 3],
+      },
+    });
+  }
+
+  /**
+   * Update only the normalised_crop field of a question using MongoDB dot notation.
+   * This avoids replacing the entire details object.
+   */
+  async updateNormalisedCrop(
+    questionId: string,
+    normalisedCrop: string,
+  ): Promise<{ modifiedCount: number }> {
+    await this.init();
+
+    const result = await this.QuestionCollection.updateOne(
+      { _id: new ObjectId(questionId) },
+      { $set: { 'details.normalised_crop': normalisedCrop, updatedAt: new Date() } },
+    );
+
+    return { modifiedCount: result.modifiedCount };
+  }
+
+  /**
+   * Find questions where details.normalised_crop matches a given crop name (case-insensitive).
+   */
+  async findQuestionsByNormalisedCrop(
+    cropName: string,
+    options?: { page?: number; limit?: number; search?: string },
+  ): Promise<{
+    questions: IQuestion[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  }> {
+    await this.init();
+
+    const escapeRegex = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const cropRegex = new RegExp(`^\\s*${escapeRegex(cropName.trim())}\\s*$`, 'i');
+
+    const filter: any = { 'details.normalised_crop': cropRegex };
+
+    if (options?.search && options.search.trim()) {
+      const searchRegex = new RegExp(escapeRegex(options.search.trim()), 'i');
+      filter.$or = [
+        { question: searchRegex },
+        { 'details.crop': searchRegex },
+        { 'details.state': searchRegex },
+        { 'details.district': searchRegex },
+      ];
+    }
+
+    const page = Math.max(1, Number(options?.page) || 1);
+    const limit = Math.max(1, Math.min(100, Number(options?.limit) || 10));
+    const skip = (page - 1) * limit;
+
+    const [total, questions] = await Promise.all([
+      this.QuestionCollection.countDocuments(filter),
+      this.QuestionCollection.find(
+        filter,
+        {
+          projection: {
+            _id: 1,
+            question: 1,
+            'details.crop': 1,
+            'details.normalised_crop': 1,
+            'details.state': 1,
+            'details.district': 1,
+            status: 1,
+            createdAt: 1,
+          },
+        },
+      )
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .toArray(),
+    ]);
+
+    return {
+      questions: questions.map((q) => ({
+        ...q,
+        _id: q._id ? q._id.toString() : String(q._id),
+      })) as unknown as IQuestion[],
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    };
+  }
+
+  async countQuestionsByNormalisedCrop(cropName: string): Promise<number> {
+    await this.init();
+    const escapeRegex = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`^\\s*${escapeRegex(cropName.trim())}\\s*$`, 'i');
+    return this.QuestionCollection.countDocuments({ 'details.normalised_crop': regex });
+  }
+
+  async reassignAllQuestionsByNormalisedCrop(
+    fromCropName: string,
+    toCropName: string,
+  ): Promise<{ modifiedCount: number }> {
+    await this.init();
+    const escapeRegex = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`^\\s*${escapeRegex(fromCropName.trim())}\\s*$`, 'i');
+
+    const result = await this.QuestionCollection.updateMany(
+      { 'details.normalised_crop': regex },
+      { $set: { 'details.normalised_crop': toCropName, updatedAt: new Date() } },
+    );
+
+    return { modifiedCount: result.modifiedCount };
+  }
+
+  /**
+   * Bulk update details.normalised_crop for multiple questions by their IDs.
+   */
+  async updateQuestionsNormalisedCrop(
+    questionIds: string[],
+    normalisedCrop: string,
+  ): Promise<{ modifiedCount: number }> {
+    await this.init();
+
+    if (!questionIds || questionIds.length === 0) {
+      return { modifiedCount: 0 };
+    }
+
+    const objectIds = questionIds.map(id => new ObjectId(id));
+    const result = await this.QuestionCollection.updateMany(
+      { _id: { $in: objectIds } },
+      { $set: { 'details.normalised_crop': normalisedCrop, updatedAt: new Date() } },
+    );
+
+    return { modifiedCount: result.modifiedCount };
+  }
+
+  async getUserActivityMetrics(
+    userId: string,
+    startDate: Date,
+    endDate: Date,
+    activeSessions?: Array<{ start: number; end: number }>,
+  ): Promise<IUserActivityMetrics> {
+    await this.init();
+    const userObjectId = new ObjectId(userId);
+
+    interface TimeInterval {
+      start: number;
+      end: number;
+    }
+
+    const getActiveOverlapIntervals = (
+      startAt: Date | null | undefined,
+      endAt: Date | null | undefined,
+    ): TimeInterval[] => {
+      if (!startAt || !endAt) return [];
+      const taskStart = startAt.getTime();
+      const taskEnd = endAt.getTime();
+      if (taskEnd <= taskStart) return [];
+
+      const intervals: TimeInterval[] = [];
+
+      if (activeSessions && activeSessions.length > 0) {
+        // Intersect task duration with user's active check-in sessions
+        // Excludes overnight, off-shift, and idle pre-shift hours
+        for (const s of activeSessions) {
+          const overlapStart = Math.max(taskStart, s.start);
+          const overlapEnd = Math.min(taskEnd, s.end);
+          if (overlapEnd > overlapStart) {
+            intervals.push({ start: overlapStart, end: overlapEnd });
+          }
+        }
+      } else {
+        // If no active session data is present, clamp to the report query window [startDate, endDate]
+        const overlapStart = Math.max(taskStart, startDate.getTime());
+        const overlapEnd = Math.min(taskEnd, endDate.getTime());
+        if (overlapEnd > overlapStart) {
+          intervals.push({ start: overlapStart, end: overlapEnd });
+        }
+      }
+
+      return intervals;
+    };
+
+    const mergeIntervals = (intervals: TimeInterval[]): TimeInterval[] => {
+      if (intervals.length === 0) return [];
+      if (intervals.length === 1) return [{ ...intervals[0] }];
+
+      const sorted = [...intervals].sort((a, b) => a.start - b.start);
+      const merged: TimeInterval[] = [{ ...sorted[0] }];
+
+      for (let i = 1; i < sorted.length; i++) {
+        const prev = merged[merged.length - 1];
+        const curr = sorted[i];
+
+        if (curr.start <= prev.end) {
+          prev.end = Math.max(prev.end, curr.end);
+        } else {
+          merged.push({ ...curr });
+        }
+      }
+
+      return merged;
+    };
+
+    const subtractIntervals = (
+      base: TimeInterval[],
+      toRemove: TimeInterval[],
+    ): TimeInterval[] => {
+      if (base.length === 0) return [];
+      if (toRemove.length === 0) return mergeIntervals(base);
+
+      const mergedBase = mergeIntervals(base);
+      const mergedRemove = mergeIntervals(toRemove);
+
+      let currentPieces = [...mergedBase];
+
+      for (const r of mergedRemove) {
+        const nextPieces: TimeInterval[] = [];
+        for (const piece of currentPieces) {
+          if (r.end <= piece.start || r.start >= piece.end) {
+            nextPieces.push(piece);
+          } else {
+            if (r.start > piece.start) {
+              nextPieces.push({ start: piece.start, end: Math.min(piece.end, r.start) });
+            }
+            if (r.end < piece.end) {
+              nextPieces.push({ start: Math.max(piece.start, r.end), end: piece.end });
+            }
+          }
+        }
+        currentPieces = nextPieces;
+      }
+
+      return currentPieces;
+    };
+
+    const sumIntervals = (intervals: TimeInterval[]): number => {
+      return intervals.reduce((total, interval) => total + (interval.end - interval.start), 0);
+    };
+
+    const mergeAndSumIntervals = (intervals: TimeInterval[]): number => {
+      return sumIntervals(mergeIntervals(intervals));
+    };
+
+    let authoredCount = 0;
+    const authoringIntervals: TimeInterval[] = [];
+    let reviewedCount = 0;
+    const reviewingIntervals: TimeInterval[] = [];
+    const revCounts: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let gdbPushedCount = 0;
+
+    // 1. Authoring: find submissions where author (history[0]) is this user and created within range
+    const authoredSubmissions = await this.QuestionSubmissionCollection.find({
+      'history.0.updatedBy': userObjectId,
+      'history.0.createdAt': { $gte: startDate, $lte: endDate },
+    }).toArray();
+
+    if (authoredSubmissions.length > 0) {
+      const qIds = authoredSubmissions
+        .map((s) => s.questionId)
+        .filter((id): id is ObjectId => id != null);
+
+      const questions =
+        qIds.length > 0
+          ? await this.QuestionCollection.find({ _id: { $in: qIds } }).toArray()
+          : [];
+
+      const qMap = new Map<string, IQuestion>();
+      for (const q of questions) {
+        if (q._id) qMap.set(q._id.toString(), q);
+      }
+
+      for (const sub of authoredSubmissions) {
+        const history = (sub as any).history || [];
+        if (history.length > 0 && history[0].updatedBy?.toString() === userId) {
+          const authorCompletedAt = new Date(history[0].createdAt);
+          authoredCount++;
+
+          const question = sub.questionId
+            ? qMap.get(sub.questionId.toString())
+            : undefined;
+          const allocStart = question?.firstAllocationAt
+            ? new Date(question.firstAllocationAt)
+            : authorCompletedAt;
+          authoringIntervals.push(...getActiveOverlapIntervals(allocStart, authorCompletedAt));
+
+          if (
+            question &&
+            (question.status === 'closed' ||
+              question.closedAt ||
+              (question as any).isClosed)
+          ) {
+            gdbPushedCount++;
+          }
+        }
+      }
+    }
+
+    // 2. Reviewing: find submissions where user acted as reviewer with a reviewId
+    const reviewingSubmissions = await this.QuestionSubmissionCollection.find({
+      history: {
+        $elemMatch: {
+          updatedBy: userObjectId,
+          reviewId: { $ne: null },
+        },
+      },
+    }).toArray();
+
+    if (reviewingSubmissions.length > 0) {
+      const reviewIds: ObjectId[] = [];
+      for (const sub of reviewingSubmissions) {
+        const history = (sub as any).history || [];
+        for (let i = 1; i < history.length; i++) {
+          const h = history[i];
+          if (h.updatedBy?.toString() === userId && h.reviewId) {
+            const rId =
+              typeof h.reviewId === 'string'
+                ? new ObjectId(h.reviewId)
+                : h.reviewId;
+            reviewIds.push(rId);
+          }
+        }
+      }
+
+      if (reviewIds.length > 0) {
+        const reviews = await this.ReviewCollection.find({
+          _id: { $in: reviewIds },
+          createdAt: { $gte: startDate, $lte: endDate },
+        }).toArray();
+
+        const reviewMap = new Map<string, IReview>();
+        for (const r of reviews) {
+          if (r._id) reviewMap.set(r._id.toString(), r);
+        }
+
+        for (const sub of reviewingSubmissions) {
+          const history = (sub as any).history || [];
+          for (let i = 1; i < history.length; i++) {
+            const h = history[i];
+            if (h.updatedBy?.toString() === userId && h.reviewId) {
+              const rIdStr = h.reviewId.toString();
+              const review = reviewMap.get(rIdStr);
+              if (!review || !review.createdAt) continue;
+
+              const reviewCompletedAt = new Date(review.createdAt);
+              reviewedCount++;
+              if (i >= 1 && i <= 9) {
+                revCounts[i]++;
+              }
+
+              const assignedAt = new Date(h.createdAt);
+              reviewingIntervals.push(...getActiveOverlapIntervals(assignedAt, reviewCompletedAt));
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Moderating: questions completed in date range
+    let moderatedCount = 0;
+    const moderatingIntervals: TimeInterval[] = [];
+
+    const moderatedQuestions = await this.QuestionCollection.find({
+      moderatorId: userObjectId,
+      moderatorAssignedAt: { $ne: null },
+      $or: [
+        { closedAt: { $gte: startDate, $lte: endDate } },
+        { passedAt: { $gte: startDate, $lte: endDate } },
+        {
+          status: { $in: ['closed', 'pass'] },
+          updatedAt: { $gte: startDate, $lte: endDate },
+        },
+      ],
+    }).toArray();
+
+    for (const q of moderatedQuestions) {
+      const endAt = q.closedAt
+        ? new Date(q.closedAt)
+        : q.passedAt
+          ? new Date(q.passedAt)
+          : q.updatedAt
+            ? new Date(q.updatedAt)
+            : null;
+      if (endAt && endAt >= startDate && endAt <= endDate) {
+        moderatedCount++;
+        const startAt = new Date(q.moderatorAssignedAt!);
+        moderatingIntervals.push(...getActiveOverlapIntervals(startAt, endAt));
+      }
+    }
+
+    // 4. Auditing: questions finished in date range
+    let auditedCount = 0;
+    const auditingIntervals: TimeInterval[] = [];
+
+    const auditedQuestions = await this.QuestionCollection.find({
+      auditorId: userObjectId,
+      auditorFinishedAt: { $gte: startDate, $lte: endDate },
+    }).toArray();
+
+    for (const q of auditedQuestions) {
+      const endAt = new Date((q as any).auditorFinishedAt);
+      auditedCount++;
+      const startAt = (q as any).auditorAssignedAt
+        ? new Date((q as any).auditorAssignedAt)
+        : null;
+      if (startAt) {
+        auditingIntervals.push(...getActiveOverlapIntervals(startAt, endAt));
+      }
+    }
+
+    // 5. Gatekeeping: questions finished in date range
+    let gatekeepedCount = 0;
+    const gatekeepingIntervals: TimeInterval[] = [];
+
+    const gatekeepedQuestions = await this.QuestionCollection.find({
+      gateKeeperId: userObjectId,
+      gateKeeperFinishedAt: { $gte: startDate, $lte: endDate },
+    }).toArray();
+
+    for (const q of gatekeepedQuestions) {
+      const endAt = new Date((q as any).gateKeeperFinishedAt);
+      gatekeepedCount++;
+      const startAt = (q as any).gateKeeperAssignedAt
+        ? new Date((q as any).gateKeeperAssignedAt)
+        : null;
+      if (startAt) {
+        gatekeepingIntervals.push(...getActiveOverlapIntervals(startAt, endAt));
+      }
+    }
+
+    // 6. Rerouting: reroute entries where the moderator (reroutedBy) performed the reroute in date range
+    let reroutedCount = 0;
+    const reroutingIntervals: TimeInterval[] = [];
+
+    const rerouteDocs = await this.ReRouteCollection.find({
+      reroutes: {
+        $elemMatch: {
+          reroutedBy: { $in: [userObjectId, userId] },
+          reroutedAt: { $gte: startDate, $lte: endDate },
+        },
+      },
+    }).toArray();
+
+    const rerouteQuestionIds = rerouteDocs
+      .map((d: any) => d.questionId)
+      .filter((id: any) => id && ObjectId.isValid(id))
+      .map((id: any) => (id instanceof ObjectId ? id : new ObjectId(id)));
+
+    const rerouteQuestions = rerouteQuestionIds.length > 0
+      ? await this.QuestionCollection.find({ _id: { $in: rerouteQuestionIds } }).toArray()
+      : [];
+    const rerouteQuestionMap = new Map(rerouteQuestions.map((q: any) => [q._id.toString(), q]));
+
+    for (const doc of rerouteDocs) {
+      const reroutes: any[] = (doc as any).reroutes || [];
+      const q = doc.questionId ? rerouteQuestionMap.get(doc.questionId.toString()) : null;
+
+      for (const r of reroutes) {
+        const reroutedBy = typeof r.reroutedBy === 'string' ? r.reroutedBy : r.reroutedBy?.toString();
+        const reroutedAt = r.reroutedAt ? new Date(r.reroutedAt) : null;
+        if (reroutedBy === userId && reroutedAt && reroutedAt >= startDate && reroutedAt <= endDate) {
+          reroutedCount++;
+
+          // Moderator handling duration: from when the moderator was assigned to when they rerouted
+          const assignedAt = q?.moderatorAssignedAt ? new Date(q.moderatorAssignedAt) : null;
+          const startAt = assignedAt && assignedAt <= reroutedAt
+            ? assignedAt
+            : doc.createdAt
+              ? new Date(doc.createdAt)
+              : reroutedAt;
+
+          if (startAt && reroutedAt && reroutedAt > startAt) {
+            reroutingIntervals.push(...getActiveOverlapIntervals(startAt, reroutedAt));
+          }
+        }
+      }
+    }
+
+    // 7. Expert Rerouting: reroute entries where the expert (reroutedTo) completed a rerouted question review in date range
+    let expertReroutedCount = 0;
+    const expertReroutingIntervals: TimeInterval[] = [];
+
+    const expertRerouteDocs = await this.ReRouteCollection.find({
+      reroutes: {
+        $elemMatch: {
+          reroutedTo: { $in: [userObjectId, userId] },
+          status: { $ne: 'pending' },
+          updatedAt: { $gte: startDate, $lte: endDate },
+        },
+      },
+    }).toArray();
+
+    for (const doc of expertRerouteDocs) {
+      const reroutes: any[] = (doc as any).reroutes || [];
+      for (const r of reroutes) {
+        const reroutedTo = typeof r.reroutedTo === 'string' ? r.reroutedTo : r.reroutedTo?.toString();
+        if (reroutedTo !== userId) continue;
+
+        const reroutedAt = r.reroutedAt ? new Date(r.reroutedAt) : null;
+        const updatedAt = r.updatedAt ? new Date(r.updatedAt) : null;
+
+        // An expert's review is an action completed by the expert
+        if (r.status !== 'pending' && updatedAt && updatedAt >= startDate && updatedAt <= endDate) {
+          expertReroutedCount++;
+          const startAt = reroutedAt && reroutedAt <= updatedAt ? reroutedAt : updatedAt;
+          const endAt = updatedAt;
+          if (startAt && endAt && endAt > startAt) {
+            expertReroutingIntervals.push(...getActiveOverlapIntervals(startAt, endAt));
+          }
+        }
+      }
+    }
+
+    // 8. Hold Questions: questions placed on hold by this user in date range
+    let heldCount = 0;
+    const holdIntervals: TimeInterval[] = [];
+
+    try {
+      const auditCollection =
+        await this.db.getCollection<any>('auditTrails');
+      const holdAudits = await auditCollection
+        .find({
+          action: 'QUESTION_HOLD',
+          $or: [
+            { 'actor.id': userObjectId },
+            { 'actor.id': userId },
+          ],
+          createdAt: { $gte: startDate, $lte: endDate },
+        })
+        .toArray();
+
+      if (holdAudits.length > 0) {
+        const qIdSet = new Set<string>();
+        for (const a of holdAudits) {
+          const qId = a.context?.questionId?.toString();
+          if (qId && ObjectId.isValid(qId)) {
+            qIdSet.add(qId);
+          }
+        }
+
+        const heldQuestions =
+          qIdSet.size > 0
+            ? await this.QuestionCollection.find({
+                _id: { $in: Array.from(qIdSet).map((id) => new ObjectId(id)) },
+              }).toArray()
+            : [];
+
+        const heldQMap = new Map<string, IQuestion>();
+        for (const q of heldQuestions) {
+          if (q._id) heldQMap.set(q._id.toString(), q);
+        }
+
+        for (const a of holdAudits) {
+          heldCount++;
+          const qIdStr = a.context?.questionId?.toString();
+          const q = qIdStr ? heldQMap.get(qIdStr) : undefined;
+          if (q && a.createdAt) {
+            const assignedAt =
+              q.gateKeeperId?.toString() === userId && q.gateKeeperAssignedAt
+                ? q.gateKeeperAssignedAt
+                : q.moderatorId?.toString() === userId && q.moderatorAssignedAt
+                  ? q.moderatorAssignedAt
+                  : q.auditorId?.toString() === userId && q.auditorAssignedAt
+                    ? q.auditorAssignedAt
+                    : (q.moderatorAssignedAt || q.gateKeeperAssignedAt || q.auditorAssignedAt);
+
+            if (assignedAt) {
+              holdIntervals.push(...getActiveOverlapIntervals(new Date(assignedAt), new Date(a.createdAt)));
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      console.error('[getUserActivityMetrics] Failed to fetch hold metrics:', err?.message);
+    }
+
+    // 1. Clean and merge hold intervals first
+    const cleanHoldIntervals = mergeIntervals(holdIntervals);
+    const totalHoldingMs = sumIntervals(cleanHoldIntervals);
+
+    // 2. Clean and merge primary role intervals, deducting hold intervals so time spent
+    // reviewing a question to place it on hold is not double-counted as completed work
+    const cleanGatekeepingIntervals = subtractIntervals(mergeIntervals(gatekeepingIntervals), cleanHoldIntervals);
+    const cleanAuditingIntervals = subtractIntervals(mergeIntervals(auditingIntervals), cleanHoldIntervals);
+    const cleanModeratingIntervals = subtractIntervals(mergeIntervals(moderatingIntervals), cleanHoldIntervals);
+    const cleanAuthoringIntervals = subtractIntervals(mergeIntervals(authoringIntervals), cleanHoldIntervals);
+
+    // 3. Deduct prior overlapping activities from secondary / reroute intervals so no time is double-counted:
+    // - Moderator Rerouting: deduct moderating and hold intervals
+    const cleanReroutingIntervals = subtractIntervals(mergeIntervals(reroutingIntervals), [
+      ...cleanModeratingIntervals,
+      ...cleanHoldIntervals,
+    ]);
+
+    // - Reviewing: deduct authoring and hold intervals
+    const cleanReviewingIntervals = subtractIntervals(mergeIntervals(reviewingIntervals), [
+      ...cleanAuthoringIntervals,
+      ...cleanHoldIntervals,
+    ]);
+
+    // - Expert Rerouting: deduct authoring, reviewing, and hold intervals
+    const cleanExpertReroutingIntervals = subtractIntervals(mergeIntervals(expertReroutingIntervals), [
+      ...cleanAuthoringIntervals,
+      ...cleanReviewingIntervals,
+      ...cleanHoldIntervals,
+    ]);
+
+    const totalAuthoringMs = sumIntervals(cleanAuthoringIntervals);
+    const totalReviewingMs = sumIntervals(cleanReviewingIntervals);
+    const totalModeratingMs = sumIntervals(cleanModeratingIntervals);
+    const totalAuditingMs = sumIntervals(cleanAuditingIntervals);
+    const totalGatekeepingMs = sumIntervals(cleanGatekeepingIntervals);
+    const totalReroutingMs = sumIntervals(cleanReroutingIntervals);
+    const totalExpertReroutingMs = sumIntervals(cleanExpertReroutingIntervals);
+
+    return {
+      authoredCount,
+      totalAuthoringMs,
+      reviewedCount,
+      totalReviewingMs,
+      revCounts,
+      moderatedCount,
+      totalModeratingMs,
+      auditedCount,
+      totalAuditingMs,
+      gatekeepedCount,
+      totalGatekeepingMs,
+      gdbPushedCount,
+      reroutedCount,
+      totalReroutingMs,
+      expertReroutedCount,
+      totalExpertReroutingMs,
+      heldCount,
+      totalHoldingMs,
+    };
+  }
+
+  /**
+   * Find all questions where details.state matches the given state name.
+   * Uses streaming cursor for memory efficiency with large datasets.
+   */
+  async findByDetailsState(state: string): Promise<IQuestion[]> {
+    await this.init();
+    const escapeRegex = (v: string) =>
+      v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    
+    const filter: any = {
+      'details.state': { $regex: `^${escapeRegex(state)}$`, $options: 'i' },
+    };
+
+    const cursor = this.QuestionCollection.find(filter)
+      .project({
+        _id: 1,
+        question: 1,
+        text: 1,
+        details: 1,
+        status: 1,
+        priority: 1,
+        source: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .sort({ createdAt: -1 });
+
+    const results: IQuestion[] = [];
+    for await (const doc of cursor) {
+      results.push(doc as unknown as IQuestion);
+    }
+    return results;
+  }
+
+  /**
+   * Count questions where details.state matches the given state name.
+   */
+  async countByDetailsState(state: string): Promise<number> {
+    await this.init();
+    
+    const escapeRegex = (v: string) =>
+      v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    
+    const filter: any = {
+      'details.state': { $regex: `^${escapeRegex(state)}$`, $options: 'i' },
+    };
+
+    return this.QuestionCollection.countDocuments(filter);
   }
 }

@@ -1,4 +1,4 @@
-"""Gemma-based relevance filter, classification, and tie-breaker for Golden RAG pairs."""
+"""LLM-based relevance filter, classification, and tie-breaker for Golden RAG pairs."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import json
 import logging
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Literal, Optional
 
 import httpx
@@ -18,11 +20,31 @@ log = logging.getLogger(__name__)
 GEMMA_MODEL = os.getenv("GEMMA_MODEL", "google/gemma-4-26B-A4B-it")
 GEMMA_BASE_URL = os.getenv("GEMMA_BASE_URL", "http://100.100.108.44:8013/v1")
 GOLDEN_GEMMA_TIMEOUT_S = float(os.getenv("GOLDEN_GEMMA_TIMEOUT_S", "30"))
+
+V1_MINIMAX_API_KEY = os.getenv("GOLDEN_V1_MINIMAX_API_KEY", "")
+V1_MINIMAX_BASE_URL = os.getenv("GOLDEN_V1_MINIMAX_BASE_URL", "https://api.minimax.io/v1")
+V1_MINIMAX_MODEL = os.getenv("GOLDEN_V1_MINIMAX_MODEL", "MiniMax-M3.1-Flash")
+_use_v1_minimax: ContextVar[bool] = ContextVar("use_v1_minimax", default=False)
+
+
+@contextmanager
+def use_v1_classifier():
+    """Select the configured MiniMax classifier for the current v1 request."""
+    token = _use_v1_minimax.set(bool(V1_MINIMAX_API_KEY))
+    try:
+        yield
+    finally:
+        _use_v1_minimax.reset(token)
+
+
+def classifier_model() -> str:
+    return V1_MINIMAX_MODEL if _use_v1_minimax.get() else GEMMA_MODEL
+
+
 # LLM tie-breaker when this many or more share the winning class (2+)
 GOLDEN_TIE_BREAK_MIN = int(os.getenv("GOLDEN_TIE_BREAK_MIN", "2"))
 
 ANSWER_ELIGIBLE_CLASSES = frozenset({"SAME_INTENT", "COVERED_BY_CONTEXT"})
-
 
 
 IntentClass = Literal[
@@ -149,22 +171,31 @@ Reply with JSON only, no markdown:
 
 
 async def _gemma_chat(prompt: str, *, max_tokens: int = 120) -> str:
-    url = f"{GEMMA_BASE_URL.rstrip('/')}/chat/completions"
+    use_minimax = _use_v1_minimax.get()
+    base_url = V1_MINIMAX_BASE_URL if use_minimax else GEMMA_BASE_URL
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    headers = {"Content-Type": "application/json"}
     payload = {
-        "model": GEMMA_MODEL,
+        "model": classifier_model(),
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.0,
         "max_tokens": max_tokens,
     }
+    if use_minimax:
+        headers["Authorization"] = f"Bearer {V1_MINIMAX_API_KEY}"
+        payload["reasoning_split"] = True
+        payload["max_tokens"] += 1024  # Allow room for MiniMax reasoning tokens.
     async with httpx.AsyncClient() as client:
         response = await client.post(
             url,
             json=payload,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             timeout=GOLDEN_GEMMA_TIMEOUT_S,
         )
         response.raise_for_status()
         result = response.json()
+    if use_minimax and (code := (result.get("base_resp") or {}).get("status_code")):
+        raise RuntimeError(f"MiniMax API returned status code {code}")
     return result["choices"][0]["message"]["content"]
 
 
@@ -464,6 +495,76 @@ async def filter_relevance_batch(
             }
             for _ in range(n)
         ]
+
+
+# =============================================================================
+# Functions for Question Similarity Detection
+# =============================================================================
+
+def _format_questions_for_filter(questions: list) -> str:
+    """Format questions for the similarity filter prompt."""
+    lines = []
+    for i, q in enumerate(questions, 1):
+        qid = getattr(q, "question_id", f"q{i}")
+        qtext = getattr(q, "question_text", str(q))
+        lines.append(f"{i}. [ID: {qid}] {qtext}")
+    return "\n\n".join(lines)
+
+
+def _parse_question_similarity_filter_response(
+    content: str,
+    num_candidates: int,
+) -> list[dict]:
+    """
+    Parse Gemma response for question similarity filter.
+    Returns one result dict per candidate (1..num_candidates).
+    Missing or unparseable entries default to KEEP (lenient).
+    """
+    defaults = [
+        {
+            "relevance_decision": "KEEP",
+            "relevance_reason": "No filter entry — kept by default (lenient)",
+            "llm_parse_ok": False,
+        }
+        for _ in range(num_candidates)
+    ]
+    text = _strip_json_fence(content)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        log.warning("gemma question similarity filter: JSON parse failed — keeping all")
+        return defaults
+
+    items = data if isinstance(data, list) else data.get("results") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        log.warning("gemma question similarity filter: no results array — keeping all")
+        return defaults
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            idx = int(item.get("index", 0))
+        except (TypeError, ValueError):
+            continue
+        if not (1 <= idx <= num_candidates):
+            continue
+        decision = str(item.get("decision", "KEEP")).strip().upper()
+        if decision not in ("SAME", "KEEP", "REJECT"):
+            decision = "KEEP"
+        reason = str(item.get("reason", "")).strip()
+        if decision == "SAME":
+            default_reason = "Same or paraphrased question"
+        elif decision == "REJECT":
+            default_reason = "Rejected"
+        else:
+            default_reason = "Kept"
+        defaults[idx - 1] = {
+            "relevance_decision": decision,
+            "relevance_reason": reason or default_reason,
+            "llm_parse_ok": True,
+        }
+    return defaults
 
 
 async def filter_pending_duplicate_batch(

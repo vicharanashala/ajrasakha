@@ -45,6 +45,7 @@ interface RoleAssigneeQueueProps {
   role: Role;
   question: IQuestionFullData;
   currentUser: IUser;
+  initialOpen?: boolean;
 }
 
 /**
@@ -59,6 +60,7 @@ export const RoleAssigneeQueue = ({
   role,
   question,
   currentUser,
+  initialOpen = false,
 }: RoleAssigneeQueueProps) => {
   const isGK = role === "gate_keeper";
   const assignee = isGK
@@ -77,6 +79,8 @@ export const RoleAssigneeQueue = ({
     : question.autoAllocateAuditor === true;
   const canManage =
     currentUser.role === "moderator" || currentUser.role === "admin"||currentUser.role==="gate_keeper"||currentUser.role==="auditor";
+  // Testers can view allocation status but cannot toggle it
+  const canViewAllocationStatus = canManage || currentUser.role === "tester";
 
   // Manual select/remove is only relevant while the question is actually in this
   // role's handling statuses (gate keeper: dynamic/duplicate/queue_duplicate;
@@ -87,7 +91,7 @@ export const RoleAssigneeQueue = ({
     : ["auditor_review"];
   const isRoleStatus = roleStatuses.includes(question.status);
 
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(initialOpen);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -167,7 +171,7 @@ export const RoleAssigneeQueue = ({
               <UserCheck className="w-6 h-6 text-primary" />
             </div>
             <div>
-              <h2 className="text-2xl font-semibold text-foreground group-hover:text-primary transition-colors">
+              <h2 className="text-xl sm:text-2xl font-semibold text-foreground group-hover:text-primary transition-colors">
                 {title}
               </h2>
               <p className="text-sm text-muted-foreground mt-1">
@@ -177,7 +181,8 @@ export const RoleAssigneeQueue = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {canManage && (
+            {/* Show toggle and controls for users who can manage, show status only for testers */}
+            {canManage ? (
               <>
                 <div className="flex items-center gap-3 bg-card p-3 rounded-lg border border-border shadow-sm w-full sm:w-auto">
                   <Switch
@@ -212,7 +217,19 @@ export const RoleAssigneeQueue = ({
                   </Button>
                 )}
               </>
-            )}
+            ) : canViewAllocationStatus ? (
+              // Read-only status display for testers
+              <div className="flex items-center gap-2 bg-card p-3 rounded-lg border border-border shadow-sm w-full sm:w-auto">
+                <span
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    autoAllocate ? "bg-green-500" : "bg-muted-foreground/50"
+                  }`}
+                />
+                <span className="font-medium text-sm text-foreground">
+                  Auto-allocate: {autoAllocate ? "On" : "Off"}
+                </span>
+              </div>
+            ) : null}
 
             <Button
               variant="default"

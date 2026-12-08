@@ -10,11 +10,15 @@ import string
 from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 
-import httpx
 from bson import ObjectId
 from dotenv import load_dotenv
 from pydantic import BaseModel
 from pymongo import AsyncMongoClient
+
+if __package__:
+    from .golden_embeddings import embed_text as _embed_text
+else:
+    from golden_embeddings import embed_text as _embed_text
 
 load_dotenv()
 
@@ -33,8 +37,6 @@ if not logging.getLogger().handlers:
     logging.basicConfig(level=logging.INFO, handlers=[_log_handler])
 log = logging.getLogger(__name__)
 
-EMBEDDING_ENDPOINT = os.getenv("GOLDEN_EMBEDDING_ENDPOINT", "http://100.100.108.43:6001/embed")
-EMBEDDING_TIMEOUT_S = float(os.getenv("GOLDEN_EMBEDDING_TIMEOUT_S", "15"))
 MONGODB_URI = os.getenv("GOLDEN_MONGODB_URI")
 MONGODB_DATABASE = os.getenv("GOLDEN_MONGODB_DATABASE", "agriai")
 MONGODB_VECTOR_INDEX = os.getenv("GOLDEN_MONGODB_INDEX")
@@ -160,23 +162,6 @@ def _author_display_name(user_document: dict | None) -> Optional[str]:
     return full or None
 
 
-async def _embed_text(text: str) -> list[float]:
-    payload = {"text": text}
-    timeout = httpx.Timeout(EMBEDDING_TIMEOUT_S)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(
-            EMBEDDING_ENDPOINT,
-            headers={"Content-Type": "application/json"},
-            json=payload,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-    embedding = data.get("embedding")
-    if not isinstance(embedding, list) or not embedding:
-        raise ValueError("Embedding endpoint returned invalid 'embedding'")
-    return embedding
-
-
 async def _vector_search_questions(
     *,
     query_vector: list[float],
@@ -282,6 +267,10 @@ async def _vector_search_answers(
 
 
 async def _get_answer_text_sources_and_author_name(question_id: str):
+    log.info(
+        "_get_answer_text_sources_and_author_name: querying question_id=%s",
+        question_id,
+    )
     answer_document = await answers_collection.find_one(
         {
             "questionId": ObjectId(question_id),
@@ -293,7 +282,15 @@ async def _get_answer_text_sources_and_author_name(question_id: str):
             "answer": 1,
         },
     )
+    log.info(
+        "_get_answer_text_sources_and_author_name: answer_document=%s",
+        "FOUND" if answer_document else "NOT FOUND",
+    )
     if not answer_document:
+        log.warning(
+            "_get_answer_text_sources_and_author_name: NO answer found for question_id=%s",
+            question_id,
+        )
         return None, [], None
 
     author_name = None
@@ -307,6 +304,12 @@ async def _get_answer_text_sources_and_author_name(question_id: str):
 
     sources = answer_document.get("sources")
     answer = answer_document.get("answer")
+    log.info(
+        "_get_answer_text_sources_and_author_name: result answer=%s sources=%s author=%s",
+        "YES" if answer else "NO",
+        len(sources) if sources else 0,
+        author_name,
+    )
     return answer, sources, author_name
 
 
@@ -320,6 +323,8 @@ async def vector_rag_search(
     top_k: int | None = None,
     use_dual_search: bool = False,
     embedding_field: str = "embedding",  # "embedding" for v1, "question_embedding" for v2
+    crop_field: str = "normalised_crop",  # details.<crop_field>; "crop" for the fallback pass
+    use_keyword_crop_match: bool = True,  # Use regex/keyword match for crop (e.g., "Mustard" matches "Rapeseed & Mustard")
 ) -> list[QuestionAnswerPair]:
     crop, state = _normalize_crop_state(crop, state)
     k = top_k or GOLDEN_RAG_TOP_K
@@ -328,7 +333,13 @@ async def vector_rag_search(
     
     filters: dict[str, Any] = {"status": "closed"}
     if crop != "all":
-        filters["details.normalised_crop"] = crop
+        if use_keyword_crop_match and embedding_field != "embedding":
+            # Use regex to match crop as substring (case-insensitive)
+            # This allows "Mustard" to match "Rapeseed & Mustard"
+            filters[f"details.{crop_field}"] = {"$options": "i", "$regex": crop}
+        else:
+            # The V1 vector index supports equality prefilters for crop fields.
+            filters[f"details.{crop_field}"] = crop
     if state != "all":
         filters["details.state"] = state
     if season:
@@ -491,6 +502,9 @@ async def strict_exact_search(
     query: str,
     crop: str,
     state: str,
+    *,
+    crop_field: str = "normalised_crop",  # details.<crop_field>; "crop" for the fallback pass
+    use_keyword_crop_match: bool = True,  # Use regex/keyword match for crop (e.g., "Mustard" matches "Rapeseed & Mustard")
 ) -> list[QuestionAnswerPair]:
     crop, state = _normalize_crop_state(crop, state)
     log.info(
@@ -501,7 +515,12 @@ async def strict_exact_search(
     )
     meta_filter: dict = {"status": "closed"}
     if crop != "all":
-        meta_filter["details.normalised_crop"] = crop
+        if use_keyword_crop_match:
+            # Use regex to match crop as substring (case-insensitive)
+            # This allows "Mustard" to match "Rapeseed & Mustard"
+            meta_filter[f"details.{crop_field}"] = {"$options": "i", "$regex": crop}
+        else:
+            meta_filter[f"details.{crop_field}"] = crop
     if state != "all":
         meta_filter["details.state"] = state
 
@@ -761,6 +780,7 @@ async def _pending_vector_search_questions(
     k: int,
     index_filter: dict[str, Any],
     post_match: dict[str, Any],
+    embedding_field: str,
 ) -> list[dict[str, Any]]:
     """Vector search with index-safe pre-filter + $match for source/createdAt."""
     fetch_limit = max(30, k * 10)
@@ -768,7 +788,7 @@ async def _pending_vector_search_questions(
         {
             "$vectorSearch": {
                 "index": MONGODB_VECTOR_INDEX,
-                "path": "question_embedding",
+                "path": embedding_field,
                 "queryVector": query_vector,
                 "numCandidates": max(100, fetch_limit * 10),
                 "limit": fetch_limit,
@@ -955,6 +975,7 @@ async def pending_vector_search(
     exclude_question_id: str | None = None,
     created_before: datetime | None = None,
     top_k: int = PENDING_VECTOR_TOP_K,
+    embedding_field: str = "question_embedding",
 ) -> list[PendingQuestionCandidate]:
     crop, state = _normalize_crop_state(crop, state)
     index_filter = _pending_vector_index_filter(crop, state)
@@ -979,6 +1000,7 @@ async def pending_vector_search(
             k=top_k,
             index_filter=index_filter,
             post_match=post_match,
+            embedding_field=embedding_field,
         )
     except Exception as exc:
         log.warning("pending vector search failed: %s: %s", type(exc).__name__, exc)

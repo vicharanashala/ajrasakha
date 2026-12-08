@@ -48,6 +48,7 @@ import { cn } from "@/lib/utils";
 interface ModeratorQueueProps {
   question: IQuestionFullData;
   currentUser: IUser;
+  initialOpen?: boolean;
 }
 
 /**
@@ -57,8 +58,12 @@ interface ModeratorQueueProps {
  * it (single-select modal, styled like "Select Experts Manually") while the question
  * is still in-review or re-routed.
  */
-export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) => {
-  const [isOpen, setIsOpen] = useState(false);
+export const ModeratorQueue = ({
+  question,
+  currentUser,
+  initialOpen = false,
+}: ModeratorQueueProps) => {
+  const [isOpen, setIsOpen] = useState(initialOpen);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedModId, setSelectedModId] = useState<string>("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -112,6 +117,8 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
     currentUser.role === "admin" ||
     currentUser.role === "gate_keeper" ||
     currentUser.role === "auditor";
+  // Testers can view allocation status but cannot toggle it
+  const canViewModeratorAllocationStatus = canManageModerator || currentUser.role === "tester";
 
   // Dynamic / duplicate questions and anything in auditor review go through the
   // Gate Keeper → Auditor flow, not normal moderator allocation — hide all
@@ -200,7 +207,7 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
               <UserCheck className="w-6 h-6 text-primary" />
             </div>
             <div>
-              <h2 className="text-2xl font-semibold text-foreground group-hover:text-primary transition-colors">
+              <h2 className="text-xl sm:text-2xl font-semibold text-foreground group-hover:text-primary transition-colors">
                 Moderator Queue
               </h2>
               <p className="text-sm text-muted-foreground mt-1">
@@ -271,9 +278,9 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
               </Button>
             )}
 
-            {/* Non-managers (gate keeper / auditor) get a read-only field indicating
+            {/* Non-managers (gate keeper / auditor / tester) get a read-only field indicating
                 whether moderator auto-allocation is on or off. */}
-            {!canManageModerator && (
+            {canViewModeratorAllocationStatus && !canManageModerator && (
               <div className="flex items-center gap-2 bg-card p-3 rounded-lg border border-border shadow-sm w-full sm:w-auto">
                 <span
                   className={`h-2.5 w-2.5 rounded-full ${

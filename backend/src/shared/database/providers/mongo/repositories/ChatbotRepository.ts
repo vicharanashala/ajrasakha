@@ -78,6 +78,20 @@ const EXTERNAL_USER_ROLES = ['FARMER', ...COORDINATOR_ROLES] as const;
 //   ],
 // });
 
+// Values of `details.state` that mean "this question belongs to no state"
+// (null also matches a missing field). Used both to count the map's "No state" row
+// and to list those questions, so the count and the list always agree.
+const NO_STATE_VALUES: Array<string | null> = [
+  null,
+  '',
+  'all',
+  'All',
+  '<unknown>',
+  'Not Specified',
+];
+// Special `state` value the frontend sends to list the "No state" questions.
+const NO_STATE_KEY = '__no_state__';
+
 const buildExternalUserMatch = () => ({
   $or: [
     {userRole: {$in: EXTERNAL_USER_ROLES}},
@@ -558,6 +572,14 @@ export class ChatbotRepository implements IChatbotRepository {
     };
   }
 
+  private async logoutUserFromSession(userId: string, session?: ClientSession): Promise<boolean> {
+    const logoutUser = this.sessionCollection.deleteOne({user: new ObjectId(userId)}, {session});
+    if((await logoutUser).deletedCount === 0){
+      throw new NotFoundError(`No active session found for user with ID: ${userId}`);
+    }
+    return true;
+  }
+
   private async attachActiveSessionCounts(
     users: UserDetailEntry[],
     session?: ClientSession,
@@ -874,6 +896,18 @@ export class ChatbotRepository implements IChatbotRepository {
                   {
                     case: {$eq: ['$_statusLower', 'pass']},
                     then: '$passedAt',
+                  },
+                  {
+                    // dynamic_closed/duplicate_closed are stamped with closedAt on
+                    // transition (see QuestionService.ts) so they're treated the same
+                    // as a regular 'closed' completion for analytics purposes.
+                    case: {
+                      $in: [
+                        '$_normalizedStatus',
+                        ['dynamic_closed', 'duplicate_closed'],
+                      ],
+                    },
+                    then: '$closedAt',
                   },
                   {
                     case: '$_isGdbDuplicate',
@@ -1713,25 +1747,25 @@ export class ChatbotRepository implements IChatbotRepository {
       const ajrasakhaQueriesAsked = totalUserMessages;
 
       const whatsappAdherencePct =
-        whatsapp.totalResponded > 0
+        whatsapp.questionAsked > 0
           ? Math.round(
-              (whatsapp.answeredWithin120Min / whatsapp.totalResponded) *
+              (whatsapp.answeredWithin120Min / whatsapp.questionAsked) *
                 100 *
                 100,
             ) / 100
           : 0;
       const ajrasakhaAdherencePct =
-        ajrasakha.totalResponded > 0
+        ajrasakha.questionAsked > 0
           ? Math.round(
-              (ajrasakha.answeredWithin120Min / ajrasakha.totalResponded) *
+              (ajrasakha.answeredWithin120Min / ajrasakha.questionAsked) *
                 100 *
                 100,
             ) / 100
           : 0;
       const manualAdherencePct =
-        manual.totalResponded > 0
+        manual.questionAsked > 0
           ? Math.round(
-              (manual.answeredWithin120Min / manual.totalResponded) * 100 * 100,
+              (manual.answeredWithin120Min / manual.questionAsked) * 100 * 100,
             ) / 100
           : 0;
       const whatsappSlaBreachedCount = Math.max(
@@ -2410,11 +2444,22 @@ export class ChatbotRepository implements IChatbotRepository {
         //   {session},
         // ),
 
+        // Total Installs represents verified farmers who submitted a profile.
+        // Keep this role predicate aligned with the Users-table Farmer filter,
+        // which accepts the role stored in either field.
         this.users.countDocuments(
           {
-            ...userDocFilter,
-            farmerProfile: {$exists: true, $ne: null},
-            isVerified: true,
+            $and: [
+              userDocFilter,
+              {farmerProfile: {$exists: true, $ne: null}},
+              {isVerified: true},
+              {
+                $or: [
+                  {userRole: {$in: ['FARMER', 'farmer', 'Farmer']}},
+                  {role: {$in: ['FARMER', 'farmer', 'Farmer']}},
+                ],
+              },
+            ],
           },
           {session},
         ),
@@ -2948,9 +2993,6 @@ export class ChatbotRepository implements IChatbotRepository {
       // Top 15 domains
       const top15 = raw.slice(0, 15);
 
-      // Remaining domains
-      const remainingDomains = raw.slice(15);
-
       // Response for top 15
       const result: QueryCategoryEntry[] = top15.map(item => ({
         label: item._id,
@@ -2958,27 +3000,44 @@ export class ChatbotRepository implements IChatbotRepository {
         duplicateQuestionCount: item.duplicateCount,
       }));
 
-      // Aggregate remaining domains
-      if (remainingDomains.length > 0) {
-        const remainingAggregation = remainingDomains.reduce(
-          (acc, item) => ({
-            totalQuestions: acc.totalQuestions + item.uniqueCount,
-
-            totalDuplicates: acc.totalDuplicates + item.duplicateCount,
-          }),
-
+      // A question can have multiple domains. Count a question in Remaining
+      // Categories once when it has at least one domain outside the top 15;
+      // this is the same rule used when opening the modal for this bucket.
+      const topDomainLabels = top15.map(item => item._id).filter(Boolean);
+      const remainingAggregation = await this.QuestionCollection.aggregate(
+        [
+          {$match: matchQuery},
+          {$unwind: '$details.domain'},
+          {$match: {'details.domain': {$nin: topDomainLabels}}},
           {
-            totalQuestions: 0,
-            totalDuplicates: 0,
+            $group: {
+              _id: '$_id',
+              isDuplicate: {$first: {$eq: ['$status', 'duplicate']}},
+            },
           },
-        );
+          {
+            $group: {
+              _id: null,
+              totalQuestions: {
+                $sum: {$cond: ['$isDuplicate', 0, 1]},
+              },
+              totalDuplicates: {
+                $sum: {$cond: ['$isDuplicate', 1, 0]},
+              },
+            },
+          },
+        ],
+        {session},
+      ).toArray();
+      const remaining = remainingAggregation[0];
 
+      if (remaining) {
         result.push({
           label: 'Remaining Categories',
 
-          questionCount: remainingAggregation.totalQuestions,
+          questionCount: remaining.totalQuestions,
 
-          duplicateQuestionCount: remainingAggregation.totalDuplicates,
+          duplicateQuestionCount: remaining.totalDuplicates,
         });
       }
 
@@ -3043,8 +3102,7 @@ export class ChatbotRepository implements IChatbotRepository {
         const topDomains = await this.QuestionCollection.aggregate(
           [
             {$match: baseMatch},
-            // ...lookupStages,
-            // ...lookupStages,
+            {$unwind: '$details.domain'},
             {$group: {_id: '$details.domain', totalCount: {$sum: 1}}},
             {$sort: {totalCount: -1}},
             {$limit: 15},
@@ -3053,9 +3111,28 @@ export class ChatbotRepository implements IChatbotRepository {
           {session},
         ).toArray();
 
+        const topDomainLabels = topDomains
+          .map(item => item._id)
+          .filter(Boolean);
         domainMatch = {
-          'details.domain': {
-            $nin: topDomains.map(item => item._id).filter(Boolean),
+          $expr: {
+            $gt: [
+              {
+                $size: {
+                  $setDifference: [
+                    {
+                      $cond: [
+                        {$isArray: '$details.domain'},
+                        '$details.domain',
+                        ['$details.domain'],
+                      ],
+                    },
+                    topDomainLabels,
+                  ],
+                },
+              },
+              0,
+            ],
           },
         };
       } else {
@@ -7661,6 +7738,138 @@ export class ChatbotRepository implements IChatbotRepository {
     return result1;
   }
 
+  /**
+   * Distinct Agri / Non-Agri question counts per user, using the same
+   * ownership rule as the user-activity modal (queryUserQuestionsByStatus):
+   * a question belongs to a user when its messageId is one of the user's
+   * messages, or its userId (ObjectId) is the user. The userId match only
+   * applies to users that have at least one message with a messageId.
+   */
+  private async getQuestionCountsByUser(
+    userIds: string[],
+    sourceType: string,
+    startDate?: Date,
+    endDate?: Date,
+    session?: ClientSession,
+  ): Promise<{agri: Map<string, number>; nonAgri: Map<string, number>}> {
+    const agri = new Map<string, number>();
+    const nonAgri = new Map<string, number>();
+    if (userIds.length === 0) {
+      return {agri, nonAgri};
+    }
+
+    const dateRange: Record<string, Date> = {};
+    if (startDate) dateRange.$gte = startDate;
+    if (endDate) dateRange.$lte = endDate;
+    const dateFilter =
+      Object.keys(dateRange).length > 0 ? {createdAt: dateRange} : {};
+
+    const usersWithMessageIds = await this.messagesCollection
+      .aggregate(
+        [
+          {
+            $match: {
+              user: {$in: userIds},
+              messageId: {$exists: true, $ne: null},
+              ...dateFilter,
+            },
+          },
+          {$group: {_id: '$user'}},
+        ],
+        {session},
+      )
+      .toArray();
+    const eligibleUsers = new Set<string>(
+      usersWithMessageIds.map(u => String(u._id)),
+    );
+    const eligibleObjectIds = Array.from(eligibleUsers)
+      .map(id => {
+        try {
+          return new ObjectId(id);
+        } catch {
+          return null;
+        }
+      })
+      .filter((id): id is ObjectId => id !== null);
+
+    // Fetch Agri and Non-Agri together, so drop the base match's status exclusion.
+    const baseMatch: any = buildBaseQuestionMatch(sourceType);
+    baseMatch.$and = (baseMatch.$and || []).filter(
+      (condition: any) => !('status' in condition),
+    );
+
+    const rows = await this.QuestionCollection.aggregate(
+      [
+        {
+          $match: {
+            ...baseMatch,
+            ...dateFilter,
+            $or: [
+              {messageId: {$exists: true, $ne: null}},
+              {userId: {$in: eligibleObjectIds}},
+            ],
+          },
+        },
+        {
+          $group: {
+            _id: {
+              userId: '$userId',
+              messageId: '$messageId',
+              question: {$toLower: {$trim: {input: '$question'}}},
+              isNonAgri: {$eq: ['$status', 'non_agri']},
+            },
+          },
+        },
+      ],
+      {session, allowDiskUse: true},
+    ).toArray();
+
+    const messageIds = Array.from(
+      new Set(rows.map(r => r._id.messageId).filter(Boolean)),
+    );
+    const ownersByMessage = new Map<string, Set<string>>();
+    const batchSize = 5000;
+    for (let i = 0; i < messageIds.length; i += batchSize) {
+      const messages = await this.messagesCollection
+        .find(
+          {
+            messageId: {$in: messageIds.slice(i, i + batchSize)},
+            user: {$in: userIds},
+            ...dateFilter,
+          },
+          {projection: {messageId: 1, user: 1}, session},
+        )
+        .toArray();
+      for (const m of messages) {
+        const owners = ownersByMessage.get(m.messageId) ?? new Set<string>();
+        owners.add(String(m.user));
+        ownersByMessage.set(m.messageId, owners);
+      }
+    }
+
+    const agriTexts = new Map<string, Set<any>>();
+    const nonAgriTexts = new Map<string, Set<any>>();
+    for (const {_id: row} of rows) {
+      const owners = new Set<string>(ownersByMessage.get(row.messageId) ?? []);
+      if (
+        row.userId instanceof ObjectId &&
+        eligibleUsers.has(String(row.userId))
+      ) {
+        owners.add(String(row.userId));
+      }
+      const target = row.isNonAgri ? nonAgriTexts : agriTexts;
+      owners.forEach(owner => {
+        const texts = target.get(owner) ?? new Set<any>();
+        texts.add(row.question);
+        target.set(owner, texts);
+      });
+    }
+    agriTexts.forEach((texts, id) => agri.set(id, texts.size));
+    nonAgriTexts.forEach((texts, id) => nonAgri.set(id, texts.size));
+
+    return {agri, nonAgri};
+  }
+
   async getUserDetails(
     startDate?: Date,
     endDate?: Date,
@@ -7783,7 +7992,7 @@ export class ChatbotRepository implements IChatbotRepository {
         const regex = {$regex: escaped, $options: 'i'};
         userFilter.$and = [
           ...(userFilter.$and ?? []),
-          {$or: [{name: regex}, {username: regex}, {email: regex}]},
+          {$or: [{name: regex}, {username: regex}, {email: regex}, {'farmerProfile.farmerName': regex}]},
         ];
       }
       if (crop && crop.trim()) {
@@ -8059,14 +8268,55 @@ export class ChatbotRepository implements IChatbotRepository {
         );
       }
 
+      
+      finalList.sort(
+        (a, b) => (b.isVerified ? 1 : 0) - (a.isVerified ? 1 : 0),
+      );
+
       // Compute summary stats over the full filtered set
       const totalUsers = finalList.length;
-      // const activeUsers = finalList.filter(u => u.totalQuestions > 0).length;
-      // const inactiveUsers = totalUsers - activeUsers;
-      // const totalQuestions = finalList.reduce(
-      //   (sum, u) => sum + u.totalQuestions,
-      //   0,
-      // );
+      const activeUsers = finalList.filter(u => u.totalQuestions > 0).length;
+      const inactiveUsers = totalUsers - activeUsers;
+      const rawMessagesCount = finalList.reduce(
+        (sum, u) => sum + u.totalQuestions,
+        0,
+      );
+
+      const filteredUserIdsStr = finalList.map(u => u.userId);
+      const sourceType = source === 'whatsapp' ? 'WHATSAPP' : 'AJRASAKHA';
+
+      // Same ownership rule as the user-activity modal, so both show the same counts.
+      const {agri: questionCountMap, nonAgri: nonAgriQuestionCountMap} =
+        await this.getQuestionCountsByUser(
+          filteredUserIdsStr,
+          sourceType,
+          startDate,
+          endDate,
+          session,
+        );
+
+      let totalQuestionsCount = 0;
+      questionCountMap.forEach(count => (totalQuestionsCount += count));
+      let totalNonAgriQuestionsCount = 0;
+      nonAgriQuestionCountMap.forEach(
+        count => (totalNonAgriQuestionsCount += count),
+      );
+
+      const totalMessagesCount =
+        totalQuestionsCount + totalNonAgriQuestionsCount;
+      const totalQueries = totalMessagesCount;
+
+      // Update finalList users with their specific counts
+      for (const u of finalList) {
+        const uId = String(u.userId);
+        const qCount = questionCountMap.get(uId) || 0;
+        const nonAgriCount = nonAgriQuestionCountMap.get(uId) || 0;
+        u.totalQuestionsCount = qCount;
+        u.totalNonAgriQuestionsCount = nonAgriCount;
+        u.totalMessagesCount = qCount + nonAgriCount;
+        u.totalQueries = u.totalMessagesCount;
+      }
+
       const totalPages = Math.max(1, Math.ceil(totalUsers / limit));
 
       // Paginate
@@ -8081,9 +8331,13 @@ export class ChatbotRepository implements IChatbotRepository {
         totalUsers,
         totalPages,
         userRoleCounts,
-        // activeUsers,
-        // inactiveUsers,
-        // totalQuestions,
+        activeUsers,
+        inactiveUsers,
+        totalQuestions: rawMessagesCount, // Legacy field
+        totalQueries,
+        totalMessagesCount,
+        totalQuestionsCount,
+        totalNonAgriQuestionsCount,
       };
     } catch (error) {
       throw new InternalServerError(`Failed to get user details: ${error}`);
@@ -8342,7 +8596,93 @@ export class ChatbotRepository implements IChatbotRepository {
     source: string,
     userType = 'all',
     page = 1,
-    limit = 10,
+    limit = 12,
+    startDate?: string,
+    endDate?: string,
+  ) {
+    return this.queryUserQuestionsByStatus(
+      identifiers,
+      source,
+      userType,
+      page,
+      limit,
+      startDate,
+      endDate,
+      'agri',
+    );
+  }
+
+  async getUserNonAgriQuestionsData(
+    identifiers: {
+      threadIds?: string[];
+      messageIds?: string[];
+      userId?: string;
+    },
+    source: string,
+    userType = 'all',
+    page = 1,
+    limit = 12,
+    startDate?: string,
+    endDate?: string,
+  ) {
+    return this.queryUserQuestionsByStatus(
+      identifiers,
+      source,
+      userType,
+      page,
+      limit,
+      startDate,
+      endDate,
+      'non_agri',
+    );
+  }
+
+  async getUserAllQuestionsData(
+    identifiers: {
+      threadIds?: string[];
+      messageIds?: string[];
+      userId?: string;
+    },
+    source: string,
+    userType = 'all',
+    page = 1,
+    limit = 12,
+    startDate?: string,
+    endDate?: string,
+  ) {
+    return this.queryUserQuestionsByStatus(
+      identifiers,
+      source,
+      userType,
+      page,
+      limit,
+      startDate,
+      endDate,
+      'all',
+    );
+  }
+
+  /**
+   * Shared query behind both the Agri and Non-Agri tabs on the user-activity
+   * modal. Both tabs use identical threadId/messageId/userId matching,
+   * source and userType filtering, and date-range handling — the only
+   * difference is the status clause:
+   *  - 'agri'     -> the normal base match, which excludes status 'non_agri'
+   *  - 'non_agri' -> the same base match, but requiring status 'non_agri' exactly
+   */
+  private async queryUserQuestionsByStatus(
+    identifiers: {
+      threadIds?: string[];
+      messageIds?: string[];
+      userId?: string;
+    },
+    source: string,
+    userType = 'all',
+    page = 1,
+    limit = 12,
+    startDate: string | undefined,
+    endDate: string | undefined,
+    statusMode: 'agri' | 'non_agri' | 'all',
   ) {
     try {
       await this.initReviewSystem();
@@ -8396,6 +8736,38 @@ export class ChatbotRepository implements IChatbotRepository {
       }
       const matchQuery: any = buildBaseQuestionMatch(sourceType);
 
+      if (statusMode === 'non_agri') {
+        // Same base match as the Agri tab, except we want status
+        // 'non_agri' exactly instead of excluding it.
+        matchQuery.$and = (matchQuery.$and || []).filter(
+          (condition: any) => !('status' in condition),
+        );
+        matchQuery.status = 'non_agri';
+      }
+
+      if (statusMode === 'all') {
+        // Agri + Non-Agri: the base match without its status exclusion.
+        matchQuery.$and = (matchQuery.$and || []).filter(
+          (condition: any) => !('status' in condition),
+        );
+      }
+
+      if (startDate || endDate) {
+  matchQuery.createdAt = {};
+
+  if (startDate) {
+    matchQuery.createdAt.$gte = new Date(
+      `${startDate}T00:00:00+05:30`,
+    );
+  }
+
+  if (endDate) {
+    matchQuery.createdAt.$lte = new Date(
+      `${endDate}T23:59:59.999+05:30`,
+    );
+  }
+}
+
       matchQuery.$or = orConditions;
 
       const query = await this.buildQuestionUserTypeMatchQuery(
@@ -8408,6 +8780,14 @@ export class ChatbotRepository implements IChatbotRepository {
       }
 
       const skip = (page - 1) * limit;
+
+      const questionKey = {
+        $toLower: {
+          $trim: {
+            input: '$question',
+          },
+        },
+      };
 
       const pipeline = [
         {
@@ -8422,13 +8802,10 @@ export class ChatbotRepository implements IChatbotRepository {
 
         {
           $group: {
-            _id: {
-              $toLower: {
-                $trim: {
-                  input: '$question',
-                },
-              },
-            },
+            _id:
+              statusMode === 'all'
+                ? {question: questionKey, status: '$status'}
+                : questionKey,
 
             repeatedCount: {
               $sum: 1,
@@ -8562,7 +8939,9 @@ export class ChatbotRepository implements IChatbotRepository {
         items: questions,
       };
     } catch (err) {
-      throw new InternalServerError(`Failed to get question data: ${err}`);
+      throw new InternalServerError(
+        `Failed to get ${statusMode === 'non_agri' ? 'non-agri ' : ''}question data: ${err}`,
+      );
     }
   }
 
@@ -8572,7 +8951,9 @@ export class ChatbotRepository implements IChatbotRepository {
     session?: ClientSession,
     userType = 'all',
     page = 1,
-    limit = 10,
+    limit = 12,
+    startDate?: string,
+    endDate?: string,
   ) {
     try {
       await this.init(source);
@@ -8587,13 +8968,26 @@ export class ChatbotRepository implements IChatbotRepository {
 
       const skip = (page - 1) * limit;
 
+const dateFilter: any = {};
+
+if (startDate) {
+  dateFilter.$gte = new Date(`${startDate}T00:00:00+05:30`);
+}
+
+if (endDate) {
+  dateFilter.$lte = new Date(`${endDate}T23:59:59.999+05:30`);
+}
+
       const pipeline = [
         {
           $match: {
             user: String(user._id),
+                ...(startDate || endDate
+      ? { createdAt: dateFilter }
+      : {}),
 
-            // sender: 'User',
-            // isCreatedByUser: true,
+            isCreatedByUser: true,
+            isDeleted: {$ne: true},
           },
           // ...userTypeLookupStages
         },
@@ -8644,11 +9038,54 @@ export class ChatbotRepository implements IChatbotRepository {
               $push: '$createdAt',
             },
 
+            latestMcpToolCalls: {
+              $first: '$mcpToolCalls',
+            },
+
+            latestToolCalls: {
+              $first: '$toolCalls',
+            },
+
+            latestStatus: {
+              $first: '$status',
+            },
+
+            latestContent: {
+              $first: '$content',
+            },
+
+            latestConversationId: {
+              $first: '$conversationId',
+            },
+
             // Store all messageIds
             // messageIds: {
             //   $push: '$messageId',
             // },
           },
+        },
+
+        {
+          $lookup: {
+            from: 'messages',
+            let: { convId: '$latestConversationId', createdAt: '$latestCreatedAt' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ['$conversationId', '$$convId'] },
+                      { $gt: ['$createdAt', '$$createdAt'] },
+                      { $ne: ['$isCreatedByUser', true] }
+                    ]
+                  }
+                }
+              },
+              { $sort: { createdAt: 1 } },
+              { $limit: 1 }
+            ],
+            as: 'assistantReply'
+          }
         },
 
         {
@@ -8673,6 +9110,11 @@ export class ChatbotRepository implements IChatbotRepository {
               $gt: ['$repeatedCount', 1],
             },
 
+            mcpToolCalls: '$latestMcpToolCalls',
+            toolCalls: '$latestToolCalls',
+            status: '$latestStatus',
+            content: { $arrayElemAt: ['$assistantReply.content', 0] },
+
             // keep temporarily
           },
         },
@@ -8696,33 +9138,43 @@ export class ChatbotRepository implements IChatbotRepository {
       //   ])
       //   .toArray();
 
-      const result = await this.messagesCollection
-        .aggregate([
-          ...pipeline,
+      const [result, rawCountResult] = await Promise.all([
+        this.messagesCollection
+          .aggregate([
+            ...pipeline,
 
-          {
-            $facet: {
-              metadata: [
-                {
-                  $count: 'total',
-                },
-              ],
+            {
+              $facet: {
+                metadata: [
+                  {
+                    $count: 'total',
+                  },
+                ],
 
-              data: [
-                {
-                  $skip: skip,
-                },
+                data: [
+                  {
+                    $skip: skip,
+                  },
 
-                {
-                  $limit: limit,
-                },
-              ],
+                  {
+                    $limit: limit,
+                  },
+                ],
+              },
             },
-          },
-        ])
-        .toArray();
+          ])
+          .toArray(),
+
+        // Raw count before the repeated-text dedup above, so the UI can show
+        // both the actual message count and the deduplicated one.
+        this.messagesCollection
+          .aggregate([{$match: pipeline[0].$match}, {$count: 'total'}])
+          .toArray(),
+      ]);
 
       const totalMessages = result[0]?.metadata?.[0]?.total || 0;
+
+      const totalRawMessages = rawCountResult[0]?.total || 0;
 
       const messages = result[0]?.data || [];
 
@@ -8756,9 +9208,9 @@ export class ChatbotRepository implements IChatbotRepository {
         delete msg.messageIds;
       });
 
-      const filteredMessages = messages.filter(
-        (msg: any) => msg.sender === 'User' && msg.isCreatedByUser === true,
-      );
+      // isCreatedByUser/isDeleted are already enforced in the $match stage above,
+      // so every doc here already qualifies; just strip the now-unneeded fields.
+      const filteredMessages = messages;
 
       filteredMessages.forEach((msg: any) => {
         delete msg.messageIds;
@@ -8768,6 +9220,8 @@ export class ChatbotRepository implements IChatbotRepository {
 
       return {
         total: totalMessages,
+
+        totalRaw: totalRawMessages,
 
         totalPages,
 
@@ -8805,34 +9259,62 @@ export class ChatbotRepository implements IChatbotRepository {
     }
   }
 
-  async getAllUserMessageIds(
-    email: string,
-    source = 'annam',
-    session?: ClientSession,
-  ) {
-    try {
-      await this.init(source);
+async getAllUserMessageIds(
+  email: string,
+  source = 'annam',
+  session?: ClientSession,
+  startDate?: string,
+  endDate?: string,
+) {
+  try {
+    await this.init(source);
 
-      const user = await this.users.findOne({email}, {session});
+    const user = await this.users.findOne(
+      { email },
+      { session },
+    );
 
-      if (!user) {
-        return [];
+    if (!user) {
+      return [];
+    }
+
+    const query: any = {
+      user: String(user._id),
+      messageId: {
+        $exists: true,
+        $ne: null,
+      },
+    };
+
+    // Apply date filter when provided
+    if (startDate || endDate) {
+      query.createdAt = {};
+
+      if (startDate) {
+        query.createdAt.$gte = new Date(
+          `${startDate}T00:00:00+05:30`,
+        );
       }
 
-      const messageIds = await this.messagesCollection.distinct('messageId', {
-        user: String(user._id),
-
-        messageId: {
-          $exists: true,
-          $ne: null,
-        },
-      });
-
-      return messageIds;
-    } catch (error) {
-      throw new InternalServerError(`Failed to fetch all messageIds: ${error}`);
+      if (endDate) {
+        query.createdAt.$lte = new Date(
+          `${endDate}T23:59:59.999+05:30`,
+        );
+      }
     }
+
+    const messageIds = await this.messagesCollection.distinct(
+      'messageId',
+      query,
+    );
+
+    return messageIds;
+  } catch (error) {
+    throw new InternalServerError(
+      `Failed to fetch all messageIds: ${error}`,
+    );
   }
+}
 
   // ── NEW: Inactivity-gap based avg session duration (KPI number) ──────────────
   // Uses the messages collection instead of conversations.
@@ -8854,48 +9336,13 @@ export class ChatbotRepository implements IChatbotRepository {
         .aggregate(
           [
             {$match: {isDeleted: {$ne: true}}},
+            // Keep only the fields this pipeline needs (smaller documents through the lookup/group)
+            {$project: {conversationId: 1, createdAt: 1, user: 1}},
             ...userTypeLookupStages,
-            {$sort: {conversationId: 1, createdAt: 1}},
-            {
-              $setWindowFields: {
-                partitionBy: '$conversationId',
-                sortBy: {createdAt: 1},
-                output: {
-                  prevCreatedAt: {$shift: {output: '$createdAt', by: -1}},
-                },
-              },
-            },
-            {
-              $addFields: {
-                gapMs: {
-                  $cond: [
-                    {$ifNull: ['$prevCreatedAt', false]},
-                    {$subtract: ['$createdAt', '$prevCreatedAt']},
-                    0,
-                  ],
-                },
-              },
-            },
-            // Discard gaps > 30 minutes (1,800,000 ms) — user was idle/away
-            {
-              $addFields: {
-                activeGapMs: {
-                  $cond: [{$lte: ['$gapMs', 1800000]}, '$gapMs', 0],
-                },
-              },
-            },
-            {
-              $group: {
-                _id: '$conversationId',
-                activeSessionMs: {$sum: '$activeGapMs'},
-                msgCount: {$sum: 1},
-              },
-            },
-            // Skip conversations with only 1 message — no gaps, nothing to measure
-            {$match: {msgCount: {$gt: 1}}},
+            ...this.buildSessionDurationStages(),
             {$group: {_id: null, avg: {$avg: '$activeSessionMs'}}},
           ],
-          {session},
+          {session, allowDiskUse: true},
         )
         .toArray();
 
@@ -8906,6 +9353,57 @@ export class ChatbotRepository implements IChatbotRepository {
         `Failed to get avg session duration v2: ${error}`,
       );
     }
+  }
+
+  // Per-conversation active session time WITHOUT a global $sort / $setWindowFields.
+  // Collects each conversation's message timestamps, sorts that small array, and
+  // sums only the gaps <= 30 min (longer gaps = user was away). Conversations with
+  // a single message are skipped. Emits { _id, firstMsg, activeSessionMs }.
+  // Requires MongoDB 5.2+ ($sortArray).
+  private buildSessionDurationStages(): any[] {
+    return [
+      {$group: {_id: '$conversationId', times: {$push: '$createdAt'}}},
+      {$match: {$expr: {$gt: [{$size: '$times'}, 1]}}},
+      {
+        $project: {
+          firstMsg: {$min: '$times'},
+          activeSessionMs: {
+            $let: {
+              vars: {sorted: {$sortArray: {input: '$times', sortBy: 1}}},
+              in: {
+                $reduce: {
+                  input: {$range: [1, {$size: '$$sorted'}]},
+                  initialValue: 0,
+                  in: {
+                    $let: {
+                      vars: {
+                        gap: {
+                          $subtract: [
+                            {$arrayElemAt: ['$$sorted', '$$this']},
+                            {
+                              $arrayElemAt: [
+                                '$$sorted',
+                                {$subtract: ['$$this', 1]},
+                              ],
+                            },
+                          ],
+                        },
+                      },
+                      in: {
+                        $add: [
+                          '$$value',
+                          {$cond: [{$lte: ['$$gap', 1800000]}, '$$gap', 0]},
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    ];
   }
 
   // ── NEW: Inactivity-gap based weekly avg session duration (sparkline/delta) ──
@@ -8930,49 +9428,9 @@ export class ChatbotRepository implements IChatbotRepository {
         .aggregate(
           [
             {$match: {createdAt: {$gte: since}, isDeleted: {$ne: true}}},
+            {$project: {conversationId: 1, createdAt: 1, user: 1}},
             ...userTypeLookupStages,
-            {$sort: {conversationId: 1, createdAt: 1}},
-            {
-              $setWindowFields: {
-                partitionBy: '$conversationId',
-                sortBy: {createdAt: 1},
-                output: {
-                  prevCreatedAt: {$shift: {output: '$createdAt', by: -1}},
-                  firstMsgInConv: {
-                    $first: '$createdAt',
-                    window: {documents: ['unbounded', 'current']},
-                  },
-                },
-              },
-            },
-            {
-              $addFields: {
-                gapMs: {
-                  $cond: [
-                    {$ifNull: ['$prevCreatedAt', false]},
-                    {$subtract: ['$createdAt', '$prevCreatedAt']},
-                    0,
-                  ],
-                },
-              },
-            },
-            // Discard gaps > 30 minutes (1,800,000 ms) — user was idle/away
-            {
-              $addFields: {
-                activeGapMs: {
-                  $cond: [{$lte: ['$gapMs', 1800000]}, '$gapMs', 0],
-                },
-              },
-            },
-            {
-              $group: {
-                _id: '$conversationId',
-                activeSessionMs: {$sum: '$activeGapMs'},
-                firstMsg: {$min: '$firstMsgInConv'},
-                msgCount: {$sum: 1},
-              },
-            },
-            {$match: {msgCount: {$gt: 1}}},
+            ...this.buildSessionDurationStages(),
             {
               $addFields: {
                 week: {
@@ -9001,7 +9459,7 @@ export class ChatbotRepository implements IChatbotRepository {
             },
             {$sort: {week: 1}},
           ],
-          {session},
+          {session, allowDiskUse: true},
         )
         .toArray();
 
@@ -9036,92 +9494,11 @@ export class ChatbotRepository implements IChatbotRepository {
                 isDeleted: {$ne: true},
               },
             },
+            {$project: {conversationId: 1, createdAt: 1, user: 1}},
 
             ...userTypeLookupStages,
 
-            {
-              $sort: {
-                conversationId: 1,
-                createdAt: 1,
-              },
-            },
-
-            {
-              $setWindowFields: {
-                partitionBy: '$conversationId',
-
-                sortBy: {
-                  createdAt: 1,
-                },
-
-                output: {
-                  prevCreatedAt: {
-                    $shift: {
-                      output: '$createdAt',
-                      by: -1,
-                    },
-                  },
-
-                  firstMsgInConv: {
-                    $first: '$createdAt',
-
-                    window: {
-                      documents: ['unbounded', 'current'],
-                    },
-                  },
-                },
-              },
-            },
-
-            {
-              $addFields: {
-                gapMs: {
-                  $cond: [
-                    {$ifNull: ['$prevCreatedAt', false]},
-
-                    {
-                      $subtract: ['$createdAt', '$prevCreatedAt'],
-                    },
-
-                    0,
-                  ],
-                },
-              },
-            },
-
-            // Ignore inactive gaps > 30 mins
-            {
-              $addFields: {
-                activeGapMs: {
-                  $cond: [{$lte: ['$gapMs', 1800000]}, '$gapMs', 0],
-                },
-              },
-            },
-
-            {
-              $group: {
-                _id: '$conversationId',
-
-                activeSessionMs: {
-                  $sum: '$activeGapMs',
-                },
-
-                firstMsg: {
-                  $min: '$firstMsgInConv',
-                },
-
-                msgCount: {
-                  $sum: 1,
-                },
-              },
-            },
-
-            // Ignore single-message conversations
-            {
-              $match: {
-                msgCount: {$gt: 1},
-              },
-            },
+            ...this.buildSessionDurationStages(),
 
             // MONTH GROUPING
             {
@@ -9169,7 +9546,7 @@ export class ChatbotRepository implements IChatbotRepository {
               },
             },
           ],
-          {session},
+          {session, allowDiskUse: true},
         )
         .toArray();
 
@@ -15572,17 +15949,21 @@ export class ChatbotRepository implements IChatbotRepository {
         };
       }
 
+      // NOTE: the Unique/Duplicate filter (typeMatch) and the non_agri exclusion both
+      // constrain `status`, so they must be separate $and conditions. Putting two
+      // `status` keys in one object makes the later one silently overwrite the first,
+      // which is why Unique/Duplicate used to return the same rows as All.
       const finalMatch: any = {
         ...matchStage,
         ...cropMatch,
-        ...typeMatch,
         ...searchMatch,
         $and: [
           {
             $or: [{isTesting: {$exists: false}}, {isTesting: {$ne: true}}],
           },
+          typeMatch,
+          {status: {$ne: 'non_agri'}},
         ],
-        status: {$ne: 'non_agri'},
       };
 
       const userTypeMatch = await this.buildQuestionUserTypeMatchQuery(
@@ -15817,12 +16198,12 @@ export class ChatbotRepository implements IChatbotRepository {
         };
       }
       if (status === 'pending') {
-        // matchQuery.status = {
-        //   $nin: ['closed', 'pass', 'dynamic_closed', 'duplicate_closed'],
-        // };
+        // "In Queue" = every question that is not closed / non-GDB. This must match the
+        // tile's formula (total - closed - non-GDB), so it includes open, in-review,
+        // delayed, hold, etc. -- not only questions whose status is literally 'pending'.
         matchQuery.status = {
-          $in: ['pending'],
-        }
+          $nin: ['closed', 'pass', 'dynamic_closed', 'duplicate_closed'],
+        };
       }
 
       // Apply date range
@@ -16947,6 +17328,13 @@ export class ChatbotRepository implements IChatbotRepository {
         },
       ]).toArray();
 
+      // Questions that belong to no state (shown as the map's "No state" row). Same base
+      // filters as the per-state counts above, with the state condition inverted.
+      const noStateQuestionCount = await this.QuestionCollection.countDocuments({
+        ...matchQuery,
+        'details.state': {$in: NO_STATE_VALUES},
+      });
+
       const feedbackMatch: any = {
         feedback: {$ne: null},
         'feedback.rating': {$exists: true},
@@ -17298,7 +17686,24 @@ export class ChatbotRepository implements IChatbotRepository {
           }
         }
       }
-      return Array.from(stateMap.values());
+      const stateRows = Array.from(stateMap.values());
+      if (noStateQuestionCount > 0) {
+        stateRows.push({
+          state: NO_STATE_KEY,
+          stateCode: null,
+          totalQuestions: noStateQuestionCount,
+          totalUsers: 0,
+          activeUsers: 0,
+          totalFeedbacks: 0,
+          positiveFeedbacks: 0,
+          negativeFeedbacks: 0,
+          districtCoordinators: 0,
+          blockCoordinators: 0,
+          villageVolunteers: 0,
+          coordinators: 0,
+        });
+      }
+      return stateRows;
     } catch (error) {
       throw new InternalServerError(`Internal server error ${error}`);
     }
@@ -19238,9 +19643,13 @@ export class ChatbotRepository implements IChatbotRepository {
         throw new BadRequestError('state is required');
       }
 
-      const stateMatch = {
-        'details.state': stateLabel,
-      };
+      // The map's "No state" row asks for questions that belong to no state.
+      const isNoStateRequest = stateLabel === NO_STATE_KEY;
+      if (isNoStateRequest) {
+        baseMatch['details.state'] = {$in: NO_STATE_VALUES};
+      }
+
+      const stateMatch = isNoStateRequest ? {} : {'details.state': stateLabel};
 
       const typeMatch =
         questionType === 'duplicate'
@@ -20102,6 +20511,7 @@ export class ChatbotRepository implements IChatbotRepository {
             _id: 1,
           },
         })
+          .sort({createdAt: -1, _id: -1})
           .skip((page - 1) * limit)
           .limit(limit)
           .map(x => x._id.toString())
@@ -20160,6 +20570,9 @@ export class ChatbotRepository implements IChatbotRepository {
                 ],
               },
             },
+          },
+          {
+            $sort: {createdAt: -1, _id: -1},
           },
           {
             $project: {
@@ -20235,6 +20648,9 @@ export class ChatbotRepository implements IChatbotRepository {
             },
           },
           {
+            $sort: {createdAt: -1, _id: -1},
+          },
+          {
             $project: {
               _id: 1,
             },
@@ -20254,6 +20670,7 @@ export class ChatbotRepository implements IChatbotRepository {
             _id: 1,
           },
         })
+          .sort({createdAt: -1, _id: -1})
           .skip((page - 1) * limit)
           .limit(limit)
           .map(x => x._id.toString())
@@ -20274,6 +20691,7 @@ export class ChatbotRepository implements IChatbotRepository {
             _id: 1,
           },
         })
+          .sort({createdAt: -1, _id: -1})
           .skip((page - 1) * limit)
           .limit(limit)
           .map(x => x._id.toString())
@@ -21856,8 +22274,14 @@ export class ChatbotRepository implements IChatbotRepository {
     try {
       await this.initReviewSystem();
 
-      const start = startDate ? new Date(startDate) : undefined;
-      const end = endDate ? new Date(endDate) : undefined;
+      const start =
+        startDate && !isNaN(new Date(startDate).getTime())
+          ? new Date(startDate)
+          : undefined;
+      const end =
+        endDate && !isNaN(new Date(endDate).getTime())
+          ? new Date(endDate)
+          : undefined;
 
       if (end) {
         end.setHours(23, 59, 59, 999);
@@ -21892,10 +22316,8 @@ export class ChatbotRepository implements IChatbotRepository {
             updatedBy: userObjectId,
             ...(start || end
               ? {
-                  createdAt: {
-                    ...(start ? {$gte: start} : {}),
-                    ...(end ? {$lte: end} : {}),
-                  },
+                  ...(end ? {createdAt: {$lte: end}} : {}),
+                  ...(start ? {updatedAt: {$gte: start}} : {}),
                 }
               : {}),
           },
@@ -21907,13 +22329,11 @@ export class ChatbotRepository implements IChatbotRepository {
       const rerouteDocs = await this.Reroutes.find({
         reroutes: {
           $elemMatch: {
-            reroutedTo: userObjectId,
+            $or: [{reroutedTo: userObjectId}, {reroutedBy: userObjectId}],
             ...(start || end
               ? {
-                  reroutedAt: {
-                    ...(start ? {$gte: start} : {}),
-                    ...(end ? {$lte: end} : {}),
-                  },
+                  ...(end ? {reroutedAt: {$lte: end}} : {}),
+                  ...(start ? {updatedAt: {$gte: start}} : {}),
                 }
               : {}),
           },
@@ -21922,37 +22342,53 @@ export class ChatbotRepository implements IChatbotRepository {
 
       for (const rerouteDoc of rerouteDocs) {
         for (const reroute of rerouteDoc.reroutes ?? []) {
-          const isModeratedByUser = reroute.reroutedTo?.toString() === userId;
+          const isReroutedToUser = reroute.reroutedTo?.toString() === userId;
+          const isReroutedByUser = reroute.reroutedBy?.toString() === userId;
 
-          if (!isModeratedByUser) {
+          if (!isReroutedToUser && !isReroutedByUser) {
             continue;
           }
 
           const startAt = new Date(reroute.reroutedAt);
-
-          if (start && startAt < start) continue;
-          if (end && startAt > end) continue;
-
           const endAt = reroute.updatedAt ? new Date(reroute.updatedAt) : null;
 
-          activities.push({
-            questionId: rerouteDoc.questionId?.toString(),
+          if (!endAt) continue;
 
-            startAt,
-            endAt,
+          // No overlap
+          if (start && endAt < start) continue;
+          if (end && startAt > end) continue;
 
-            durationMs: endAt ? endAt.getTime() - startAt.getTime() : null,
+          const safeStartAt =
+            startAt < endAt ? startAt : new Date(endAt.getTime() - 60_000);
 
-            // Main lifecycle classification
-            status: 'moderated',
-            activityType: 'moderated',
+          if (isReroutedToUser) {
+            // Expert reviewed the rerouted question
+            if (reroute.status === 'pending') continue;
 
-            // Preserve what moderator actually did
-            outcome: reroute.status,
-
-            reroutedBy: reroute.reroutedBy?.toString(),
-            comment: reroute.comment ?? '',
-          });
+            activities.push({
+              questionId: rerouteDoc.questionId?.toString(),
+              startAt: safeStartAt,
+              endAt,
+              durationMs: Math.max(endAt.getTime() - safeStartAt.getTime(), 1000),
+              status: reroute.status,
+              activityType: 'reviewed',
+              outcome: reroute.status,
+              reroutedBy: reroute.reroutedBy?.toString(),
+              comment: reroute.comment ?? '',
+            });
+          } else if (isReroutedByUser) {
+            // Moderator rerouted the question
+            activities.push({
+              questionId: rerouteDoc.questionId?.toString(),
+              startAt: safeStartAt,
+              endAt,
+              durationMs: Math.max(endAt.getTime() - safeStartAt.getTime(), 1000),
+              status: 'moderated',
+              activityType: 'moderated',
+              outcome: 'rerouted',
+              comment: reroute.comment ?? '',
+            });
+          }
         }
       }
 
@@ -21968,6 +22404,7 @@ export class ChatbotRepository implements IChatbotRepository {
           projection: {
             _id: 1,
             firstAllocationAt: 1,
+            createdAt: 1,
           },
         },
       ).toArray();
@@ -21984,44 +22421,57 @@ export class ChatbotRepository implements IChatbotRepository {
             history,
             originalIndex,
           }))
-          .filter(({history}) => {
+          .filter(({history, originalIndex}) => {
             if (history.updatedBy?.toString() !== userId) {
               return false;
             }
 
+            // Reviewer entries still in-review have not completed their work yet
+            if (originalIndex > 0 && history.status === 'in-review') {
+              return false;
+            }
+
+            const historyUpdatedAt = history.updatedAt
+              ? new Date(history.updatedAt)
+              : null;
+
+            if (!historyUpdatedAt) return false;
+
             const historyCreatedAt = new Date(history.createdAt);
 
-            if (start && historyCreatedAt < start) return false;
+            // An activity must overlap with [start, end]
+            if (start && historyUpdatedAt < start) return false;
             if (end && historyCreatedAt > end) return false;
 
             return true;
           });
 
         for (const {history, originalIndex} of userHistories) {
-          const historyCreatedAt = new Date(history.createdAt);
-
           const historyUpdatedAt = history.updatedAt
             ? new Date(history.updatedAt)
-            : null;
+            : new Date(history.createdAt);
 
-          if (!historyUpdatedAt) continue;
+          let activityStart = new Date(history.createdAt);
 
-          let activityStart = historyCreatedAt;
+          // For author (first submission activity):
+          // Activity began when question was allocated to author (or question was created)
+          if (originalIndex === 0) {
+            const authorAssignedAt = question?.firstAllocationAt
+              ? new Date(question.firstAllocationAt)
+              : (question as any)?.createdAt
+                ? new Date((question as any).createdAt)
+                : null;
 
-          // firstAllocationAt ONLY for actual first submission activity
-          if (originalIndex === 0 && question?.firstAllocationAt) {
-            const firstAllocationAt = new Date(question.firstAllocationAt);
-
-            if (
-              firstAllocationAt <= historyUpdatedAt &&
-              (!start || firstAllocationAt >= start) &&
-              (!end || firstAllocationAt <= end)
-            ) {
-              activityStart = firstAllocationAt;
+            if (authorAssignedAt && authorAssignedAt <= historyUpdatedAt) {
+              activityStart = authorAssignedAt;
+            } else if (activityStart.getTime() >= historyUpdatedAt.getTime()) {
+              activityStart = new Date(historyUpdatedAt.getTime() - 60_000);
             }
           }
 
-          if (activityStart >= historyUpdatedAt) continue;
+          if (activityStart.getTime() >= historyUpdatedAt.getTime()) {
+            activityStart = new Date(historyUpdatedAt.getTime() - 60_000);
+          }
 
           const activityType = originalIndex === 0 ? 'authored' : 'reviewed';
 
@@ -22029,31 +22479,44 @@ export class ChatbotRepository implements IChatbotRepository {
             questionId: submission.questionId?.toString(),
             startAt: activityStart,
             endAt: historyUpdatedAt,
-            durationMs: historyUpdatedAt.getTime() - activityStart.getTime(),
+            durationMs: Math.max(
+              historyUpdatedAt.getTime() - activityStart.getTime(),
+              1000,
+            ),
             status: history.status,
             activityType,
           });
         }
       }
 
-      activities.sort(
-        (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime(),
-      );
-
       const moderatorQuery: any = {
         moderatorId: userObjectId,
-        moderatorAssignedAt: {$ne: null},
-
         $or: [{closedAt: {$ne: null}}, {passedAt: {$ne: null}}],
       };
 
-      // Apply selected date range on when moderation started
       if (start || end) {
-        moderatorQuery.moderatorAssignedAt = {
-          $ne: null,
-          ...(start ? {$gte: start} : {}),
-          ...(end ? {$lte: end} : {}),
-        };
+        const dateConds: any[] = [];
+        if (start) {
+          dateConds.push({
+            $or: [
+              {closedAt: {$gte: start}},
+              {passedAt: {$gte: start}},
+              {moderatorAssignedAt: {$gte: start}},
+            ],
+          });
+        }
+        if (end) {
+          dateConds.push({
+            $or: [
+              {moderatorAssignedAt: {$lte: end}},
+              {closedAt: {$lte: end}},
+              {passedAt: {$lte: end}},
+            ],
+          });
+        }
+        if (dateConds.length) {
+          moderatorQuery.$and = dateConds;
+        }
       }
 
       const moderatedQuestions = await this.QuestionCollection.find(
@@ -22066,17 +22529,12 @@ export class ChatbotRepository implements IChatbotRepository {
             moderatorAssignedAt: 1,
             closedAt: 1,
             passedAt: 1,
+            createdAt: 1,
           },
         },
       ).toArray();
 
       for (const question of moderatedQuestions) {
-        if (!question.moderatorAssignedAt) {
-          continue;
-        }
-
-        const startAt = new Date(question.moderatorAssignedAt);
-
         // Depending on final question state
         const endAt = question.closedAt
           ? new Date(question.closedAt)
@@ -22088,23 +22546,43 @@ export class ChatbotRepository implements IChatbotRepository {
           continue;
         }
 
+        const startAt = question.moderatorAssignedAt
+          ? new Date(question.moderatorAssignedAt)
+          : (question as any).createdAt
+            ? new Date((question as any).createdAt)
+            : new Date(endAt.getTime() - 60_000);
+
+        const safeStartAt =
+          startAt < endAt ? startAt : new Date(endAt.getTime() - 60_000);
+
+        if (start && endAt < start) continue;
+        if (end && safeStartAt > end) continue;
+
         activities.push({
           questionId: question._id.toString(),
-
-          startAt,
+          startAt: safeStartAt,
           endAt,
-
-          durationMs: endAt.getTime() - startAt.getTime(),
-
+          durationMs: Math.max(endAt.getTime() - safeStartAt.getTime(), 1000),
           status: 'moderated',
           activityType: 'moderated',
-
-          // Optional: useful for UI/debugging
           outcome: question.closedAt ? 'closed' : 'passed',
         });
       }
 
-      const filteredActivities = activities
+      // Deduplicate identical activities (same questionId, activityType, and endAt)
+      const seenActivities = new Set<string>();
+      const uniqueActivities = activities.filter(activity => {
+        const key = `${activity.questionId}-${activity.activityType}-${new Date(activity.endAt).getTime()}`;
+        if (seenActivities.has(key)) return false;
+        seenActivities.add(key);
+        return true;
+      });
+
+      uniqueActivities.sort(
+        (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime(),
+      );
+
+      const filteredActivities = uniqueActivities
         .filter(activity => activity.endAt)
         .map(activity => {
           let activityStart = new Date(activity.startAt);
@@ -22278,18 +22756,34 @@ export class ChatbotRepository implements IChatbotRepository {
 
         hours: Array.from(hours.values())
           .sort((a, b) => a.hourStart.getTime() - b.hourStart.getTime())
-          .map(hour => ({
-            ...hour,
+          .map(hour => {
+            const authoredCount = new Set(
+              hour.activities
+                .filter(activity => activity.activityType === 'authored')
+                .map(activity => activity.questionId),
+            ).size;
+            const reviewedCount = new Set(
+              hour.activities
+                .filter(activity => activity.activityType === 'reviewed')
+                .map(activity => activity.questionId),
+            ).size;
+            const moderatedCount = new Set(
+              hour.activities
+                .filter(activity => activity.activityType === 'moderated')
+                .map(activity => activity.questionId),
+            ).size;
 
-            totalQuestions: new Set(
-              hour.activities.map(activity => activity.questionId),
-            ).size,
+            return {
+              ...hour,
 
-            totalWorkDurationMs: hour.activities.reduce(
-              (total, activity) => total + (activity.durationMs ?? 0),
-              0,
-            ),
-          })),
+              totalQuestions: authoredCount + reviewedCount + moderatedCount,
+
+              totalWorkDurationMs: hour.activities.reduce(
+                (total, activity) => total + (activity.durationMs ?? 0),
+                0,
+              ),
+            };
+          }),
       }));
   }
 
@@ -22635,5 +23129,18 @@ export class ChatbotRepository implements IChatbotRepository {
       averageAuditingMinutes,
       averageReroutedCompletionMinutes,
     };
+  }
+
+  async logoutUser(userId: string, session?: ClientSession): Promise<{value: boolean, message: string}> {
+    try {
+      const result = await this.logoutUserFromSession(userId, session);
+      if (result) {
+        return { value: true, message: "User logged out successfully." };
+      } else {
+        return { value: false, message: "Failed to log out user." };
+      }
+    } catch (err) {
+      return { value: false, message: "An error occurred while logging out the user." };
+    }
   }
 }

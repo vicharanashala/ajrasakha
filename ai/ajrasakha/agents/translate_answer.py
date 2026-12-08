@@ -5,13 +5,12 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from anthropic import APITimeoutError, APIConnectionError, APIStatusError
-from langchain_anthropic import ChatAnthropic
+from ajrasakha.agents.llm_trace import trace_llm_request, trace_llm_response
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 
 from ajrasakha.agents.answer_footers import build_expert_queue_content, finalize_synthesis_answer
-from ajrasakha.agents.config import TRANSLATE_MODEL, resolve_question_source
+from ajrasakha.agents.config import TRANSLATE_MODEL, resolve_question_source, get_minimax_chat_model
 from ajrasakha.agents.state import AjraSakhaState, TRANSLATE_PATH_EMPTY_GDB
 from ajrasakha.agents.translation_catalog import language_pair_from_plan, needs_translation, get_two_hour_disclaimer
 from ajrasakha.agents.llm_trace import trace_llm_request, trace_llm_response
@@ -96,7 +95,7 @@ async def _translate_body(
     if not text:
         return body or ""
 
-    llm = ChatAnthropic(model=TRANSLATE_MODEL)
+    llm = get_minimax_chat_model()
     system_prompt = build_translate_system_prompt(script_language, vocal_language)
     human_msg = (
         f"Translate into {vocal_language} using the {script_language} "
@@ -122,6 +121,21 @@ async def _translate_body(
         script_language=script_language,
     )
     return translated if translated.strip() else text
+
+
+async def add_profile_location_prefix(
+    content: str,
+    plan: dict,
+    config: RunnableConfig | None,
+) -> str:
+    """Put the profile-location prefix, in the farmer's language, above a catalog reply."""
+    prefix = plan.get("profile_location_prefix")
+    if not prefix or plan.get("is_follow_up"):
+        return content
+    script, vocal = language_pair_from_plan(plan)
+    if needs_translation(script, vocal):
+        prefix = await _translate_body(prefix, vocal, script, config)
+    return f"{prefix}\n\n{content}"
 
 
 def _reply_message(
@@ -166,7 +180,9 @@ async def translate_answer_node(
             script,
             vocal,
         )
-        content = build_expert_queue_content(script, vocal)
+        content = await add_profile_location_prefix(
+            build_expert_queue_content(script, vocal), plan, config
+        )
         return _finish_turn_reply(content, final_msg, state, outcome="expert_queue")
 
     # Path B: synthesize — translate body + GDB sources + testing only
@@ -179,6 +195,10 @@ async def translate_answer_node(
         logger.warning("translate_answer: path=synthesis but empty body — no-op")
         end_conversation_turn("(empty answer body)", outcome="empty")
         return {}
+    if plan.get("profile_location_prefix") and not plan.get("is_follow_up"):
+        # Before translation, so the prefix is translated with the answer.
+        # (The follow-up node writes it in the follow-up answer's language.)
+        body = f"{plan['profile_location_prefix']}\n\n{body}"
 
     trace_event(
         "translate_answer_input",
@@ -233,6 +253,9 @@ async def translate_answer_node(
             two_hour_disclaimer = get_two_hour_disclaimer(script, vocal)
             content = f"{content.rstrip()}\n\n{two_hour_disclaimer}"
         
+        from ajrasakha.agents.tool_output_formatters import _ensure_weather_answer_spacing
+        content = _ensure_weather_answer_spacing(content)
+
         trace_event(
             "translate_answer_final",
             content_preview=content[:2000],
@@ -243,7 +266,7 @@ async def translate_answer_node(
     except (APITimeoutError, APIConnectionError) as exc:
         logger.warning("translate_answer failed (%s) — untranslated body + synthesis footers", exc)
         content = finalize_synthesis_answer(
-            _message_to_text(final_msg),
+            body,
             script_language=script,
             vocal_language=vocal,
             gdb_data=gdb_data,
@@ -261,7 +284,7 @@ async def translate_answer_node(
             exc,
         )
         content = finalize_synthesis_answer(
-            _message_to_text(final_msg),
+            body,
             script_language=script,
             vocal_language=vocal,
             gdb_data=gdb_data,

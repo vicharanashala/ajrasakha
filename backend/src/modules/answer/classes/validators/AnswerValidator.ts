@@ -31,6 +31,22 @@ class SourceItem {
   })
   @IsOptional()
   page?: string | number;
+
+  @JSONSchema({
+    description: 'Name/title of the source document',
+    example: 'Package of Practices Wheat Punjab',
+  })
+  @IsOptional()
+  @IsString()
+  sourceName?: string;
+
+  @JSONSchema({
+    description: 'Type of source: hyper_local, state, central, district, or other',
+    example: 'state',
+  })
+  @IsOptional()
+  @IsIn(['hyper_local', 'state', 'central', 'district', 'other'])
+  sourceType?: 'hyper_local' | 'state' | 'central' | 'district' | 'other';
 }
 class AddAnswerBody {
   @JSONSchema({
@@ -543,6 +559,16 @@ class UpdateAnswerBody {
   closeIntent?: 'gdb' | 'notify';
 }
 
+class DetectChemicalsBody {
+  @JSONSchema({
+    description: 'Text to scan for chemicals',
+    example: 'Apply Aldrin 30 EC or Chlorpyrifos on the affected crops.',
+  })
+  @IsNotEmpty()
+  @IsString()
+  text: string;
+}
+
 export const ANSWER_VALIDATORS = [
   AddAnswerBody,
   AnswerResponse,
@@ -552,6 +578,7 @@ export const ANSWER_VALIDATORS = [
   SubmissionResponse,
   ReviewAnswerBody,
   FetchAiInitialAnswerBody,
+  DetectChemicalsBody,
 ];
 
 export {
@@ -563,4 +590,5 @@ export {
   SubmissionResponse,
   ReviewAnswerBody,
   FetchAiInitialAnswerBody,
+  DetectChemicalsBody,
 };
