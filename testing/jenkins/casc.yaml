@@ -41,7 +41,7 @@ security:
     useScriptSecurity: false
 
 jobs:
-  - script: >
+  - script: |
       def repoOwnerName = System.getenv('GITHUB_REPO_OWNER') ?: 'vicharanashala'
       def repoName = System.getenv('GITHUB_REPO_NAME') ?: 'ajrasakha'
       def hasGithubToken = (System.getenv('GITHUB_TOKEN') ?: '').trim().length() > 0
@@ -49,6 +49,7 @@ jobs:
       def layer3Cron = System.getenv('LAYER3_CRON') ?: 'H 2 * * *'
       def hasLocalOrigin = new File('/repo-origin/.git').exists()
       def localBranch = System.getenv('LOCAL_DEV_BRANCH') ?: '*/feat/jenkins-testing-integration'
+      def githubRepoUrl = 'https://github.com/' + repoOwnerName + '/' + repoName + '.git'
 
       multibranchPipelineJob('ajrasakha-pr-pipeline') {
         displayName('Ajrasakha PR & Branch CI (Layers 1 & 2)')
@@ -60,6 +61,8 @@ jobs:
                 id('ajrasakha-github-pr')
                 repoOwner(repoOwnerName)
                 repository(repoName)
+                repositoryUrl(githubRepoUrl)
+                configuredByUrl(false)
                 if (hasGithubToken) {
                   credentialsId('github-pat')
                 }
@@ -99,7 +102,7 @@ jobs:
         }
       }
 
-      def layer3RepoUrl = hasLocalOrigin ? 'file:///repo-origin' : "https://github.com/${repoOwnerName}/${repoName}.git"
+      def layer3RepoUrl = hasLocalOrigin ? 'file:///repo-origin' : githubRepoUrl
       def layer3Branch = hasLocalOrigin ? localBranch : '*/main'
 
       pipelineJob('ajrasakha-layer3-nightly') {
