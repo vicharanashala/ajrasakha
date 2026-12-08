@@ -1,2 +1,4 @@
 .seed/
 stack/certs/
+results/*_stats_history.csv
+results/*_exceptions.csv

@@ -2,6 +2,7 @@
 
 **Project 7 — Reviewer System Load and SLA Testing**
 Environment: local full stack (real backend, MongoDB 1-node replica set with TLS, Firebase Auth emulator), single machine.
+Backend under test: upstream `main` at `c133784` (re-run on 2026-12-08; the first run in August used an older `main`).
 Tooling: Locust (see `README.md`). Each cell below is a 90-second headless run; latencies in ms.
 
 Absolute numbers reflect this machine, not production hardware — what transfers
@@ -13,24 +14,32 @@ is the *relative* degradation curve and the correctness findings.
 
 | Load | Users | Requests | Failures | Queue fetch med / p95 / p99 | Sign-in med / p95 |
 |---|---|---|---|---|---|
-| 1x | 50 | 4,340 | 0 | 16 / 29 / 69 | 2 / 4 |
-| 5x | 250 | 20,970 | 0 | 25 / 79 / 160 | 2 / 10 |
-| 10x | 500 | 32,942 | 0 | **600 / 1,100 / 1,300** | 6 / 51 |
+| 1x | 50 | 4,432 | 0 | 12 / 17 / 48 | 2 / 3 |
+| 5x | 250 | 21,370 | 0 | 11 / 23 / 68 | 2 / 3 |
+| 10x | 500 | 42,688 | 0 | 14 / 63 / 160 | 2 / 6 |
 
-**Verdict:** no failures even at 500 concurrent experts, but queue-fetch latency
-degrades ~24x between 5x and 10x (median 25 → 600 ms). Auth itself is never the
-bottleneck; the `GET /answers/submissions` aggregation is.
+**Verdict:** no failures even at 500 concurrent experts. The queue fetch
+(`GET /answers/submissions`) is the part that slows down first (p95 17 → 63 ms
+from 1x to 10x), but it stays far inside the SLA. In the August run (older
+`main`, slower machine) this fetch degraded to a 600 ms median at 10x. The
+queue-loading change merged since (#1410) is the likely reason, but this run
+cannot separate it from the hardware difference.
 
 ### 1.2 Question ingestion (`POST /questions/`)
 
+1x = 100 creators spawned at the same moment, so 100 questions enter the
+pipeline at once (the brief's baseline), then each keeps posting every 1–3 s.
+
 | Load | Users | Requests | Failures | med / p95 / p99 |
 |---|---|---|---|---|
-| 1x | 10 | 441 | 0 | 16 / 21 / 46 |
-| 5x | 50 | 2,205 | 0 | 14 / 26 / 56 |
-| 10x | 100 | 4,363 | 0 | 15 / 34 / 120 |
+| 1x | 100 | 4,495 | 0 | 9 / 14 / 230 |
+| 5x | 500 | 22,126 | 0 | 15 / 100 / 770 |
+| 10x | 1,000 | 34,247 | 0 | **550 / 960 / 1,900** |
 
-**Verdict:** question ingestion scales cleanly — flat latency to ~49 req/s.
-Not a bottleneck.
+**Verdict:** no request fails at any level, but ingestion saturates at 10x:
+throughput stops growing (~250 → ~380 req/s for 2x the users) and the median
+jumps from 15 ms to 550 ms. The p99 at 1x (230 ms) is the initial burst of
+100 simultaneous creates.
 
 ### 1.3 Full reviewer cycle (answer submission + 3 accepted reviews + promotion check)
 
@@ -40,16 +49,18 @@ traffic):
 
 | Load | Users | Accept fails | Submit fails | Accept med / p95 | Submit med / p95 | Cycles promoted |
 |---|---|---|---|---|---|---|
-| 1x | 10 | 0 / 1,589 | 0 / 530 | 32 / 57 | 34 / 53 | 529 / 529 (100%) |
-| 5x | 50 | 93 / 4,810 (1.9%) | 22 / 1,638 (1.3%) | 160 / 810 | 180 / 780 | 1,500 / 1,593 (94%) |
-| 10x | 100 | 438 / 2,662 (16.5%) | 519 / 1,435 (36.2%) | 860 / 3,500 | 1,800 / 3,000 | 448 / 868 (52%) |
+| 1x | 10 | 0 / 1,683 | 0 / 561 | 14 / 28 | 16 / 25 | 561 / 561 (100%) |
+| 5x | 50 | 0 / 7,449 | 0 / 2,489 | 44 / 140 | 41 / 140 | 2,477 / 2,477 (100%) |
+| 10x | 100 | 142 / 8,543 (1.7%) | 7 / 2,876 (0.2%) | 280 / 1,100 | 290 / 750 | 2,696 / 2,838 (95%) |
 
-**Verdict: this is where the pipeline breaks.** At 5x, review HTTP errors
-appear (~2%) and 6% of cycles fail to promote. At 10x, over a third of answer
-submissions fail, p95 exceeds 3s, and barely half of the review cycles reach
-promotion. The dominant error body is
-`InternalServerError: Failed to increment approved count … MongoServerError:
-Write conflict during plan execution` — see Finding 3 for why these conflicts
+**Verdict: this is still where the pipeline breaks.** 1x and 5x are clean.
+At 10x, accepted reviews start failing with 500s, review p95 passes 1 s, and
+5% of review cycles never reach promotion (a lost review leaves the answer
+stuck at 2 of 3 approvals). The August run on an older `main` and slower
+hardware broke earlier (2% errors at 5x, 52% of cycles promoted at 10x); the
+failure mode is the same. The dominant error body is
+`InternalServerError: Error while incrementing approval count of answer … More:
+MongoServerError: … Write conflict during plan execution` (re-checked on current `main`) — see Finding 3 for why these conflicts
 are not retried even though a retry wrapper exists.
 
 ## 2. Correctness findings
@@ -61,7 +72,7 @@ Observed: **every** first answer to a never-opened (`currentExpertOpenedAt:
 null`) AJRASAKHA question hangs for exactly ~60.0s (MongoDB's
 `transactionLifetimeLimitSeconds`) and then fails (2/2 rounds).
 
-Cause: in `AnswerService.reviewAnswer`'s first-submission path, the code calls
+Cause: in `AnswerReviewService.reviewAnswer`'s first-submission path, the code calls
 `questionSubmissionRepo.markQuestionOpenedByExpert()` **without the transaction
 session** while the surrounding transaction has already written to the same
 `question_submissions` document. The non-transactional write blocks on the
@@ -94,8 +105,8 @@ guarded conditional update.
 `BaseService._withTransaction` **does** retry transient errors (3 attempts,
 jittered backoff, checks `TransientTransactionError` / code 112). But the
 approval-increment path catches the raw `MongoServerError` in the repository
-and re-throws it wrapped in an `InternalServerError` (observed response body:
-`Failed to increment approved count … Write conflict during plan execution`).
+and re-throws it wrapped in an `InternalServerError` (observed response body on
+current `main`: `Error while incrementing approval count … Write conflict during plan execution`).
 The wrapper has no error labels and no code 112, so the retry check never
 recognizes it as transient — every write conflict on `incrementApprovalCount`
 becomes an immediate client-facing 500 and a lost review. This accounts for
@@ -156,7 +167,7 @@ no state corruption. The failure mode is availability (raced requests get
 
 Reproduce: `python race_probe.py --mode allocation --shots 6 --rounds 6`
 
-`QuestionService.allocateExperts` validates "expert already in queue" and the
+`AllocationService.allocateExperts` validates "expert already in queue" and the
 10-expert cap by reading the submission inside its transaction and checking
 in application code (check-then-act). Under concurrent allocation requests
 for the **same expert**, multiple transactions read the same snapshot, all
@@ -217,16 +228,29 @@ does not exercise the closed-question edit or push-to-GDB flows. Setup note: the
 question's state/district in the LGD reference collections and sets
 `details.normalised_crop`, since the approval path hard-blocks on both.
 
+## 2a. Re-verification on current `main` (2026-12-08)
+
+Every probe was re-run against `main` at `c133784`:
+
+| Probe | Result on current `main` |
+|---|---|
+| `deadlock` (Finding 1) | still reproduces: 2/2 first answers hang 60.0 s |
+| `duplicate` (Finding 2) | still reproduces: 3/5 rounds commit two accepted reviews from one reviewer |
+| `reputation` (Finding 4) | ledger still consistent; one round also hit Finding 2 |
+| `multi` (Finding 6) | holds: only the current assignee commits, 8/8 rounds |
+| `allocation` (Finding 7) | still reproduces: 4 copies of the same expert in the queue in 2/2 duplicate rounds. The optimistic queue-length guard added in #1602 does not stop it. Cap held at 10, one workload grant per question. |
+| `moderator` (Finding 8) | holds: closed once, incentive paid once, one success, 3/3 rounds |
+
 ## 3. SLA recommendations
 
 Based on the observed knee points (single-machine baseline):
 
 | Metric | Proposed SLA | Observed at 1x | Breaks at |
 |---|---|---|---|
-| Expert login → queue visible | p95 < 500 ms | 29 ms | ~10x (1.1 s) |
-| Question ingestion | p95 < 200 ms | 21 ms | not reached (10x OK) |
-| Review submission | p95 < 1 s, error rate < 1% | 57 ms / 0% | 5x (810 ms / ~2%) |
-| Review cycle completion (3 approvals) | > 99% | 100% | 5x (94%) |
+| Expert login → queue visible | p95 < 500 ms | 17 ms | not reached (10x: 63 ms) |
+| Question ingestion | p95 < 200 ms | 14 ms | 10x (960 ms) |
+| Review submission | p95 < 1 s, error rate < 1% | 28 ms / 0% | 10x (1.1 s / 1.7%) |
+| Review cycle completion (3 approvals) | > 99% | 100% | 10x (95%) |
 | Expert allocation (manual endpoint) | < 30 s per brief; p95 < 1 s proposed | < 0.3 s | not reached (correctness breaks first — Finding 7) |
 | Moderator final approval | p95 < 1 s | < 0.2 s | not reached (gate holds — Finding 8) |
 
