@@ -13,7 +13,7 @@ pipeline {
     choice(
       name: 'RUN_SCOPE',
       choices: ['auto', 'all', 'layer1-only', 'layer2-only', 'layer3-only'],
-      description: 'auto: path-filtered Layer 1 + Layer 2 on feature branches, full 3 layers on main/nightly; all: run every layer'
+      description: 'auto: PR/branch path-filtered Layer 1 + contract-gated Layer 2, scheduled-only Layer 3; all: run every layer'
     )
     booleanParam(
       name: 'INCLUDE_APIS_PLAYWRIGHT',
@@ -27,11 +27,6 @@ pipeline {
     )
   }
 
-  triggers {
-    // Automated nightly Layer 3 + full regression verification at 02:00 UTC
-    cron('H 2 * * *')
-  }
-
   environment {
     CI = 'true'
     NODE_ENV = 'test'
@@ -43,39 +38,104 @@ pipeline {
     stage('Prepare & Scope Detection') {
       steps {
         script {
+          def isPR = (env.CHANGE_ID != null && env.CHANGE_ID.trim() != '')
+          def targetBranch = (env.CHANGE_TARGET ?: 'main').trim()
+
           env.CHANGED_FILES = sh(
-            script: '''
-              git fetch --depth=1 origin main >/dev/null 2>&1 || true
-              if git rev-parse --verify origin/main >/dev/null 2>&1; then
-                git diff --name-only origin/main...HEAD || true
+            script: """
+              TARGET_BRANCH='${targetBranch}'
+              git fetch --no-tags origin "+refs/heads/\${TARGET_BRANCH}:refs/remotes/origin/\${TARGET_BRANCH}" >/dev/null 2>&1 || true
+              if [ -f "\$(git rev-parse --git-dir)/shallow" ]; then
+                git fetch --unshallow >/dev/null 2>&1 || git fetch --deepen=100 >/dev/null 2>&1 || true
+              fi
+              if git rev-parse --verify "origin/\${TARGET_BRANCH}" >/dev/null 2>&1; then
+                git diff --name-only "origin/\${TARGET_BRANCH}...HEAD" 2>/dev/null || git diff --name-only "origin/\${TARGET_BRANCH}..HEAD" 2>/dev/null || echo "__ALL__"
               else
                 git diff --name-only HEAD~1..HEAD 2>/dev/null || echo "__ALL__"
               fi
-            ''',
+            """,
             returnStdout: true
           ).trim()
 
           def isNightly = currentBuild.getBuildCauses('hudson.triggers.TimerTrigger$TimerTriggerCause').size() > 0
-          def isMain = (env.BRANCH_NAME == 'main' || env.GIT_BRANCH?.endsWith('/main'))
-          def forceAll = (params.RUN_SCOPE == 'all' || isMain || isNightly || env.CHANGED_FILES == '__ALL__' || env.CHANGED_FILES == '')
+          def isLayer3Job = (env.JOB_NAME?.contains('layer3') ?: false)
+          def isScheduledE2E = (isNightly || isLayer3Job)
+          def isMain = (env.BRANCH_NAME == 'main' || env.GIT_BRANCH == 'main' || env.GIT_BRANCH?.endsWith('/main'))
+          def forceAll = (params.RUN_SCOPE == 'all' || (!isPR && isMain) || env.CHANGED_FILES == '__ALL__' || env.CHANGED_FILES == '')
 
-          env.RUN_LAYER1 = (params.RUN_SCOPE in ['auto', 'all', 'layer1-only']).toString()
-          env.RUN_LAYER2 = (params.RUN_SCOPE in ['auto', 'all', 'layer2-only']).toString()
-          env.RUN_LAYER3 = (params.RUN_SCOPE == 'all' || params.RUN_SCOPE == 'layer3-only' || isMain || isNightly || (params.RUN_SCOPE == 'auto' && env.GIT_BRANCH?.contains('jenkins'))).toString()
+          def changedLines = env.CHANGED_FILES.split(/\r?\n/).collect { it.trim() }.findAll { it }
+          def hasChangedPrefix = { List<String> prefixes ->
+            changedLines.any { file -> prefixes.any { prefix -> file == prefix || file.startsWith(prefix) } }
+          }
 
-          def changed = env.CHANGED_FILES
-          env.RUN_L1_BACKEND = (forceAll || changed.contains('backend/') || changed.contains('testing/runners/backend-runner.js')).toString()
-          env.RUN_L1_FRONTEND = (forceAll || changed.contains('frontend/') || changed.contains('testing/runners/frontend-runner.js')).toString()
-          env.RUN_L1_TESTERS = (forceAll || changed.contains('testers-dashboard/')).toString()
-          env.RUN_L1_AI = (forceAll || changed.contains('ai/') || changed.contains('testing/runners/ai-runner.js')).toString()
-          env.RUN_L1_MCP = (forceAll || changed.contains('mcp/') || changed.contains('testing/runners/mcp-runner.js')).toString()
-          env.RUN_L1_GDB_DRAFT = (forceAll || changed.contains('gdb-draft/') || changed.contains('testing/runners/gdb-draft-runner.js')).toString()
-          env.RUN_L1_APIS = (params.INCLUDE_APIS_PLAYWRIGHT && (forceAll || changed.contains('apis/'))).toString()
+          env.RUN_L1_BACKEND = (forceAll || hasChangedPrefix(['backend/', 'testing/runners/backend-runner.js', 'testing/reporters/format-backend-report.js'])).toString()
+          env.RUN_L1_FRONTEND = (forceAll || hasChangedPrefix(['frontend/', 'testing/runners/frontend-runner.js', 'testing/reporters/format-frontend-report.js'])).toString()
+          env.RUN_L1_TESTERS = (forceAll || hasChangedPrefix(['testers-dashboard/'])).toString()
+          env.RUN_L1_AI = (forceAll || hasChangedPrefix(['ai/', 'testing/runners/ai-runner.js', 'testing/reporters/format-ai-report.py'])).toString()
+          env.RUN_L1_MCP = (forceAll || hasChangedPrefix(['mcp/', 'testing/runners/mcp-runner.js', 'testing/reporters/format-mcp-report.js'])).toString()
+          env.RUN_L1_GDB_DRAFT = (forceAll || hasChangedPrefix(['gdb-draft/', 'testing/runners/gdb-draft-runner.js', 'testing/reporters/format-gdb-draft-report.py'])).toString()
+          env.RUN_L1_APIS = (params.INCLUDE_APIS_PLAYWRIGHT && (forceAll || hasChangedPrefix(['apis/']))).toString()
+
+          def anyLayer1App = (
+            env.RUN_L1_BACKEND == 'true' ||
+            env.RUN_L1_FRONTEND == 'true' ||
+            env.RUN_L1_TESTERS == 'true' ||
+            env.RUN_L1_AI == 'true' ||
+            env.RUN_L1_MCP == 'true' ||
+            env.RUN_L1_GDB_DRAFT == 'true' ||
+            env.RUN_L1_APIS == 'true'
+          )
+
+          def interconnectedChanged = (
+            forceAll ||
+            hasChangedPrefix([
+              'backend/',
+              'frontend/',
+              'testers-dashboard/',
+              'ai/',
+              'mcp/',
+              'gdb-draft/',
+              'apis/',
+              'testing/contracts/',
+              'package.json',
+              'Jenkinsfile'
+            ])
+          )
+
+          if (params.RUN_SCOPE == 'all') {
+            env.RUN_LAYER1 = 'true'
+            env.RUN_LAYER2 = 'true'
+            env.RUN_LAYER3 = 'true'
+          } else if (params.RUN_SCOPE == 'layer1-only') {
+            env.RUN_LAYER1 = 'true'
+            env.RUN_LAYER2 = 'false'
+            env.RUN_LAYER3 = 'false'
+          } else if (params.RUN_SCOPE == 'layer2-only') {
+            env.RUN_LAYER1 = 'false'
+            env.RUN_LAYER2 = 'true'
+            env.RUN_LAYER3 = 'false'
+          } else if (params.RUN_SCOPE == 'layer3-only') {
+            env.RUN_LAYER1 = 'false'
+            env.RUN_LAYER2 = 'false'
+            env.RUN_LAYER3 = 'true'
+          } else if (isScheduledE2E) {
+            // Scheduled nightly / dedicated Layer 3 job runs full E2E without being blocked by Layer 1
+            env.RUN_LAYER1 = 'false'
+            env.RUN_LAYER2 = 'false'
+            env.RUN_LAYER3 = 'true'
+          } else {
+            // auto mode on PRs & branch pushes: app-isolated Layer 1 + contract-triggered Layer 2
+            env.RUN_LAYER1 = anyLayer1App.toString()
+            env.RUN_LAYER2 = interconnectedChanged.toString()
+            env.RUN_LAYER3 = 'false'
+          }
 
           def nodeVer = sh(script: 'node -v', returnStdout: true).trim()
           def pnpmVer = sh(script: 'pnpm -v', returnStdout: true).trim()
           def pyVer = sh(script: '"$PYTHON_BIN" --version', returnStdout: true).trim()
+          echo "Trigger -> PR=${isPR} (ID=${env.CHANGE_ID ?: 'none'}, target=${targetBranch}), Main=${isMain}, ScheduledE2E=${isScheduledE2E}"
           echo "Runtime check -> Node: ${nodeVer}, pnpm: ${pnpmVer}, Python: ${pyVer}"
+          echo "Changed files (${changedLines.size()}): ${changedLines.take(25).join(', ')}${changedLines.size() > 25 ? ' ...' : ''}"
           echo "Scope -> Layer1=${env.RUN_LAYER1} (BE=${env.RUN_L1_BACKEND}, FE=${env.RUN_L1_FRONTEND}, TD=${env.RUN_L1_TESTERS}, AI=${env.RUN_L1_AI}, MCP=${env.RUN_L1_MCP}, GDB=${env.RUN_L1_GDB_DRAFT}, APIs=${env.RUN_L1_APIS}) | Layer2=${env.RUN_LAYER2} | Layer3=${env.RUN_LAYER3}"
         }
       }
@@ -89,22 +149,24 @@ pipeline {
         stage('L1: Reviewer Backend & Testers Dashboard') {
           when { expression { return env.RUN_L1_BACKEND == 'true' || env.RUN_L1_TESTERS == 'true' } }
           steps {
-            script {
-              if (env.RUN_L1_BACKEND == 'true') {
-                sh '''
-                  cd backend
-                  pnpm install --no-frozen-lockfile
-                  pnpm run build
-                '''
-                sh 'npm run test:layer1:backend'
-              }
-              if (env.RUN_L1_TESTERS == 'true') {
-                sh '''
-                  if [ ! -d backend/node_modules ]; then
-                    cd backend && pnpm install --no-frozen-lockfile && cd ..
-                  fi
-                  cd testers-dashboard/backend && pnpm install --no-frozen-lockfile && npx vitest run
-                '''
+            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+              script {
+                if (env.RUN_L1_BACKEND == 'true') {
+                  sh '''
+                    cd backend
+                    pnpm install --no-frozen-lockfile
+                    pnpm run build
+                  '''
+                  sh 'npm run test:layer1:backend'
+                }
+                if (env.RUN_L1_TESTERS == 'true') {
+                  sh '''
+                    if [ ! -d backend/node_modules ]; then
+                      cd backend && pnpm install --no-frozen-lockfile && cd ..
+                    fi
+                    cd testers-dashboard/backend && pnpm install --no-frozen-lockfile && npx vitest run
+                  '''
+                }
               }
             }
           }
@@ -113,14 +175,16 @@ pipeline {
         stage('L1: Reviewer Frontend') {
           when { expression { return env.RUN_L1_FRONTEND == 'true' } }
           steps {
-            sh '''
-              cd frontend
-              pnpm install --no-frozen-lockfile
-              mkdir -p reports
-              pnpm run build > reports/frontend-build.log 2>&1 || true
-              cat reports/frontend-build.log
-            '''
-            sh 'npm run test:layer1:frontend'
+            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+              sh '''
+                cd frontend
+                pnpm install --no-frozen-lockfile
+                mkdir -p reports
+                pnpm run build > reports/frontend-build.log 2>&1 || true
+                cat reports/frontend-build.log
+              '''
+              sh 'npm run test:layer1:frontend'
+            }
           }
         }
 
@@ -128,35 +192,45 @@ pipeline {
         stage('L1: AI & LangGraph') {
           when { expression { return env.RUN_L1_AI == 'true' } }
           steps {
-            sh '''
-              uv pip install --python "$PYTHON_BIN" --no-deps -e ./ai
-              npm run test:layer1:ai
-            '''
+            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+              sh '''
+                uv pip install --python "$PYTHON_BIN" --no-deps -e ./ai
+                npm run test:layer1:ai
+              '''
+            }
           }
         }
 
         stage('L1: MCP Servers') {
           when { expression { return env.RUN_L1_MCP == 'true' } }
           steps {
-            sh 'npm run test:layer1:mcp'
+            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+              sh 'npm run test:layer1:mcp'
+            }
           }
         }
 
         stage('L1: GDB Draft Service') {
           when { expression { return env.RUN_L1_GDB_DRAFT == 'true' } }
           steps {
-            sh 'npm run test:layer1:gdb-draft'
+            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+              sh 'npm run test:layer1:gdb-draft'
+            }
           }
         }
 
         stage('L1: APIs (Playwright, FastAPI & Promptfoo)') {
           when { expression { return env.RUN_L1_APIS == 'true' } }
           steps {
-            sh '''
-              npm install --no-audit --no-fund
-              npx playwright install chromium
-              npm run test:layer1:apis
-            '''
+            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+              sh '''
+                npm install --no-audit --no-fund
+                if ! ls "${PLAYWRIGHT_BROWSERS_PATH}/chromium"* >/dev/null 2>&1; then
+                  npx playwright install chromium
+                fi
+                npm run test:layer1:apis
+              '''
+            }
           }
         }
       }
@@ -240,7 +314,25 @@ pipeline {
         reportName: 'L1 GDB Draft Report'
       ])
 
-      archiveArtifacts allowEmptyArchive: true, artifacts: 'backend/reports/*.md,backend/reports/*.json,frontend/reports/*.md,frontend/reports/*.json,frontend/reports/*.log,ai/reports/*.md,ai/reports/*.json,mcp/reports/*.md,mcp/reports/*.json,gdb-draft/reports/*.md,gdb-draft/reports/*.json,apis/testing/reports/*.md,apis/testing/reports/*.json,testing/contracts/reports/*.md,testing/e2e-synthetic/reports/*.md'
+      publishHTML(target: [
+        allowMissing: true,
+        alwaysLinkToLastBuild: true,
+        keepAll: true,
+        reportDir: 'testing/contracts/reports',
+        reportFiles: 'contracts-verification-report.html',
+        reportName: 'L2 Cross-Boundary Contracts Report'
+      ])
+
+      publishHTML(target: [
+        allowMissing: true,
+        alwaysLinkToLastBuild: true,
+        keepAll: true,
+        reportDir: 'testing/e2e-synthetic/reports',
+        reportFiles: 'synthetic-journey-report.html',
+        reportName: 'L3 E2E Synthetic Journey Report'
+      ])
+
+      archiveArtifacts allowEmptyArchive: true, artifacts: 'backend/reports/*.md,backend/reports/*.json,frontend/reports/*.md,frontend/reports/*.json,frontend/reports/*.log,ai/reports/*.md,ai/reports/*.json,mcp/reports/*.md,mcp/reports/*.json,gdb-draft/reports/*.md,gdb-draft/reports/*.json,apis/testing/reports/*.md,apis/testing/reports/*.json,testing/contracts/reports/*.md,testing/contracts/reports/*.html,testing/e2e-synthetic/reports/*.md,testing/e2e-synthetic/reports/*.html'
     }
   }
 }

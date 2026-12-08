@@ -7,6 +7,7 @@ import { runAiMcpSuite } from './suites/ai-mcp-contracts.js';
 import { runMicroservicesSuite } from './suites/microservices.js';
 import { runTypeParitySuite } from './suites/type-parity.js';
 import { runEdgeCasesSuite } from './suites/edge-cases.js';
+import { escapeHtml, renderHtmlReport, renderStatusBadge } from '../reporters/html-summary.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -111,6 +112,44 @@ md += `\n---\n`;
 md += `*Report generated automatically by Ajrasakha Layer 2 Enterprise Contract Gatekeeper*\n`;
 
 fs.writeFileSync(reportPath, md, 'utf8');
+
+const htmlPath = path.join(reportsDir, 'contracts-verification-report.html');
+const html = renderHtmlReport({
+  title: 'Ajrasakha Layer 2: Cross-Boundary Contract Gate',
+  subtitle: `Execution Time: ${results.timestamp}`,
+  cards: [
+    { label: 'Total Contracts', value: results.contractsChecked },
+    { label: 'Passed', value: results.passed },
+    { label: 'Failed', value: results.failed },
+    { label: 'Compliance', value: `${complianceScore}%` },
+  ],
+  sections: [
+    {
+      title: 'Category Summary',
+      headers: ['Category', 'Total', 'Passed', 'Failed', 'Rate'],
+      rows: Object.entries(results.categories).map(([cat, stats]) => {
+        const rate = Math.round((stats.passed / stats.total) * 100);
+        const badge =
+          stats.failed === 0
+            ? renderStatusBadge('100% PASS', true)
+            : renderStatusBadge(`${rate}% (${stats.failed} FAIL)`, false);
+        return [`<strong>${escapeHtml(cat)}</strong>`, stats.total, stats.passed, stats.failed, badge];
+      }),
+    },
+    {
+      title: 'Contract & Edge Case Details',
+      headers: ['Category', 'Contract / Service', 'Status', 'Verification Summary'],
+      rows: results.details.map((d) => [
+        `<strong>${escapeHtml(d.category)}</strong>`,
+        `<code>${escapeHtml(d.name)}</code>`,
+        renderStatusBadge(d.status, d.status === 'PASS'),
+        escapeHtml(d.message),
+      ]),
+    },
+  ],
+});
+
+fs.writeFileSync(htmlPath, html, 'utf8');
 
 console.log('\n\x1b[1m\x1b[36m═══════════════════════════════════════════════════════════════════════════════\x1b[0m');
 console.log(`  \x1b[1mCONTRACT VERIFICATION COMPLETED:\x1b[0m ${results.passed}/${results.contractsChecked} Passed (${results.failed} Failures)`);

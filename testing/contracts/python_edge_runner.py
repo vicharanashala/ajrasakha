@@ -22,7 +22,7 @@ import types
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -429,7 +429,7 @@ def test_answer_check_and_golden_api(results: list[dict], TestClient) -> None:
 
     ai_dir = ROOT / "ai"
     with isolated_app_env(ai_dir):
-        # Provide lightweight stub for heavy ML deps if not installed in minimal CI
+        # Provide lightweight stub for heavy/optional ML & embedding deps if unavailable in minimal CI
         for optional_mod in ("sentence_transformers", "FlagEmbedding"):
             if optional_mod not in sys.modules:
                 try:
@@ -439,22 +439,51 @@ def test_answer_check_and_golden_api(results: list[dict], TestClient) -> None:
                     stub.SentenceTransformer = MagicMock()
                     sys.modules[optional_mod] = stub
 
+        if "ajrasakha.tools.golden.golden_embeddings" not in sys.modules:
+            try:
+                __import__("ajrasakha.tools.golden.golden_embeddings")
+            except ImportError:
+                emb_stub = types.ModuleType("ajrasakha.tools.golden.golden_embeddings")
+                emb_stub.embed_text = AsyncMock(return_value=[0.0] * 1024)
+                sys.modules["ajrasakha.tools.golden.golden_embeddings"] = emb_stub
+
         def check_golden_api_contracts():
-            from ajrasakha.tools.golden import golden_api
+            prev_env = {
+                k: os.environ.get(k)
+                for k in ("GOLDEN_MONGODB_URI", "GOLDEN_MONGODB_INDEX")
+            }
+            if not prev_env["GOLDEN_MONGODB_URI"]:
+                os.environ["GOLDEN_MONGODB_URI"] = "mongodb://localhost:27017/test"
+            if not prev_env["GOLDEN_MONGODB_INDEX"]:
+                os.environ["GOLDEN_MONGODB_INDEX"] = "test_vector_index"
+            try:
+                from ajrasakha.tools.golden import golden_api
 
-            client = TestClient(golden_api.app)
-            assert client.get("/health").status_code == 200
-            r422 = client.post("/v1/gdb/search", json={"rephrased_query": "wheat rust"})
-            assert r422.status_code == 422, f"expected 422 missing crop/state, got {r422.status_code}"
+                client = TestClient(golden_api.app)
+                assert client.get("/health").status_code == 200
+                r422 = client.post("/v1/gdb/search", json={"rephrased_query": "wheat rust"})
+                assert r422.status_code == 422, f"expected 422 missing crop/state, got {r422.status_code}"
 
-            with patch.object(
-                golden_api,
-                "check_pending_duplicate",
-                side_effect=ValueError("question_id or rephrased_query/crop/state required"),
-            ):
-                r400 = client.post("/v1/gdb/check-pending-duplicate", json={})
-                assert r400.status_code == 400, f"expected 400, got {r400.status_code}"
-            return "Verified Golden API /health 200, /v1/gdb/search 422, and duplicate-check 400"
+                r422_dup = client.post("/v1/gdb/check-pending-duplicate", json={})
+                assert r422_dup.status_code == 422, f"expected 422 empty duplicate body, got {r422_dup.status_code}"
+
+                with patch.object(
+                    golden_api,
+                    "check_pending_duplicate",
+                    side_effect=ValueError("invalid question_id"),
+                ):
+                    r400 = client.post(
+                        "/v1/gdb/check-pending-duplicate",
+                        json={"question_id": "invalid-id"},
+                    )
+                    assert r400.status_code == 400, f"expected 400, got {r400.status_code}"
+                return "Verified Golden API /health 200, /v1/gdb/search 422, and duplicate-check 422/400"
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
 
         run_check(results, "Live-Service:golden_api", "Search 422 & Duplicate Check 400 Gates", check_golden_api_contracts)
 

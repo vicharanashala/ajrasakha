@@ -1,12 +1,12 @@
 jenkins:
-  systemMessage: "Ajrasakha Enterprise 3-Layer Testing Suite CI (Free Self-Hosted Controller + Agent)"
+  systemMessage: "Ajrasakha Enterprise 3-Layer Testing Suite CI (PR-Gated Layers 1 & 2 + Scheduled Layer 3 E2E)"
   numExecutors: 4
   mode: NORMAL
   securityRealm:
     local:
       allowsSignup: false
       users:
-        - id: "admin"
+        - id: "${JENKINS_ADMIN_USER:-admin}"
           password: "${JENKINS_ADMIN_PASSWORD:-ajrasakha-admin}"
   authorizationStrategy:
     loggedInUsersCanDoAnything:
@@ -21,9 +21,20 @@ jenkins:
           - key: "CI"
             value: "true"
 
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - usernamePassword:
+              scope: GLOBAL
+              id: "github-pat"
+              username: "${GITHUB_USERNAME:-x-access-token}"
+              password: "${GITHUB_TOKEN:-}"
+              description: "GitHub PAT for Multibranch PR discovery, repo checkout, and PR commit status checks"
+
 unclassified:
   location:
-    url: "http://localhost:8080/"
+    url: "${JENKINS_URL:-http://localhost:8080/}"
 
 security:
   globalJobDslSecurityConfiguration:
@@ -31,21 +42,108 @@ security:
 
 jobs:
   - script: >
-      pipelineJob('ajrasakha-3layer-suite') {
-        displayName('Ajrasakha 3-Layer Testing Suite')
-        description('Automated Layer 1 (App Suites), Layer 2 (Cross-Boundary Contracts), and Layer 3 (E2E Synthetic Journey)')
+      def repoOwnerName = System.getenv('GITHUB_REPO_OWNER') ?: 'vicharanashala'
+      def repoName = System.getenv('GITHUB_REPO_NAME') ?: 'ajrasakha'
+      def hasGithubToken = (System.getenv('GITHUB_TOKEN') ?: '').trim().length() > 0
+      def scanInterval = System.getenv('GITHUB_SCAN_INTERVAL') ?: '15m'
+      def layer3Cron = System.getenv('LAYER3_CRON') ?: 'H 2 * * *'
+      def hasLocalOrigin = new File('/repo-origin/.git').exists()
+      def localBranch = System.getenv('LOCAL_DEV_BRANCH') ?: '*/feat/jenkins-testing-integration'
+
+      multibranchPipelineJob('ajrasakha-pr-pipeline') {
+        displayName('Ajrasakha PR & Branch CI (Layers 1 & 2)')
+        description('Triggers automatically when a PR is opened/updated or pushed: runs path-filtered Layer 1 app suites + Layer 2 cross-boundary contract gate.')
+        branchSources {
+          branchSource {
+            source {
+              github {
+                id('ajrasakha-github-pr')
+                repoOwner(repoOwnerName)
+                repository(repoName)
+                if (hasGithubToken) {
+                  credentialsId('github-pat')
+                }
+                traits {
+                  gitHubBranchDiscovery {
+                    strategyId(1)
+                  }
+                  gitHubPullRequestDiscovery {
+                    strategyId(1)
+                  }
+                }
+              }
+            }
+          }
+        }
+        configure { node ->
+          def traits = node / 'sources' / 'data' / 'jenkins.branch.BranchSource' / 'source' / 'traits'
+          traits << 'org.jenkinsci.plugins.github_branch_source.ForkPullRequestDiscoveryTrait' {
+            strategyId(1)
+            trust(class: 'org.jenkinsci.plugins.github_branch_source.ForkPullRequestDiscoveryTrait$TrustPermission')
+          }
+        }
+        triggers {
+          periodicFolderTrigger {
+            interval(scanInterval)
+          }
+        }
+        factory {
+          workflowBranchProjectFactory {
+            scriptPath('Jenkinsfile')
+          }
+        }
+        orphanedItemStrategy {
+          discardOldItems {
+            numToKeep(20)
+          }
+        }
+      }
+
+      def layer3RepoUrl = hasLocalOrigin ? 'file:///repo-origin' : "https://github.com/${repoOwnerName}/${repoName}.git"
+      def layer3Branch = hasLocalOrigin ? localBranch : '*/main'
+
+      pipelineJob('ajrasakha-layer3-nightly') {
+        displayName('Ajrasakha Layer 3 Scheduled E2E')
+        description('Scheduled end-to-end synthetic farmer journey verification across the full system.')
+        triggers {
+          cron(layer3Cron)
+        }
         definition {
           cpsScm {
             scm {
               git {
                 remote {
-                  url('file:///repo-origin')
+                  url(layer3RepoUrl)
+                  if (!hasLocalOrigin && hasGithubToken) {
+                    credentials('github-pat')
+                  }
                 }
-                branch('*/feat/jenkins-testing-integration')
+                branch(layer3Branch)
               }
             }
             scriptPath('Jenkinsfile')
-            lightweight(false)
+            lightweight(!hasLocalOrigin)
+          }
+        }
+      }
+
+      if (hasLocalOrigin) {
+        pipelineJob('ajrasakha-local-dev') {
+          displayName('Ajrasakha Local Dev Suite (/repo-origin)')
+          description('Local-only pipeline reading the host-mounted /repo-origin directory for offline testing.')
+          definition {
+            cpsScm {
+              scm {
+                git {
+                  remote {
+                    url('file:///repo-origin')
+                  }
+                  branch(localBranch)
+                }
+              }
+              scriptPath('Jenkinsfile')
+              lightweight(false)
+            }
           }
         }
       }

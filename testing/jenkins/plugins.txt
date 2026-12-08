@@ -1,6 +1,7 @@
 workflow-aggregator
 git
 github-branch-source
+credentials
 junit
 htmlpublisher
 timestamper

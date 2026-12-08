@@ -9,14 +9,23 @@ services:
       - "50000:50000"
     shm_size: "2g"
     environment:
+      - JENKINS_ADMIN_USER=${JENKINS_ADMIN_USER:-admin}
       - JENKINS_ADMIN_PASSWORD=${JENKINS_ADMIN_PASSWORD:-ajrasakha-admin}
+      - JENKINS_URL=${JENKINS_URL:-http://localhost:8080/}
+      - GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER:-vicharanashala}
+      - GITHUB_REPO_NAME=${GITHUB_REPO_NAME:-ajrasakha}
+      - GITHUB_USERNAME=${GITHUB_USERNAME:-x-access-token}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_SCAN_INTERVAL=${GITHUB_SCAN_INTERVAL:-15m}
+      - LAYER3_CRON=${LAYER3_CRON:-H 2 * * *}
+      - LOCAL_DEV_BRANCH=${LOCAL_DEV_BRANCH:-*/feat/jenkins-testing-integration}
       - JAVA_OPTS=-Djenkins.install.runSetupWizard=false -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true
       - PYTHON_BIN=/opt/ajrasakha-venv/bin/python
       - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
     volumes:
       - jenkins_home:/var/jenkins_home
       - pnpm_store:/var/jenkins_home/.local/share/pnpm/store
-      # Mount repo read-only as local git origin so Linux builds never collide with host node_modules
+      # Optional local mount for offline testing via ajrasakha-local-dev (remove in pure remote prod)
       - ../../:/repo-origin:ro
     restart: unless-stopped
 
