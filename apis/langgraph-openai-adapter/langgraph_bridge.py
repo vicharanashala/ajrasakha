@@ -665,6 +665,9 @@ async def stream_openai_from_langgraph(
             current_event: str | None = None
             async for line in response.aiter_lines():
                 current_event, data = _parse_langgraph_sse_line(line, current_event)
+                if line.startswith("data:") and (current_event or "").split("|", 1)[0] == "error":
+                    logger.error("LangGraph run failed (thread=%s): %s", thread_id, data)
+                    raise RuntimeError(f"LangGraph run failed (thread={thread_id})")
                 if data is None or not (current_event or "").startswith("messages"):
                     continue
                 if not (isinstance(data, list) and len(data) == 2):
@@ -712,10 +715,7 @@ async def stream_openai_from_langgraph(
                 chunk = _openai_chunk(content=tail, model=model, chunk_id=chunk_id)
                 yield f"data: {json.dumps(chunk)}\n\n"
             elif not streamed:
-                logger.warning(
-                    "LangGraph run completed with no assistant text in thread state (thread=%s)",
-                    thread_id,
-                )
+                raise RuntimeError(f"LangGraph produced no assistant text (thread={thread_id})")
 
     yield f"data: {json.dumps(_openai_chunk(model=model, chunk_id=chunk_id, finish_reason='stop'))}\n\n"
     yield "data: [DONE]\n\n"
