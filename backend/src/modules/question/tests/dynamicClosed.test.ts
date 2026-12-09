@@ -49,9 +49,12 @@ function buildService(): QuestionService {
     {} as any, // questionAiService
     {} as any, // duplicateService
     {} as any, // queueService
-    {freeRoleAssigneeOnStatusChange: vi.fn()} as any, // roleAssigneeService
+    {
+      freeRoleAssigneeOnStatusChange: vi.fn(),
+      runGateKeeperAuditorQueueCron: vi.fn().mockResolvedValue(undefined),
+    } as any, // roleAssigneeService
     {} as any, // allocationService
-    {} as any, // moderatorQueueService
+    {runModeratorQueueCron: vi.fn().mockResolvedValue(undefined)} as any, // moderatorQueueService
     {} as any, // maintenanceService
   );
 }
@@ -105,6 +108,34 @@ describe('QuestionService.updateQuestion — workflow status transitions', () =>
     mockQuestionRepo.getById.mockResolvedValue({
       _id: QUESTION_ID,
       status: 'dynamic',
+    });
+
+    await service.updateQuestion(QUESTION_ID, {status: 'auditor_review'} as any);
+
+    const [, persistedUpdates] = mockQuestionRepo.updateQuestion.mock.calls[0];
+    expect(persistedUpdates.status).toBe('auditor_review');
+    expect(persistedUpdates.isClosed).toBeUndefined();
+    expect(persistedUpdates.closedAt).toBeUndefined();
+  });
+
+  it('stamps isClosed and closedAt when a static_dynamic question is closed via Notify User (dynamic_closed)', async () => {
+    mockQuestionRepo.getById.mockResolvedValue({
+      _id: QUESTION_ID,
+      status: 'static_dynamic',
+    });
+
+    await service.updateQuestion(QUESTION_ID, {status: 'dynamic_closed'} as any);
+
+    const [, persistedUpdates] = mockQuestionRepo.updateQuestion.mock.calls[0];
+    expect(persistedUpdates.status).toBe('dynamic_closed');
+    expect(persistedUpdates.isClosed).toBe(true);
+    expect(persistedUpdates.closedAt).toBeInstanceOf(Date);
+  });
+
+  it('moves a static_dynamic question to auditor_review when pushed to the Auditor', async () => {
+    mockQuestionRepo.getById.mockResolvedValue({
+      _id: QUESTION_ID,
+      status: 'static_dynamic',
     });
 
     await service.updateQuestion(QUESTION_ID, {status: 'auditor_review'} as any);

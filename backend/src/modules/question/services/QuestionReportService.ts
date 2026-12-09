@@ -413,8 +413,8 @@ export class QuestionReportService
     };
     const initialStatus = (q: any): string => {
       if (q.referenceQuestionId) return 'Duplicate';
-      if (q.tag === 'static_dynamic') return 'Static Dynamic';
-      if (q.tag === 'dynamic') return 'Dynamic';
+      if (q.tag === 'static_dynamic' || q.status === 'static_dynamic') return 'Static Dynamic';
+      if (q.tag === 'dynamic' || q.status === 'dynamic') return 'Dynamic';
       return 'Unique';
     };
     const idStr = (v: any): string => (v ? v.toString() : '');

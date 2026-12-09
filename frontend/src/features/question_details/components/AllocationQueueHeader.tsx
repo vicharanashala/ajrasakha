@@ -170,6 +170,7 @@ export const AllocationQueueHeader = ({
     question.status !== "queue_duplicate" &&
     question.status !== "auditor_review" &&
     question.status !== "dynamic" &&
+    question.status !== "static_dynamic" &&
     // For duplicate questions: allow "Select Experts" only when auto-allocate is OFF
     // (moderator has consciously decided to assign manually).
     (question.status !== "duplicate" || !autoAllocate);

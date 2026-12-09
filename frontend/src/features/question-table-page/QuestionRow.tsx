@@ -214,7 +214,9 @@ export const QuestionRow: React.FC<QuestionRowProps> = ({
               ? "bg-orange-500/10 text-orange-600 border-orange-500/30"
               : effectiveStatus === "pae_submitted"
                 ? "bg-amber-600/10 text-amber-700 border-amber-600/30"
-                : "bg-muted text-foreground";
+                : effectiveStatus === "static_dynamic"
+                  ? "bg-blue-500/10 text-blue-600 border-blue-500/30"
+                  : "bg-muted text-foreground";
 
     return (
       <Badge variant="outline" className={`gap-1.5 ${colorClass}`}>
@@ -363,7 +365,7 @@ export const QuestionRow: React.FC<QuestionRowProps> = ({
                         {(q.tag === "dynamic" || q.auditorReviewType === "dynamic") && (
                           <span className='text-xs text-green-600 mr-1'>(DYNAMIC)</span>
                         )}
-                        {q.tag === "static_dynamic" && (
+                        {(q.tag === "static_dynamic" || q.status === "static_dynamic") && (
                           <span className='text-xs text-blue-600 mr-1'>(STATIC_DYNAMIC)</span>
                         )}
                         {

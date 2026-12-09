@@ -453,6 +453,7 @@ class QuestionResponse {
     'non_agri',
     'pending',
     'dynamic',
+    'static_dynamic',
     'queue_progress',
     'auditor_review',
     'dynamic_closed',

@@ -257,6 +257,7 @@ export const STATUS=[
   "closed",
   "dynamic_closed",
   "duplicate_closed",
+  "static_dynamic",
   "all-closed"
 ]
 export const Review_Level_QAI=[

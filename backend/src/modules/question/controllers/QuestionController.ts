@@ -455,7 +455,9 @@ export class QuestionController {
       try {
         prevQuestion = await this.questionService.getQuestionById(questionId);
         const auditorReviewType: 'dynamic' | 'duplicate' =
-          prevQuestion?.status === 'dynamic' ? 'dynamic' : 'duplicate';
+          prevQuestion?.status === 'dynamic' || prevQuestion?.status === 'static_dynamic'
+            ? 'dynamic'
+            : 'duplicate';
         const pushUpdates: Partial<IQuestion> = {
           status: 'auditor_review',
           auditorReviewType,
