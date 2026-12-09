@@ -18,7 +18,7 @@ from typing import Optional
 from ajrasakha.agents.config import get_minimax_chat_model
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig, patch_config
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ajrasakha.agents.config import PLANNER_MODEL, resolve_thread_id, resolve_user_id, get_minimax_chat_model
 from ajrasakha.agents.thread_logging import (
@@ -106,6 +106,14 @@ class PlannerEntitiesOutput(BaseModel):
 
 
 class PlannerOutput(BaseModel):
+    @field_validator("follow_up_question", "follow_up_type", "main_question", mode="before")
+    @classmethod
+    def normalize_empty_optional_text(cls, value: object) -> object:
+        # MiniMax tool calls sometimes encode an absent optional string as {}.
+        if isinstance(value, dict) and not value:
+            return None
+        return value
+
     domains: list[str] = Field(
         default_factory=lambda: ["General"],
         description=(
