@@ -10,11 +10,15 @@ import string
 from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 
-import httpx
 from bson import ObjectId
 from dotenv import load_dotenv
 from pydantic import BaseModel
 from pymongo import AsyncMongoClient
+
+if __package__:
+    from .golden_embeddings import embed_text as _embed_text
+else:
+    from golden_embeddings import embed_text as _embed_text
 
 load_dotenv()
 
@@ -33,8 +37,6 @@ if not logging.getLogger().handlers:
     logging.basicConfig(level=logging.INFO, handlers=[_log_handler])
 log = logging.getLogger(__name__)
 
-EMBEDDING_ENDPOINT = os.getenv("GOLDEN_EMBEDDING_ENDPOINT", "http://100.100.108.43:6001/embed")
-EMBEDDING_TIMEOUT_S = float(os.getenv("GOLDEN_EMBEDDING_TIMEOUT_S", "15"))
 MONGODB_URI = os.getenv("GOLDEN_MONGODB_URI")
 MONGODB_DATABASE = os.getenv("GOLDEN_MONGODB_DATABASE", "agriai")
 MONGODB_VECTOR_INDEX = os.getenv("GOLDEN_MONGODB_INDEX")
@@ -158,23 +160,6 @@ def _author_display_name(user_document: dict | None) -> Optional[str]:
     last = (user_document.get("lastName") or "").strip()
     full = " ".join(part for part in (first, last) if part)
     return full or None
-
-
-async def _embed_text(text: str) -> list[float]:
-    payload = {"text": text}
-    timeout = httpx.Timeout(EMBEDDING_TIMEOUT_S)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(
-            EMBEDDING_ENDPOINT,
-            headers={"Content-Type": "application/json"},
-            json=payload,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-    embedding = data.get("embedding")
-    if not isinstance(embedding, list) or not embedding:
-        raise ValueError("Embedding endpoint returned invalid 'embedding'")
-    return embedding
 
 
 async def _vector_search_questions(
@@ -348,11 +333,12 @@ async def vector_rag_search(
     
     filters: dict[str, Any] = {"status": "closed"}
     if crop != "all":
-        if use_keyword_crop_match:
+        if use_keyword_crop_match and embedding_field != "embedding":
             # Use regex to match crop as substring (case-insensitive)
             # This allows "Mustard" to match "Rapeseed & Mustard"
             filters[f"details.{crop_field}"] = {"$options": "i", "$regex": crop}
         else:
+            # The V1 vector index supports equality prefilters for crop fields.
             filters[f"details.{crop_field}"] = crop
     if state != "all":
         filters["details.state"] = state
@@ -794,6 +780,7 @@ async def _pending_vector_search_questions(
     k: int,
     index_filter: dict[str, Any],
     post_match: dict[str, Any],
+    embedding_field: str,
 ) -> list[dict[str, Any]]:
     """Vector search with index-safe pre-filter + $match for source/createdAt."""
     fetch_limit = max(30, k * 10)
@@ -801,7 +788,7 @@ async def _pending_vector_search_questions(
         {
             "$vectorSearch": {
                 "index": MONGODB_VECTOR_INDEX,
-                "path": "question_embedding",
+                "path": embedding_field,
                 "queryVector": query_vector,
                 "numCandidates": max(100, fetch_limit * 10),
                 "limit": fetch_limit,
@@ -988,6 +975,7 @@ async def pending_vector_search(
     exclude_question_id: str | None = None,
     created_before: datetime | None = None,
     top_k: int = PENDING_VECTOR_TOP_K,
+    embedding_field: str = "question_embedding",
 ) -> list[PendingQuestionCandidate]:
     crop, state = _normalize_crop_state(crop, state)
     index_filter = _pending_vector_index_filter(crop, state)
@@ -1012,6 +1000,7 @@ async def pending_vector_search(
             k=top_k,
             index_filter=index_filter,
             post_match=post_match,
+            embedding_field=embedding_field,
         )
     except Exception as exc:
         log.warning("pending vector search failed: %s: %s", type(exc).__name__, exc)
