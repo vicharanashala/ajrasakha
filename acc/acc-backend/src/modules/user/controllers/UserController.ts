@@ -48,9 +48,57 @@ export class UserController {
 
   @Get('/call-agents')
   @HttpCode(200)
-  @Authorized(['admin'])
+  @Authorized(['admin', 'supervisor'])
   async getCallAgents(): Promise<IUser[]> {
     return await this.userService.getCallAgents();
+  }
+
+  @Get('/supervisors')
+  @HttpCode(200)
+  @Authorized(['admin', 'supervisor'])
+  async getSupervisors(): Promise<IUser[]> {
+    return await this.userService.getSupervisors();
+  }
+
+  @Get('/team-members')
+  @HttpCode(200)
+  @Authorized(['admin', 'supervisor'])
+  async getTeamMembers(): Promise<IUser[]> {
+    return await this.userService.getTeamMembers();
+  }
+
+  @Get('/online-supervisors')
+  @HttpCode(200)
+  @Authorized(['call_agent', 'supervisor', 'admin'])
+  async getOnlineSupervisors(): Promise<Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean; agent?: string }>> {
+    const supervisors = await this.userService.getSupervisors();
+    return supervisors
+      .filter((s) => Boolean(s.isCallAgentActive) && s.agent && s.agent !== 'not_available')
+      .map((s) => ({
+        _id: String(s._id),
+        firstName: s.firstName,
+        lastName: s.lastName,
+        email: s.email,
+        isBusy: s.isBusy,
+        agent: s.agent,
+      }));
+  }
+
+  @Get('/online-agents')
+  @HttpCode(200)
+  @Authorized(['supervisor', 'admin'])
+  async getOnlineAgents(): Promise<Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean; agent?: string }>> {
+    const agents = await this.userService.getCallAgents();
+    return agents
+      .filter((a) => Boolean(a.isCallAgentActive) && a.agent && a.agent !== 'not_available')
+      .map((a) => ({
+        _id: String(a._id),
+        firstName: a.firstName,
+        lastName: a.lastName,
+        email: a.email,
+        isBusy: a.isBusy,
+        agent: a.agent,
+      }));
   }
 
   @Get('/call-centre-managers')
@@ -78,6 +126,28 @@ export class UserController {
     return await this.userService.setCallAgentStatus(userId, isCallAgent, isCallAgentActive, currentUser);
   }
 
+  @Post('/set-supervisor')
+  @HttpCode(200)
+  @Authorized(['admin'])
+  async setSupervisorStatus(
+    @Body() body: { userId: string; isSupervisor: boolean; isCallAgentActive: boolean },
+    @CurrentUser() currentUser: IUser,
+  ): Promise<IUser> {
+    const { userId, isSupervisor, isCallAgentActive } = body;
+    return await this.userService.setSupervisorStatus(userId, isSupervisor, isCallAgentActive, currentUser);
+  }
+
+  @Patch('/:id/daily-target')
+  @HttpCode(200)
+  @Authorized(['admin'])
+  async updateDailyCallTarget(
+    @Param('id') userId: string,
+    @Body() body: { dailyCallTarget: number },
+    @CurrentUser() currentUser: IUser,
+  ): Promise<IUser> {
+    return await this.userService.updateDailyCallTarget(userId, body.dailyCallTarget, currentUser);
+  }
+
   @Post('/set-call-centre-manager')
   @HttpCode(200)
   @Authorized(['admin'])
@@ -101,7 +171,7 @@ export class UserController {
 
   @Post('/call-agents/toggle-status')
   @HttpCode(200)
-  @Authorized(['call_agent'])
+  @Authorized(['call_agent', 'supervisor'])
   async toggleAgentStatus(
     @Body() body: { online: boolean },
     @CurrentUser() currentUser: IUser,
@@ -116,9 +186,10 @@ export class UserController {
 
   @Post('/call-agents/available')
   @HttpCode(200)
-  @Authorized(['call_agent'])
+  @Authorized(['call_agent', 'supervisor'])
   async markAvailable(
     @CurrentUser() currentUser: IUser,
+    @Body() body?: { callUuid?: string; callConnected?: boolean },
   ): Promise<IUser> {
     const userId = currentUser._id.toString();
     const user = await this.userService.getUserById(userId);
@@ -126,15 +197,19 @@ export class UserController {
       throw new NotFoundError('User not found');
     }
     if (user.isCallAgentActive && user.isBusy) {
-      return await this.userService.markAgentAsAvailable(userId);
+      return await this.userService.markAgentAsAvailable(
+        userId,
+        body?.callUuid || null,
+        Boolean(body?.callConnected),
+      );
     }
     return user;
   }
 
   @Post('/call-agents/heartbeat')
   @HttpCode(200)
-  @Authorized(['call_agent'])
-  @OpenAPI({ summary: 'Update call agent heartbeat status' })
+  @Authorized(['call_agent', 'supervisor'])
+  @OpenAPI({ summary: 'Update call agent / supervisor heartbeat status' })
   async updateHeartbeat(
     @CurrentUser() currentUser: IUser,
     @Body() body?: { networkQuality?: 'healthy' | 'weak'; networkRtt?: number },

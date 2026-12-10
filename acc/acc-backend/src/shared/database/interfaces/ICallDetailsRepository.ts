@@ -115,9 +115,68 @@ export interface QAPairs {
   QnA?: QAItem[];
 }
 
+export type CallParticipantRole = 'call_agent' | 'supervisor';
+export type CallParticipantJoinType = 'initial' | 'agent_added' | 'barge_in' | 'diverted' | 'warm_transfer';
+
+export interface CallParticipantEntry {
+  userId: string;
+  name?: string;
+  email?: string;
+  role: CallParticipantRole;
+  joinType: CallParticipantJoinType;
+  participantUuid?: string;
+  legCallUuid?: string;
+  status?: 'ringing' | 'joined' | 'left' | 'failed';
+  failureReason?: string;
+  joinedAt?: Date;
+  leftAt?: Date;
+  durationSeconds?: number;
+}
+
+export type CallTimelineEventType =
+  | 'call_started'
+  | 'agent_assigned'
+  | 'agent_answered'
+  | 'agent_added'
+  | 'escalation_requested'
+  | 'supervisor_joined'
+  | 'call_diverted'
+  | 'warm_transfer_handover'
+  | 'participant_left'
+  | 'divert_failed'
+  | 'escalation_failed'
+  | 'call_ended';
+
+export interface CallTimelineEvent {
+  type: CallTimelineEventType;
+  timestamp: Date;
+  actorUserId?: string;
+  actorName?: string;
+  targetUserId?: string;
+  targetName?: string;
+  summary: string;
+  metadata?: Record<string, any>;
+}
+
+export interface PendingCallAction {
+  type: 'forward' | 'divert' | 'add_supervisor' | 'barge_in' | 'add_agent';
+  targetUserId: string;
+  targetName?: string;
+  targetRole?: CallParticipantRole;
+  fromUserId?: string;
+  fromName?: string;
+  fromParticipantUuid?: string;
+  fromLegCallUuid?: string;
+  initiatedByUserId?: string;
+  initiatedByName?: string;
+  initiatedAt: Date;
+}
+
 export interface CallDetails {
   _id?: string | ObjectId;
   callUuid: string;
+  mpcName?: string;
+  customerLegUuid?: string;
   from?: string;
   to?: string;
   duration?: number;
@@ -125,6 +184,17 @@ export interface CallDetails {
   direction?: string;
   caller: CallParticipant;
   agent: CallParticipant;
+  currentAgent?: CallParticipant;
+  participants?: CallParticipantEntry[];
+  timelineEvents?: CallTimelineEvent[];
+  wasEscalated?: boolean;
+  wasDiverted?: boolean;
+  supervisorJoined?: boolean;
+  escalationType?: 'add_supervisor' | 'forward_to_supervisor' | 'supervisor_barge_in';
+  escalatedAt?: Date;
+  escalatedBy?: string;
+  escalatedTo?: string;
+  pendingAction?: PendingCallAction | null;
   conversations?: CallTranscriptMessage[];
   recording?: CallRecording;
   recordings?: CallRecording[];
@@ -135,6 +205,26 @@ export interface CallDetails {
   updatedAt?: Date;
 }
 
+
+export interface CallParticipantMatch {
+  userId?: string;
+  participantUuid?: string;
+  legCallUuid?: string;
+  status?: CallParticipantEntry['status'];
+}
+
+export interface CallAtomicMutation {
+  setFields?: Partial<CallDetails>;
+  upsertParticipant?: CallParticipantEntry;
+  markLeftMatch?: CallParticipantMatch;
+  markAllActiveLeft?: boolean;
+  markFailedMatch?: {
+    match: CallParticipantMatch;
+    failureReason?: string;
+  };
+  timelineEvent?: CallTimelineEvent;
+  timelineEventIfMissingType?: CallTimelineEvent;
+}
 
 export interface AgentAnalytics {
   totalCalls: number;
@@ -170,6 +260,8 @@ export interface ICallDetailsRepository {
       status?: string;
       direction?: string;
       agentId?: string;
+      escalatedOnly?: boolean;
+      divertedOnly?: boolean;
     },
     session?: ClientSession
   ): Promise<CallDetails[]>;
@@ -177,6 +269,35 @@ export interface ICallDetailsRepository {
   getQueriesByCallUuid(callUuid: string, session?: ClientSession): Promise<CallQuery[]>;
   getQueriesByIds(queryIds?: (string | ObjectId)[], fallbackCallUuid?: string, session?: ClientSession): Promise<CallQuery[]>;
   updateCallDetails(callUuid: string, details: Partial<CallDetails>, session?: ClientSession): Promise<void>;
+  appendTimelineEvent(callUuid: string, event: CallTimelineEvent, session?: ClientSession): Promise<void>;
+  upsertParticipant(callUuid: string, participant: CallParticipantEntry, session?: ClientSession): Promise<void>;
+  markParticipantLeft(
+    callUuid: string,
+    match: { userId?: string; participantUuid?: string; legCallUuid?: string },
+    session?: ClientSession
+  ): Promise<CallParticipantEntry | null>;
+  markParticipantFailed(
+    callUuid: string,
+    match: { userId?: string; participantUuid?: string; legCallUuid?: string },
+    failureReason?: string,
+    session?: ClientSession
+  ): Promise<CallParticipantEntry | null>;
+  getLiveStatusByCallUuid(callUuid: string, session?: ClientSession): Promise<Partial<CallDetails> | null>;
+  applyAtomicCallUpdate(
+    callUuid: string,
+    mutation: CallAtomicMutation,
+    options?: {
+      requireParticipantMatch?: CallParticipantMatch;
+      session?: ClientSession;
+    }
+  ): Promise<Partial<CallDetails> | null>;
+  getByCustomerLegUuid(customerLegUuid: string, session?: ClientSession): Promise<CallDetails | null>;
+  getByParticipantLegUuid(legCallUuid: string, session?: ClientSession): Promise<CallDetails | null>;
+  getActiveCalls(session?: ClientSession): Promise<CallDetails[]>;
+  getTeamAnalyticsData(
+    params: { startDate?: Date; endDate?: Date; agentId?: string },
+    session?: ClientSession
+  ): Promise<{ calls: CallDetails[]; queries: CallQuery[] }>;
   addRecordingToCall(callUuid: string, recording: CallRecording, session?: ClientSession): Promise<void>;
   findRecordingsForPlivoCleanup(olderThanDate: Date, session?: ClientSession): Promise<{ callUuid: string; recording: CallRecording }[]>;
   findCallsMissingRecordings(sinceDate: Date, session?: ClientSession): Promise<CallDetails[]>;

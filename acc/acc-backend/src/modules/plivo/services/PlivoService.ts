@@ -17,6 +17,7 @@ interface WsSession {
   ws: WebSocket;
   queue: Buffer[];
   isOpen: boolean;
+  authRejected?: boolean;
 }
 
 interface SarvamStreamSession {
@@ -60,11 +61,18 @@ export class PlivoService {
   private activeStreams: Map<string, SarvamStreamSession> = new Map();
   private plivoClient: plivo.Client;
   private callAgentMapping: Map<string, string> = new Map();
-  private callMetadataMap: Map<string, { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; startTime?: Date }> = new Map();
+  private callParticipantsMapping: Map<string, Set<string>> = new Map();
+  private legToParentMap: Map<string, string> = new Map();
+  private callMetadataMap: Map<string, { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; streamOnCustomerLeg?: boolean; startTime?: Date }> = new Map();
   private pendingAgentAlerts: Map<string, Array<{ callUuid: string; callerNumber: string; timestamp: Date; reason: string }>> = new Map();
   private terminalStatusMap: Map<string, string> = new Map();
 
   private lastActivityMap: Map<string, number> = new Map();
+  private callEventBroadcaster?: (
+    callUuid: string,
+    payload: Record<string, any>,
+    extraRecipientIds?: string[],
+  ) => number;
   // private audioDumpBuffers: Map<string, Buffer[]> = new Map();
 
   constructor(
@@ -90,8 +98,12 @@ export class PlivoService {
       if (now - callTime > maxRetentionMs) {
         this.callMetadataMap.delete(uuid);
         this.callAgentMapping.delete(uuid);
+        this.callParticipantsMapping.delete(uuid);
         this.endedCalls.delete(uuid);
         this.terminalStatusMap.delete(uuid);
+        for (const [leg, parent] of this.legToParentMap.entries()) {
+          if (parent === uuid) this.legToParentMap.delete(leg);
+        }
       }
     }
 
@@ -318,17 +330,22 @@ export class PlivoService {
     });
 
     transcribeWs.on('error', (err) => {
+      if (/\b40[13]\b/.test(err?.message || '')) {
+        transcribeWsSession.authRejected = true;
+        console.error(`❌ [PLIVO-SERVICE] Sarvam STT rejected WS connection (${err.message}) for call ${callId} (${track}) — verify SARVAM_API_KEY; skipping reconnect.`);
+        return;
+      }
       console.error(`❌ [PLIVO-SERVICE] Transcribe WS socket error for call ${callId} (${track}):`, err);
     });
 
     transcribeWs.on('close', (code, reason) => {
       console.log(`🔌 [PLIVO-SERVICE] Transcribe WS closed for call ${callId} (${track}). Code: ${code}, Reason: ${reason}`);
       transcribeWsSession.isOpen = false;
-      // Auto-reconnect if call stream session is still active
-      if (this.activeStreams.has(key)) {
+      // Auto-reconnect if call stream session is still active and error wasn't an auth failure
+      if (this.activeStreams.has(key) && !transcribeWsSession.authRejected) {
         console.warn(`[PLIVO-SERVICE] Reconnecting Sarvam transcribe WS for ${key}...`);
         setTimeout(() => {
-          if (this.activeStreams.has(key)) {
+          if (this.activeStreams.has(key) && !transcribeWsSession.authRejected) {
             this.reconnectTrackWs(callId, track);
           }
         }, 2000);
@@ -393,15 +410,20 @@ export class PlivoService {
     });
 
     newWs.on('error', (err) => {
+      if (/\b40[13]\b/.test(err?.message || '')) {
+        wsSession.authRejected = true;
+        console.error(`❌ [PLIVO-SERVICE] Sarvam STT rejected WS reconnect (${err.message}) for call ${callId} (${track}) — stopping reconnect.`);
+        return;
+      }
       console.error(`❌ [PLIVO-SERVICE] Reconnected transcribe WS error for call ${callId} (${track}):`, err);
     });
 
     newWs.on('close', (code, reason) => {
       console.log(`🔌 [PLIVO-SERVICE] Reconnected transcribe WS closed for call ${callId} (${track}). Code: ${code}, Reason: ${reason}`);
       wsSession.isOpen = false;
-      if (this.activeStreams.has(key)) {
+      if (this.activeStreams.has(key) && !wsSession.authRejected) {
         setTimeout(() => {
-          if (this.activeStreams.has(key)) {
+          if (this.activeStreams.has(key) && !wsSession.authRejected) {
             this.reconnectTrackWs(callId, track);
           }
         }, 2000);
@@ -466,8 +488,8 @@ export class PlivoService {
           this.activeTranslations.set(key, (currentTrans + ' ' + finalTranslatedText).trim());
         }
 
-        const isOutbound = this.callMetadataMap.get(callId)?.direction === 'outbound';
-        const mappedTrack: 'inbound' | 'outbound' = isOutbound ? (track === 'inbound' ? 'outbound' : 'inbound') : track;
+        const { callerTrack } = this.getTrackRoles(callId);
+        const mappedTrack: 'inbound' | 'outbound' = callerTrack === 'outbound' ? (track === 'inbound' ? 'outbound' : 'inbound') : track;
 
         // Record individual dialogue turn in memory
         const turns = this.activeTranscriptTurns.get(callId) || [];
@@ -532,8 +554,8 @@ export class PlivoService {
         this.activeTranslations.set(key, (currentTrans + ' ' + remainingTranslated).trim());
       }
 
-      const isOutbound = this.callMetadataMap.get(callId)?.direction === 'outbound';
-      const mappedTrack: 'inbound' | 'outbound' = isOutbound ? (track === 'inbound' ? 'outbound' : 'inbound') : track;
+      const { callerTrack } = this.getTrackRoles(callId);
+      const mappedTrack: 'inbound' | 'outbound' = callerTrack === 'outbound' ? (track === 'inbound' ? 'outbound' : 'inbound') : track;
       const turns = this.activeTranscriptTurns.get(callId) || [];
       turns.push({
         track: mappedTrack,
@@ -634,6 +656,10 @@ export class PlivoService {
       }
     }
     this.callAgentMapping.delete(callId);
+    this.callParticipantsMapping.delete(callId);
+    for (const [leg, parent] of this.legToParentMap.entries()) {
+      if (parent === callId) this.legToParentMap.delete(leg);
+    }
   }
 
   getTranscriptTurns(callId: string): CallTranscriptMessage[] {
@@ -641,7 +667,7 @@ export class PlivoService {
   }
 
 
-  registerCall(callUuid: string, info: { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; startTime?: Date }): void {
+  registerCall(callUuid: string, info: { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; streamOnCustomerLeg?: boolean; startTime?: Date }): void {
     // Inline purge if memory map grows above 500 entries (TTL 30 minutes)
     if (this.callMetadataMap.size > 500) {
       const now = Date.now();
@@ -664,19 +690,70 @@ export class PlivoService {
     });
     if (info.agentUserId) {
       this.callAgentMapping.set(callUuid, info.agentUserId);
+      this.addCallParticipant(callUuid, info.agentUserId);
     }
     console.log(`📞 [PLIVO-SERVICE] Registered call metadata for ${callUuid}: from=${info.from}, to=${info.to}, direction=${info.direction || 'inbound'}, agent=${info.agentUserId}, agentNumber=${info.agentNumber}`);
   }
 
-  getCallMetadata(callUuid: string): { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; startTime?: Date } | undefined {
+  getCallMetadata(callUuid: string): { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; streamOnCustomerLeg?: boolean; startTime?: Date } | undefined {
     return this.callMetadataMap.get(callUuid);
   }
 
   setCallAgent(callUuid: string, agentUserId: string): void {
     this.callAgentMapping.set(callUuid, agentUserId);
+    this.addCallParticipant(callUuid, agentUserId);
     const existing = this.callMetadataMap.get(callUuid) || {};
     this.callMetadataMap.set(callUuid, { ...existing, agentUserId });
     console.log(`✅ [PLIVO-SERVICE] Set agent ${agentUserId} for call ${callUuid}`);
+  }
+
+  addCallParticipant(callUuid: string, userId: string): void {
+    if (!callUuid || !userId) return;
+    if (!this.callParticipantsMapping.has(callUuid)) {
+      this.callParticipantsMapping.set(callUuid, new Set());
+    }
+    this.callParticipantsMapping.get(callUuid)!.add(userId);
+  }
+
+  removeCallParticipant(callUuid: string, userId: string): void {
+    if (!callUuid || !userId) return;
+    this.callParticipantsMapping.get(callUuid)?.delete(userId);
+  }
+
+  getCallRecipients(callUuid: string): Set<string> {
+    const recipients = new Set<string>();
+    const primary = this.getCallAgent(callUuid);
+    if (primary) recipients.add(primary);
+    const set = this.callParticipantsMapping.get(callUuid);
+    if (set) {
+      for (const uid of set) recipients.add(uid);
+    }
+    return recipients;
+  }
+
+  registerCallEventBroadcaster(
+    broadcaster: (callUuid: string, payload: Record<string, any>, extraRecipientIds?: string[]) => number,
+  ): void {
+    this.callEventBroadcaster = broadcaster;
+  }
+
+  emitCallEvent(callUuid: string, payload: Record<string, any>, extraRecipientIds?: string[]): void {
+    if (!callUuid || !this.callEventBroadcaster) return;
+    try {
+      this.callEventBroadcaster(callUuid, payload, extraRecipientIds);
+    } catch (err) {
+      console.warn(`[PLIVO-SERVICE] Failed to emit call event for ${callUuid}:`, err);
+    }
+  }
+
+  mapLegToParent(legCallUuid: string, parentCallUuid: string): void {
+    if (legCallUuid && parentCallUuid) {
+      this.legToParentMap.set(legCallUuid, parentCallUuid);
+    }
+  }
+
+  resolveParentCallUuid(callUuid: string): string {
+    return this.legToParentMap.get(callUuid) || callUuid;
   }
 
   getCallAgent(callUuid: string): string | undefined {
@@ -685,6 +762,23 @@ export class PlivoService {
 
   getCallDirection(callUuid: string): 'inbound' | 'outbound' {
     return this.callMetadataMap.get(callUuid)?.direction || 'inbound';
+  }
+
+  /**
+   * Resolves which audio stream track represents the farmer vs staff.
+   * For MPC inbound & outbound, <Stream> attaches to the Customer leg so inbound=caller, outbound=agent mix.
+   */
+  getTrackRoles(
+    callUuid: string,
+    fallbackDirection?: string,
+  ): { callerTrack: 'inbound' | 'outbound'; agentTrack: 'inbound' | 'outbound' } {
+    const meta = this.callMetadataMap.get(callUuid);
+    const direction = meta?.direction || fallbackDirection || 'inbound';
+    const useReversedOutboundTracks = direction === 'outbound' && meta?.streamOnCustomerLeg === false;
+    return {
+      callerTrack: useReversedOutboundTracks ? 'outbound' : 'inbound',
+      agentTrack: useReversedOutboundTracks ? 'inbound' : 'outbound',
+    };
   }
 
   addAgentAlert(agentUserId: string, alert: { callUuid: string; callerNumber: string; reason: string }): void {
@@ -792,12 +886,9 @@ export class PlivoService {
         console.warn(`⚠️ [PLIVO-SERVICE] Could not fetch Plivo details for ${callUuid}:`, e);
       }
 
-      const isOutbound = (inMemoryMeta?.direction || plivoCall?.callDirection || plivoCall?.direction) === 'outbound';
-
-      // Inbound: caller = inbound (Farmer), agent = outbound (Agent)
-      // Outbound: caller = outbound (Farmer), agent = inbound (Agent)
-      const callerTrack = isOutbound ? 'outbound' : 'inbound';
-      const agentTrack = isOutbound ? 'inbound' : 'outbound';
+      const plivoDir = plivoCall?.callDirection || plivoCall?.direction;
+      const isOutbound = (inMemoryMeta?.direction || plivoDir) === 'outbound';
+      const { callerTrack, agentTrack } = this.getTrackRoles(callUuid, plivoDir);
 
       const callerTranscript = this.getTranscript(callUuid, callerTrack);
       const callerTranslation = this.getTranslation(callUuid, callerTrack);

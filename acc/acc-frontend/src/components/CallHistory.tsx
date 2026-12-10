@@ -29,6 +29,7 @@ import type { CallHistoryItem } from "@/hooks/api/plivo/api";
 import { format } from "date-fns";
 import { FarmerDetails } from "./FarmerDetails";
 import { AudioPlayer } from "./atoms/AudioPlayer";
+import { CallTimelineBox } from "./CallTimelineBox";
 import { usePlivo } from "@/context/PlivoContext";
 import { anaraService } from "@/hooks/services/anaraService";
 
@@ -298,9 +299,12 @@ const renderMarkdown = (text: string) => {
 
 interface CallHistoryProps {
   onRedial?: (phoneNumber: string) => void;
+  agentId?: string;
+  title?: string;
+  headerControls?: React.ReactNode;
 }
 
-export const CallHistory = ({ onRedial }: CallHistoryProps) => {
+export const CallHistory = ({ onRedial, agentId, title, headerControls }: CallHistoryProps) => {
   const { initiateRedial } = usePlivo();
   const [calls, setCalls] = useState<CallHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -540,6 +544,7 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
         endDate: endDate || undefined,
         status: statusFilter || undefined,
         direction: directionFilter || undefined,
+        agentId: agentId || undefined,
       });
       let filtered = data;
       if (directionFilter) {
@@ -560,7 +565,7 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
 
   useEffect(() => {
     fetchCallHistory();
-  }, [page, limit]);
+  }, [page, limit, agentId]);
 
   const handleRefresh = () => {
     setPage(0);
@@ -813,11 +818,14 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
   return (
     <Card className="w-full">
       <CardHeader>
-        <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2">
-            <Phone className="h-5 w-5" />
-            Call History
-          </CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <CardTitle className="flex items-center gap-2">
+              <Phone className="h-5 w-5" />
+              {title || "Call History"}
+            </CardTitle>
+            {headerControls}
+          </div>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
@@ -1055,6 +1063,9 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
                                       recording={call.callDetails?.recording}
                                     />
                                   )}
+
+                                  {/* Call Timeline (Participants, Escalations, Diversions) */}
+                                  <CallTimelineBox call={call} />
 
                                   {/* Top Row: Farmer Details (40%) & Call Transcripts (60%) Side-by-Side */}
                                   <div className="grid grid-cols-1 lg:grid-cols-10 gap-4 items-stretch w-full">

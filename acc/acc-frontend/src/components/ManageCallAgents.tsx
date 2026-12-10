@@ -26,11 +26,14 @@ import { PlivoEndpointsModal } from "./PlivoEndpointsModal";
 const userService = new UserService();
 
 export const ManageCallAgents = () => {
-  const [activeTab, setActiveTab] = useState<"agents" | "managers">("agents");
+  const [activeTab, setActiveTab] = useState<"agents" | "supervisors" | "managers">("agents");
 
-  // Call Agents state
+  // Call Agents & Supervisors state
   const [callAgents, setCallAgents] = useState<IUser[]>([]);
+  const [supervisors, setSupervisors] = useState<IUser[]>([]);
   const [allUsers, setAllUsers] = useState<IUser[]>([]);
+  const [editingTargetUserId, setEditingTargetUserId] = useState<string | null>(null);
+  const [targetInput, setTargetInput] = useState<string>("");
 
   // Call Managers state
   const [callManagers, setCallManagers] = useState<IUser[]>([]);
@@ -62,6 +65,7 @@ export const ManageCallAgents = () => {
     try {
       await Promise.all([
         fetchCallAgents(),
+        fetchSupervisors(),
         fetchCallManagers(),
         fetchAllUsers(),
         fetchAllAdmins(),
@@ -83,6 +87,15 @@ export const ManageCallAgents = () => {
       setCallAgents(data || []);
     } catch (error: any) {
       toast.error(error.message || "Failed to fetch call agents");
+    }
+  };
+
+  const fetchSupervisors = async () => {
+    try {
+      const data = await userService.getSupervisors();
+      setSupervisors(data || []);
+    } catch (error: any) {
+      toast.error(error.message || "Failed to fetch supervisors");
     }
   };
 
@@ -137,6 +150,37 @@ export const ManageCallAgents = () => {
     }
   };
 
+  const handleRemoveSupervisor = async (userId: string) => {
+    if (!confirm("Are you sure you want to remove supervisor role from this user?")) {
+      return;
+    }
+
+    try {
+      await userService.setSupervisorStatus(userId, false, false);
+      toast.success("Supervisor removed successfully");
+      fetchSupervisors();
+    } catch (error: any) {
+      toast.error(error.message || "Failed to remove supervisor");
+    }
+  };
+
+  const handleSaveTarget = async (userId: string) => {
+    const val = Number(targetInput);
+    if (!Number.isFinite(val) || val < 1 || val > 500) {
+      toast.error("Daily target must be between 1 and 500");
+      return;
+    }
+    try {
+      await userService.updateDailyCallTarget(userId, val);
+      toast.success("Daily target updated");
+      setEditingTargetUserId(null);
+      fetchCallAgents();
+      fetchSupervisors();
+    } catch (error: any) {
+      toast.error(error.message || "Failed to update target");
+    }
+  };
+
   const handleRemoveManager = async (userId: string) => {
     if (userId === String(currentUser?._id)) {
       toast.error("You cannot remove yourself as a Call Centre Manager");
@@ -178,6 +222,10 @@ export const ManageCallAgents = () => {
         await userService.setCallAgentStatus(selectedUserId, true, false);
         toast.success("Call agent added successfully");
         fetchCallAgents();
+      } else if (activeTab === "supervisors") {
+        await userService.setSupervisorStatus(selectedUserId, true, false);
+        toast.success("Supervisor added successfully");
+        fetchSupervisors();
       } else {
         await userService.setCallCentreManagerStatus(selectedUserId, true);
         toast.success("Call Centre Manager added successfully");
@@ -224,7 +272,10 @@ export const ManageCallAgents = () => {
 
   const filteredAgentCandidates = allUsers.filter((u) => {
     const roleLower = (u.role || "").toLowerCase();
-    const isValidRole = roleLower === "expert" || roleLower === "moderator" || roleLower === "pae_expert";
+    const isValidRole =
+      activeTab === "supervisors"
+        ? roleLower === "expert" || roleLower === "moderator" || roleLower === "pae_expert" || roleLower === "call_agent"
+        : roleLower === "expert" || roleLower === "moderator" || roleLower === "pae_expert";
     if (!isValidRole) return false;
 
     if (!search.trim()) return true;
@@ -280,6 +331,25 @@ export const ManageCallAgents = () => {
           <span>Call Agents</span>
           <span className="text-xs px-2 py-0.5 rounded-full bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-mono">
             {callAgents.length}
+          </span>
+        </button>
+
+        <button
+          onClick={() => {
+            setActiveTab("supervisors");
+            setSearch("");
+            setSelectedUserId(null);
+          }}
+          className={`flex items-center gap-2 px-5 py-2.5 text-sm font-bold rounded-t-xl transition-all border-b-2 ${
+            activeTab === "supervisors"
+              ? "border-indigo-600 dark:border-indigo-400 text-indigo-600 dark:text-indigo-400 bg-indigo-50/50 dark:bg-indigo-950/30"
+              : "border-transparent text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200"
+          }`}
+        >
+          <ShieldCheck className="w-4 h-4" />
+          <span>Supervisors</span>
+          <span className="text-xs px-2 py-0.5 rounded-full bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-mono">
+            {supervisors.length}
           </span>
         </button>
 
@@ -454,7 +524,37 @@ export const ManageCallAgents = () => {
                   </div>
 
                   {canManageCallAgents && (
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      {editingTargetUserId === String(agent._id) ? (
+                        <div className="flex items-center gap-1">
+                          <Input
+                            type="number"
+                            min={1}
+                            max={500}
+                            value={targetInput}
+                            onChange={(e) => setTargetInput(e.target.value)}
+                            className="w-16 h-7 text-xs px-2"
+                          />
+                          <Button size="sm" className="h-7 px-2 text-xs" onClick={() => handleSaveTarget(String(agent._id))}>
+                            Save
+                          </Button>
+                          <Button size="sm" variant="ghost" className="h-7 px-1.5 text-xs" onClick={() => setEditingTargetUserId(null)}>
+                            <X className="w-3 h-3" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setEditingTargetUserId(String(agent._id));
+                            setTargetInput(String(agent.dailyCallTarget || 45));
+                          }}
+                          className="h-7 px-2 text-xs font-mono"
+                        >
+                          Target: {agent.dailyCallTarget || 45}
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"
@@ -477,6 +577,107 @@ export const ManageCallAgents = () => {
                         variant="ghost"
                         size="sm"
                         onClick={() => handleRemoveAgent(String(agent._id))}
+                        className="gap-1.5 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        Remove
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SUPERVISORS VIEW */}
+      {activeTab === "supervisors" && (
+        <div className="space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+                <ShieldCheck className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
+                Supervisors Management
+              </h1>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+                Supervisors monitor live agents, join/divert calls, and handle Tier-2 fallback calls.
+              </p>
+            </div>
+            {canManageCallAgents && (
+              <Button onClick={() => setShowAddModal(true)} className="gap-2 btn-primary-emerald shadow-sm">
+                <Plus className="w-4 h-4" />
+                Add Supervisor
+              </Button>
+            )}
+          </div>
+
+          {supervisors.length === 0 ? (
+            <div className="text-center py-12 text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-zinc-900/40 rounded-xl border border-zinc-200 dark:border-zinc-800">
+              No supervisors assigned yet.
+            </div>
+          ) : (
+            <div className="grid gap-4">
+              {supervisors.map((sup) => (
+                <div
+                  key={sup._id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between p-4 bg-white dark:bg-zinc-950/60 border border-zinc-200/60 dark:border-zinc-800/60 rounded-xl shadow-sm gap-4"
+                >
+                  <div>
+                    <div className="font-semibold text-zinc-900 dark:text-zinc-100">
+                      {sup.firstName} {sup.lastName}
+                    </div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400">{sup.email}</div>
+                    <div className="flex flex-wrap items-center gap-2 mt-2">
+                      <span className="text-xs px-2.5 py-0.5 rounded-full font-medium bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
+                        supervisor
+                      </span>
+                      <span className={`text-xs px-2.5 py-0.5 rounded-full font-medium ${sup.isCallAgentActive ? "badge-status-online" : "badge-status-offline"}`}>
+                        {sup.isCallAgentActive ? "Online & Active" : "Offline"}
+                      </span>
+                      {sup.isCallAgentActive && sup.agent && sup.agent !== "not_available" && (
+                        <span className="text-xs px-2.5 py-0.5 rounded-full bg-agent-tint text-agent-text font-mono">
+                          {sup.agent}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {canManageCallAgents && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {editingTargetUserId === String(sup._id) ? (
+                        <div className="flex items-center gap-1">
+                          <Input
+                            type="number"
+                            min={1}
+                            max={500}
+                            value={targetInput}
+                            onChange={(e) => setTargetInput(e.target.value)}
+                            className="w-16 h-7 text-xs px-2"
+                          />
+                          <Button size="sm" className="h-7 px-2 text-xs" onClick={() => handleSaveTarget(String(sup._id))}>
+                            Save
+                          </Button>
+                          <Button size="sm" variant="ghost" className="h-7 px-1.5 text-xs" onClick={() => setEditingTargetUserId(null)}>
+                            <X className="w-3 h-3" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setEditingTargetUserId(String(sup._id));
+                            setTargetInput(String(sup.dailyCallTarget || 25));
+                          }}
+                          className="h-7 px-2 text-xs font-mono"
+                        >
+                          Target: {sup.dailyCallTarget || 25}
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleRemoveSupervisor(String(sup._id))}
                         className="gap-1.5 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -599,6 +800,11 @@ export const ManageCallAgents = () => {
                     <UserCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                     Add Call Agent
                   </>
+                ) : activeTab === "supervisors" ? (
+                  <>
+                    <ShieldCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                    Add Supervisor
+                  </>
                 ) : (
                   <>
                     <ShieldCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
@@ -619,7 +825,9 @@ export const ManageCallAgents = () => {
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               {activeTab === "agents"
                 ? "Select an expert, moderator, or PAE expert user to grant call agent assignment."
-                : "Select an admin user to grant Call Centre Manager authority."}
+                : activeTab === "supervisors"
+                  ? "Select an expert, moderator, PAE expert, or existing call agent to promote to Supervisor."
+                  : "Select an admin user to grant Call Centre Manager authority."}
             </p>
 
             <div className="relative">
@@ -633,12 +841,12 @@ export const ManageCallAgents = () => {
             </div>
 
             <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
-              {(activeTab === "agents" ? filteredAgentCandidates : filteredManagerCandidates).length === 0 ? (
+              {(activeTab === "managers" ? filteredManagerCandidates : filteredAgentCandidates).length === 0 ? (
                 <div className="text-center py-8 text-zinc-500 dark:text-zinc-400 text-sm">
                   {search ? "No eligible candidates match your search" : "No candidates available for assignment"}
                 </div>
               ) : (
-                (activeTab === "agents" ? filteredAgentCandidates : filteredManagerCandidates).map((u) => {
+                (activeTab === "managers" ? filteredManagerCandidates : filteredAgentCandidates).map((u) => {
                   const isSelected = selectedUserId === String(u._id);
                   return (
                     <div

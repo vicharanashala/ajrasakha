@@ -58,11 +58,19 @@ export async function runPlivoDailyJob(): Promise<void> {
       try {
         console.log(`<<CRON>> [PHASE 1] Querying Plivo API for callUuid: ${callUuid}...`);
         
-        // Strict 1-to-1 match: Filter Plivo recordings strictly by this call's UUID
-        const rawRecordings: any = await plivoClient.recordings.list({ callUuid });
-        const plivoRecordings: any[] = Array.isArray(rawRecordings)
+        // Strict 1-to-1 match: Filter Plivo recordings strictly by this call's UUID, falling back to MPC room name
+        let rawRecordings: any = await plivoClient.recordings.list({ callUuid });
+        let plivoRecordings: any[] = Array.isArray(rawRecordings)
           ? rawRecordings
           : (rawRecordings && rawRecordings.recordingId ? [rawRecordings] : []);
+
+        if (plivoRecordings.length === 0) {
+          const mpcName = call.mpcName || `mpc_${callUuid}`;
+          rawRecordings = await plivoClient.recordings.list({ mpcName } as any).catch(() => []);
+          plivoRecordings = Array.isArray(rawRecordings)
+            ? rawRecordings
+            : (rawRecordings && rawRecordings.recordingId ? [rawRecordings] : []);
+        }
 
         if (!plivoRecordings || plivoRecordings.length === 0) {
           const callAgeMs = now.getTime() - (call.createdAt ? new Date(call.createdAt).getTime() : 0);

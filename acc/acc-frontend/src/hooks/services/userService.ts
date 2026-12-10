@@ -15,6 +15,22 @@ export class UserService {
     return apiFetch<IUser[]>(`${this._baseUrl}/call-agents`);
   }
 
+  async getSupervisors(): Promise<IUser[] | null> {
+    return apiFetch<IUser[]>(`${this._baseUrl}/supervisors`);
+  }
+
+  async getTeamMembers(): Promise<IUser[] | null> {
+    return apiFetch<IUser[]>(`${this._baseUrl}/team-members`);
+  }
+
+  async getOnlineSupervisors(): Promise<Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean; agent?: string }> | null> {
+    return apiFetch<Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean; agent?: string }>>(`${this._baseUrl}/online-supervisors`);
+  }
+
+  async getOnlineAgents(): Promise<Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean; agent?: string }> | null> {
+    return apiFetch<Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean; agent?: string }>>(`${this._baseUrl}/online-agents`);
+  }
+
   async getCallCentreManagers(): Promise<IUser[] | null> {
     return apiFetch<IUser[]>(`${this._baseUrl}/call-centre-managers`);
   }
@@ -27,6 +43,20 @@ export class UserService {
     return apiFetch<IUser>(`${this._baseUrl}/set-call-agents`, {
       method: "POST",
       body: JSON.stringify({ userId, isCallAgent, isCallAgentActive }),
+    });
+  }
+
+  async setSupervisorStatus(userId: string, isSupervisor: boolean, isCallAgentActive: boolean): Promise<IUser | null> {
+    return apiFetch<IUser>(`${this._baseUrl}/set-supervisor`, {
+      method: "POST",
+      body: JSON.stringify({ userId, isSupervisor, isCallAgentActive }),
+    });
+  }
+
+  async updateDailyCallTarget(userId: string, dailyCallTarget: number): Promise<IUser | null> {
+    return apiFetch<IUser>(`${this._baseUrl}/${encodeURIComponent(userId)}/daily-target`, {
+      method: "PATCH",
+      body: JSON.stringify({ dailyCallTarget }),
     });
   }
 
@@ -50,9 +80,10 @@ export class UserService {
     });
   }
 
-  async markAgentAsAvailable(): Promise<IUser | null> {
+  async markAgentAsAvailable(data?: { callUuid?: string | null; callConnected?: boolean }): Promise<IUser | null> {
     return apiFetch<IUser>(`${this._baseUrl}/call-agents/available`, {
       method: "POST",
+      body: data ? JSON.stringify(data) : undefined,
     });
   }
 

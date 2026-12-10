@@ -43,10 +43,10 @@ export const loginWithEmail = async (email: string, password: string) => {
 
     // Fetch user profile from /me (with auth headers) to check role access
     const user = await userService.getCurrentUser();
-    const allowedRoles = ["call_agent", "admin", "moderator"];
+    const allowedRoles = ["call_agent", "supervisor", "admin", "moderator"];
     if (user && !allowedRoles.includes(user.role)) {
       await signOut(auth);
-      throw new Error("Only call agents and administrators can access this system.");
+      throw new Error("Only call agents, supervisors, and administrators can access this system.");
     }
 
     return Object.assign(result, { appUser: syncResponse?.user });

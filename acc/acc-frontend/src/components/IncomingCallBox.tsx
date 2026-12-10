@@ -23,11 +23,16 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   PhoneCall,
+  UserPlus,
+  PhoneForwarded,
+  LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePlivo } from "@/context/PlivoContext";
 import type { CallTranscript } from "@/context/PlivoContext";
 import { plivoApi } from "@/hooks/api/plivo/api";
+import { UserService } from "@/hooks/services/userService";
+import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
 import { toast } from "sonner";
 import { translateService } from "@/hooks/services/translateService";
 import { transcribeAudioWithSarvamDetailed } from "@/hooks/services/sarvamSttService";
@@ -77,7 +82,30 @@ export const IncomingCallBox = ({
     toggleMute,
     toggleHold,
     toggleRecording,
+    callParticipants,
+    pendingCallAction,
+    leaveCallOnly,
+    refreshCallLiveStatus,
   } = usePlivo();
+  const { data: currentUser } = useGetCurrentUser({ enabled: true });
+
+  // Role-aware 3-way / Forward routing states
+  const [showRoutingMenu, setShowRoutingMenu] = useState(false);
+  const [onlineRoutingTargets, setOnlineRoutingTargets] = useState<
+    Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean }>
+  >([]);
+  const [isLoadingRoutingTargets, setIsLoadingRoutingTargets] = useState(false);
+  const [isEscalating, setIsEscalating] = useState(false);
+
+  const isSupervisorRole = currentUser?.role === "supervisor";
+  const currentUserId = currentUser?._id ? String(currentUser._id) : null;
+  const otherParticipants = callParticipants.filter(
+    (p) => !currentUserId || p.userId !== currentUserId
+  );
+  const canHandoverLeave = otherParticipants.some((p) => p.status === "joined");
+  const hasJoinedSupervisor =
+    !isSupervisorRole &&
+    otherParticipants.some((p) => p.role === "supervisor" && p.status === "joined");
 
   // Local component states
   const [messageText, setMessageText] = useState("");
@@ -154,7 +182,71 @@ export const IncomingCallBox = ({
   // Sync active call UUID to parent
   useEffect(() => {
     callbacksRef.current.onCallUuidChange?.(activeCallUuid);
-  }, [activeCallUuid]);
+    if (!activeCallUuid || hasJoinedSupervisor) {
+      setShowRoutingMenu(false);
+    }
+  }, [activeCallUuid, hasJoinedSupervisor]);
+
+  const handleOpenRoutingMenu = async () => {
+    const next = !showRoutingMenu;
+    setShowRoutingMenu(next);
+    if (!next) return;
+    setIsLoadingRoutingTargets(true);
+    try {
+      const userService = new UserService();
+      const list = isSupervisorRole
+        ? await userService.getOnlineAgents()
+        : await userService.getOnlineSupervisors();
+      setOnlineRoutingTargets((list || []).filter((u) => u._id !== currentUserId));
+    } catch {
+      setOnlineRoutingTargets([]);
+    } finally {
+      setIsLoadingRoutingTargets(false);
+    }
+  };
+
+  const handleRouteOrEscalate = async (mode: "three_way" | "forward", targetUserId?: string) => {
+    if (!activeCallUuid || isEscalating) return;
+    setIsEscalating(true);
+    try {
+      if (isSupervisorRole) {
+        const res = await plivoApi.routeCallToAgent(activeCallUuid, { mode, agentUserId: targetUserId });
+        setShowRoutingMenu(false);
+        await refreshCallLiveStatus(activeCallUuid);
+        if (mode === "three_way") {
+          toast.success(`Ringing Agent ${res.targetName} to join 3-way call...`);
+        } else {
+          toast.success(`Forwarding call to Agent ${res.targetName}. You will be disconnected once they answer.`);
+        }
+      } else {
+        const res = await plivoApi.addSupervisorToCall(activeCallUuid, { mode, supervisorUserId: targetUserId });
+        setShowRoutingMenu(false);
+        await refreshCallLiveStatus(activeCallUuid);
+        if (mode === "three_way") {
+          toast.success(`Ringing Supervisor ${res.supervisorName} to join 3-way call...`);
+        } else {
+          toast.success(`Forwarding call to Supervisor ${res.supervisorName}. You will be disconnected once they answer.`);
+        }
+      }
+    } catch (err: any) {
+      toast.error(err?.message || (isSupervisorRole ? "Failed to route call to agent" : "Failed to contact supervisor"));
+    } finally {
+      setIsEscalating(false);
+    }
+  };
+
+  const handleHandoverLeave = async () => {
+    if (!activeCallUuid || isEscalating) return;
+    setIsEscalating(true);
+    try {
+      await leaveCallOnly(activeCallUuid);
+      toast.success("Call handed over. You have left the call.");
+    } catch (err: any) {
+      toast.error(err?.message || "No other active participant has joined the call yet");
+    } finally {
+      setIsEscalating(false);
+    }
+  };
 
   // Sync call active state to parent
   useEffect(() => {
@@ -671,6 +763,44 @@ export const IncomingCallBox = ({
                   <span>SMS</span>
                   {isMessageExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                 </Button>
+
+                {activeCallUuid && (
+                  <>
+                    {!hasJoinedSupervisor && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={showRoutingMenu ? "default" : "outline"}
+                        onClick={handleOpenRoutingMenu}
+                        disabled={isEscalating}
+                        className="h-8.5 sm:h-9 px-3 rounded-xl text-xs sm:text-sm font-semibold gap-1.5 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 shadow-sm"
+                        title={isSupervisorRole ? "Route Call to Active Call Agent" : "Add Supervisor (3-way) or Forward Call"}
+                      >
+                        {isSupervisorRole ? (
+                          <PhoneForwarded className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                        ) : (
+                          <UserPlus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                        )}
+                        <span>{isSupervisorRole ? "Route to Agent" : "Supervisor"}</span>
+                      </Button>
+                    )}
+
+                    {canHandoverLeave && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleHandoverLeave}
+                        disabled={isEscalating}
+                        className="h-8.5 sm:h-9 px-3 rounded-xl text-xs sm:text-sm font-semibold gap-1.5 border-amber-400 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 shadow-sm"
+                        title="Handover to active participant & leave call"
+                      >
+                        <LogOut className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                        <span>Handover & Leave</span>
+                      </Button>
+                    )}
+                  </>
+                )}
               </>
             )}
 
@@ -693,6 +823,190 @@ export const IncomingCallBox = ({
             )}
           </div>
         </div>
+
+        {/* Live Participation / Supervisor Status Bar */}
+        {(callStatus === "connected" || callStatus === "held") &&
+          activeCallUuid &&
+          (otherParticipants.length > 0 || pendingCallAction) && (() => {
+            const trackedList =
+              otherParticipants.length > 0
+                ? otherParticipants
+                : pendingCallAction && (!currentUserId || pendingCallAction.targetUserId !== currentUserId)
+                ? [
+                    {
+                      userId: pendingCallAction.targetUserId,
+                      name: pendingCallAction.targetName,
+                      role: pendingCallAction.targetRole,
+                      joinType: pendingCallAction.type,
+                      status: "ringing" as const,
+                    },
+                  ]
+                : [];
+
+            if (trackedList.length === 0) return null;
+
+            const formatJoinMode = (joinType: string) => {
+              if (joinType === "barge_in") return "Barge-In";
+              if (joinType === "warm_transfer" || joinType === "diverted" || joinType === "forward" || joinType === "divert") {
+                return "Forward";
+              }
+              if (joinType === "agent_added" || joinType === "add_supervisor" || joinType === "add_agent") {
+                return "3-Way";
+              }
+              return "Primary";
+            };
+
+            const formatFailureReason = (reason?: string) => {
+              const r = String(reason || "").toLowerCase();
+              if (r.includes("no-answer") || r.includes("no_answer") || r.includes("timeout")) return "Did not answer";
+              if (r.includes("busy")) return "Busy";
+              if (r.includes("reject") || r.includes("cancel") || r.includes("declin")) return "Declined";
+              return "Call failed";
+            };
+
+            return (
+              <div className="mt-2.5 pt-2 border-t border-zinc-200/60 dark:border-zinc-800/60 flex flex-wrap items-center gap-2">
+                {trackedList.map((p) => {
+                  const roleLabel = p.role === "supervisor" ? "Supervisor" : "Agent";
+                  const modeLabel = formatJoinMode(p.joinType);
+                  const isRinging = p.status === "ringing";
+                  const isJoined = p.status === "joined";
+                  const isFailed = p.status === "failed";
+
+                  return (
+                    <div
+                      key={`${p.userId}-${p.joinType}`}
+                      className={cn(
+                        "inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs font-medium",
+                        isJoined
+                          ? "bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-300"
+                          : isRinging
+                          ? "bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300"
+                          : isFailed
+                          ? "bg-rose-50/80 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300"
+                          : "bg-zinc-100/80 dark:bg-zinc-900/60 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400"
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "w-2 h-2 rounded-full",
+                          isJoined
+                            ? "bg-emerald-500 animate-pulse"
+                            : isRinging
+                            ? "bg-amber-500 animate-ping"
+                            : isFailed
+                            ? "bg-rose-500"
+                            : "bg-zinc-400"
+                        )}
+                      />
+                      <span className="font-semibold">
+                        {roleLabel}: {p.name || roleLabel}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/70 dark:bg-zinc-900/70 text-[10px] font-semibold uppercase tracking-wide border border-black/5 dark:border-white/10">
+                        {modeLabel}
+                      </span>
+                      <span className="text-[11px] font-semibold">
+                        {isJoined
+                          ? "• In Call (Live)"
+                          : isRinging
+                          ? "• Ringing..."
+                          : isFailed
+                          ? `• ${formatFailureReason(p.failureReason)}`
+                          : "• Left Call"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
+        {/* Role-aware Supervisor / Agent Routing Drawer */}
+        {showRoutingMenu && !hasJoinedSupervisor && (callStatus === "connected" || callStatus === "held") && activeCallUuid && (
+          <div className="mt-2.5 pt-2.5 border-t border-indigo-200/60 dark:border-indigo-800/60 space-y-2 animate-in fade-in slide-in-from-top-1 duration-200">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                {isSupervisorRole ? <PhoneForwarded className="h-3.5 w-3.5" /> : <UserPlus className="h-3.5 w-3.5" />}
+                <span>
+                  {isSupervisorRole
+                    ? "Route Call to Active Agent (3-Way or Forward)"
+                    : "Add Supervisor (3-Way) or Forward Call"}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isEscalating}
+                  onClick={() => handleRouteOrEscalate("three_way")}
+                  className="h-7 px-2.5 text-xs bg-indigo-600 hover:bg-indigo-700 text-white gap-1 rounded-lg"
+                >
+                  <UserPlus className="h-3 w-3" />
+                  <span>Auto-Add (3-Way)</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={isEscalating}
+                  onClick={() => handleRouteOrEscalate("forward")}
+                  className="h-7 px-2.5 text-xs border-amber-400 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 gap-1 rounded-lg"
+                >
+                  <PhoneForwarded className="h-3 w-3" />
+                  <span>Auto-Forward</span>
+                </Button>
+              </div>
+            </div>
+
+            {isLoadingRoutingTargets ? (
+              <div className="text-xs text-zinc-500 flex items-center gap-1.5 py-1">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />{" "}
+                {isSupervisorRole ? "Loading online call agents..." : "Loading online supervisors..."}
+              </div>
+            ) : onlineRoutingTargets.length === 0 ? (
+              <div className="text-xs text-zinc-500 py-1">
+                {isSupervisorRole
+                  ? "No call agents are currently online."
+                  : "No other supervisors are currently online."}
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {onlineRoutingTargets.map((target) => (
+                  <div
+                    key={target._id}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-xs"
+                  >
+                    <span className={cn("w-2 h-2 rounded-full", target.isBusy ? "bg-amber-500" : "bg-emerald-500")} />
+                    <span className="font-semibold">
+                      {target.firstName} {target.lastName || ""}
+                    </span>
+                    <span className="text-[10px] text-zinc-500">({target.isBusy ? "In Call" : "Free"})</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={isEscalating || target.isBusy}
+                      onClick={() => handleRouteOrEscalate("three_way", target._id)}
+                      className="h-6 px-2 text-[11px] text-indigo-600 hover:bg-indigo-50"
+                    >
+                      3-Way
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={isEscalating || target.isBusy}
+                      onClick={() => handleRouteOrEscalate("forward", target._id)}
+                      className="h-6 px-2 text-[11px] text-amber-600 hover:bg-amber-50"
+                    >
+                      Forward
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Expandable SMS Follow-up Drawer */}
         {isMessageExpanded && (

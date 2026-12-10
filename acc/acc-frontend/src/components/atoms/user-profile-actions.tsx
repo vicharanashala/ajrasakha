@@ -40,7 +40,7 @@ export const UserProfileActions = () => {
         Boolean(user?.isCallAgentActive) ||
         (Boolean(user?.agent) && user?.agent !== "not_available");
 
-      if (user?.role === "call_agent" && isOnline) {
+      if ((user?.role === "call_agent" || user?.role === "supervisor") && isOnline) {
         try {
           const userService = new UserService();
           await userService.toggleAgentStatus(false);

@@ -14,9 +14,12 @@ import { ReviewNotificationsBell } from "@/components/ReviewNotificationsBell";
 import { CallAgentDashboard } from "@/components/CallAgentDashboard";
 import { CallInterface } from "@/components/CallInterface";
 import { CallHistory } from "@/components/CallHistory";
-import { CallLog } from "@/components/CallLog";
+import { CallLog, type CallLogPresetAgentFilter } from "@/components/CallLog";
+import { SupervisorCallLogs } from "@/components/SupervisorCallLogs";
 import { ACCAnalyticsDashboard } from "@/components/ACCAnalyticsDashboard";
 import { ManageCallAgents } from "@/components/ManageCallAgents";
+import { SupervisorLiveMonitor } from "@/components/SupervisorLiveMonitor";
+import { SupervisorPerformanceDashboard } from "@/components/SupervisorPerformanceDashboard";
 import { Spinner } from "@/components/atoms/spinner";
 import { UserService } from "@/hooks/services/userService";
 import { cn } from "@/lib/utils";
@@ -28,8 +31,10 @@ import {
   BarChart3,
   Users,
   Loader2,
+  Activity,
+  Award,
 } from "lucide-react";
-import { PlivoProvider, usePlivo } from "@/context/PlivoContext";
+import { PlivoProvider, SHOW_UNDELIVERED_CALL_ALERTS, usePlivo } from "@/context/PlivoContext";
 import { measureNetworkLatency, type NetworkQualityResult } from "@/utils/networkQuality";
 import { toast } from "sonner";
 
@@ -55,6 +60,7 @@ function DashboardComponent() {
   } = useGetCurrentUser({ enabled: !!authUser });
   const { isNetworkWeak, triggerUndeliveredAlert } = usePlivo();
   const [activeTab, setActiveTab] = useState("call_dashboard");
+  const [callLogPreset, setCallLogPreset] = useState<CallLogPresetAgentFilter | null>(null);
   const [isTogglingStatus, setIsTogglingStatus] = useState(false);
   const [networkLatency, setNetworkLatency] = useState<NetworkQualityResult | null>(null);
 
@@ -73,9 +79,9 @@ function DashboardComponent() {
     return () => window.removeEventListener("acc:view-call-query", handleViewCallQuery);
   }, []);
 
-  // Heartbeat for Call Agents
+  // Heartbeat for Call Agents & Supervisors
   useEffect(() => {
-    if (!user || user.role !== "call_agent" || !user.isCallAgentActive) return;
+    if (!user || (user.role !== "call_agent" && user.role !== "supervisor") || !user.isCallAgentActive) return;
 
     const userService = new UserService();
     const sendHeartbeat = async () => {
@@ -85,7 +91,7 @@ function DashboardComponent() {
           networkQuality: effectiveWeak ? "weak" : "healthy",
           networkRtt: networkLatency?.rtt,
         });
-        if (res?.alerts && Array.isArray(res.alerts) && res.alerts.length > 0) {
+        if (SHOW_UNDELIVERED_CALL_ALERTS && res?.alerts && Array.isArray(res.alerts) && res.alerts.length > 0) {
           for (const alert of res.alerts) {
             triggerUndeliveredAlert({
               callUuid: alert.callUuid,
@@ -120,14 +126,22 @@ function DashboardComponent() {
   if (!user) return null;
 
   const isCallAgent = user.role === "call_agent";
+  const isSupervisor = user.role === "supervisor";
+  const isVoiceHandler = isCallAgent || isSupervisor;
   const isAdmin = user.role === "admin" || user.role === "moderator";
 
   const menuItems = [
-    ...(isCallAgent
+    ...(isVoiceHandler
       ? [
-          { id: "call_dashboard", label: "Dashboard", icon: TrendingUp },
+          { id: "call_dashboard", label: isSupervisor ? "My Dashboard" : "Dashboard", icon: TrendingUp },
           { id: "call_interface", label: "Call Interface", icon: Phone },
-          { id: "call_history", label: "Call History", icon: Clock },
+          { id: "call_history", label: isSupervisor ? "Call Logs" : "Call History", icon: Clock },
+        ]
+      : []),
+    ...(isSupervisor || isAdmin
+      ? [
+          { id: "supervisor_monitor", label: "Live Monitor", icon: Activity },
+          { id: "supervisor_analytics", label: "Team Performance", icon: Award },
         ]
       : []),
     ...(isAdmin
@@ -142,6 +156,11 @@ function DashboardComponent() {
   // If activeTab is not in menuItems, set default
   const hasActiveTab = menuItems.some((item) => item.id === activeTab);
   const currentTab = hasActiveTab ? activeTab : menuItems[0]?.id || "";
+
+  const handleViewAgentCallLogs = (agentId: string) => {
+    setCallLogPreset({ agentId, nonce: Date.now() });
+    setActiveTab(isSupervisor ? "call_history" : "call_log");
+  };
 
   const isAgentOnline =
     Boolean(user?.isCallAgentActive) ||
@@ -222,7 +241,7 @@ function DashboardComponent() {
 
             {/* Right Side Controls */}
             <div className="flex items-center gap-3 shrink-0">
-              {isCallAgent && (
+              {isVoiceHandler && (
                 <button
                   type="button"
                   onClick={handleToggleAgentStatus}
@@ -254,7 +273,7 @@ function DashboardComponent() {
               )}
 
               {/* Network Latency Status Indicator */}
-              {isCallAgent && isAgentOnline && (
+              {isVoiceHandler && isAgentOnline && (
                 <span
                   className={cn(
                     "hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border select-none transition-colors",
@@ -293,7 +312,7 @@ function DashboardComponent() {
         {/* Main Content Area */}
         <main className="flex-1 overflow-y-auto bg-background">
           <div className="flex-1">
-            {isCallAgent && (
+            {isVoiceHandler && (
               <>
                 <TabsContent
                   value="call_interface"
@@ -312,11 +331,51 @@ function DashboardComponent() {
                   className="m-0 h-full p-6 outline-none"
                 >
                   <div className="w-full max-w-full">
-                    <CallHistory
-                      onRedial={() => setActiveTab("call_interface")}
-                    />
+                    {isSupervisor ? (
+                      <SupervisorCallLogs
+                        supervisorUserId={user._id ? String(user._id) : undefined}
+                        onRedial={() => setActiveTab("call_interface")}
+                        presetAgentFilter={callLogPreset}
+                        onPresetApplied={() => setCallLogPreset(null)}
+                      />
+                    ) : (
+                      <CallHistory
+                        onRedial={() => setActiveTab("call_interface")}
+                      />
+                    )}
                   </div>
                 </TabsContent>
+              </>
+            )}
+            {(isSupervisor || isAdmin) && (
+              <>
+                <TabsContent
+                  value="supervisor_monitor"
+                  className="m-0 h-full outline-none"
+                >
+                  <SupervisorLiveMonitor
+                    onJoinedCall={() => setActiveTab("call_interface")}
+                  />
+                </TabsContent>
+                <TabsContent
+                  value="supervisor_analytics"
+                  className="m-0 h-full outline-none"
+                >
+                  <SupervisorPerformanceDashboard onViewAgentCallLogs={handleViewAgentCallLogs} />
+                </TabsContent>
+                {isAdmin && (
+                  <TabsContent
+                    value="call_log"
+                    className="m-0 h-full p-6 outline-none"
+                  >
+                    <div className="w-full max-w-full">
+                      <CallLog
+                        presetAgentFilter={callLogPreset}
+                        onPresetApplied={() => setCallLogPreset(null)}
+                      />
+                    </div>
+                  </TabsContent>
+                )}
               </>
             )}
             {isAdmin && (
@@ -332,14 +391,6 @@ function DashboardComponent() {
                   className="m-0 h-full p-6 outline-none"
                 >
                   <ManageCallAgents />
-                </TabsContent>
-                <TabsContent
-                  value="call_log"
-                  className="m-0 h-full p-6 outline-none"
-                >
-                  <div className="w-full max-w-full">
-                    <CallLog />
-                  </div>
                 </TabsContent>
               </>
             )}

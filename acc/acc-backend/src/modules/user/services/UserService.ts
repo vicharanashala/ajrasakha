@@ -6,7 +6,9 @@ import type { IUserRepository } from '#shared/database/interfaces/IUserRepositor
 import { MongoDatabase } from '#shared/database/providers/mongo/MongoDatabase.js';
 import { BaseService } from '#shared/classes/BaseService.js';
 import type { IUser } from '#shared/interfaces/models.js';
+import { getDefaultDailyTarget, isVoiceHandlerRole } from '#shared/interfaces/models.js';
 import { FirebaseAuthService } from '#root/modules/auth/services/FirebaseAuthService.js';
+import { broadcastToSupervisors, getDateKeyIST } from '#root/utils/supervisorEvents.js';
 
 @injectable()
 export class UserService extends BaseService {
@@ -39,6 +41,31 @@ export class UserService extends BaseService {
     });
   }
 
+  async getSupervisors(): Promise<IUser[]> {
+    return await this._withTransaction(async (session: ClientSession) => {
+      const supervisors = await this.userRepo.findSupervisors(session);
+      for (const sup of supervisors) {
+        if (!sup.isCallAgentActive && sup.agent && sup.agent !== 'not_available') {
+          await this.userRepo.edit(sup._id.toString(), {
+            agent: 'not_available',
+            isBusy: false,
+            currentCallUuid: null,
+          }, session);
+          sup.agent = 'not_available';
+          sup.isBusy = false;
+          sup.currentCallUuid = null;
+        }
+      }
+      return supervisors;
+    });
+  }
+
+  async getTeamMembers(): Promise<IUser[]> {
+    return await this._withTransaction(async (session: ClientSession) => {
+      return await this.userRepo.findCallAgentsAndSupervisors(session);
+    });
+  }
+
   async getCallCentreManagers(): Promise<IUser[]> {
     return await this._withTransaction(async (session: ClientSession) => {
       return await this.userRepo.findCallCentreManagers(session);
@@ -51,13 +78,127 @@ export class UserService extends BaseService {
     });
   }
 
+  private async _transitionAgentOnline(
+    userId: string,
+    reason: 'manual_toggle' | 'admin_toggle',
+    session: ClientSession,
+    extraFields: Partial<IUser> = {},
+  ): Promise<IUser> {
+    const user = await this.userRepo.findById(userId, session);
+    if (!user) {
+      throw new NotFoundError(`User with ID ${userId} not found`);
+    }
+
+    const effectiveRole = (extraFields.role || user.role) as IUser['role'];
+    if (!isVoiceHandlerRole(effectiveRole)) {
+      throw new BadRequestError('User is not a call agent or supervisor');
+    }
+
+    const alreadyOnline = Boolean(user.isCallAgentActive) && Boolean(user.agent) && user.agent !== 'not_available';
+    const now = new Date();
+    const todayKey = getDateKeyIST(now);
+
+    let assignedAgent = user.agent;
+    if (!alreadyOnline) {
+      const allVoiceUsers = await this.userRepo.findCallAgentsAndSupervisors(session);
+      const assignedNumbers = new Set<string>();
+      for (const agent of allVoiceUsers) {
+        if (agent._id?.toString() !== userId && agent.agent && agent.agent !== 'not_available' && agent.isCallAgentActive) {
+          assignedNumbers.add(agent.agent);
+        }
+      }
+
+      let agentNumber = 1;
+      while (assignedNumbers.has(`agent_${agentNumber}`)) {
+        agentNumber++;
+      }
+      assignedAgent = `agent_${agentNumber}`;
+    }
+
+    const updateFields: Partial<IUser> = {
+      ...extraFields,
+      agent: assignedAgent,
+      isCallAgentActive: true,
+      lastAgentActiveAt: now,
+      ...(alreadyOnline ? {} : {
+        isBusy: false,
+        currentCallUuid: null,
+        currentCallPhoneNumber: null,
+        lastOnlineAt: now,
+      }),
+    };
+
+    const savedUser = await this.userRepo.edit(userId, updateFields, session);
+
+    if (!user.isCallAgentActive) {
+      await this.userRepo.logAgentActivity(
+        {
+          userId,
+          role: effectiveRole,
+          event: 'online',
+          timestamp: now,
+          dateKey: todayKey,
+          reason,
+        },
+        session,
+      );
+    }
+
+    return savedUser;
+  }
+
+  private async _transitionAgentOffline(
+    userId: string,
+    reason: 'manual_toggle' | 'heartbeat_timeout' | 'admin_toggle' | 'role_changed',
+    session: ClientSession,
+    extraFields: Partial<IUser> = {},
+  ): Promise<IUser> {
+    const user = await this.userRepo.findById(userId, session);
+    if (!user) {
+      throw new NotFoundError(`User with ID ${userId} not found`);
+    }
+
+    const now = new Date();
+    const todayKey = getDateKeyIST(now);
+    const wasOnline = Boolean(user.isCallAgentActive);
+
+    const savedUser = await this.userRepo.edit(
+      userId,
+      {
+        ...extraFields,
+        agent: 'not_available',
+        isCallAgentActive: false,
+        isBusy: false,
+        currentCallUuid: null,
+        currentCallPhoneNumber: null,
+      },
+      session,
+    );
+
+    if (wasOnline) {
+      await this.userRepo.logAgentActivity(
+        {
+          userId,
+          role: user.role,
+          event: reason === 'heartbeat_timeout' ? 'auto_offline' : 'offline',
+          timestamp: now,
+          dateKey: todayKey,
+          reason,
+        },
+        session,
+      );
+    }
+
+    return savedUser;
+  }
+
   async setCallAgentStatus(
     userId: string,
     isCallAgent: boolean,
     isCallAgentActive: boolean,
     requestingUser: IUser,
   ): Promise<IUser> {
-    return await this._withTransaction(async (session: ClientSession) => {
+    const updatedUser = await this._withTransaction(async (session: ClientSession) => {
       if (requestingUser.role !== 'admin' || !requestingUser.Call_centre_manager) {
         throw new ForbiddenError('Only an Admin who is a Call Centre Manager can manage call agents');
       }
@@ -67,25 +208,91 @@ export class UserService extends BaseService {
       }
 
       const newRole = isCallAgent ? 'call_agent' : 'expert';
-      const updatePayload: Partial<IUser> = {
+      const targetFields: Partial<IUser> = {
         role: newRole,
-        isCallAgentActive,
+        ...(isCallAgent && !user.dailyCallTarget ? { dailyCallTarget: getDefaultDailyTarget('call_agent') } : {}),
       };
 
       if (!isCallAgent || !isCallAgentActive) {
-        updatePayload.agent = 'not_available';
-        updatePayload.isBusy = false;
-        updatePayload.currentCallUuid = null;
+        return await this._transitionAgentOffline(
+          userId,
+          isCallAgent ? 'admin_toggle' : 'role_changed',
+          session,
+          targetFields,
+        );
       }
 
-      const updatedUser = await this.userRepo.edit(userId, updatePayload, session);
+      return await this._transitionAgentOnline(userId, 'admin_toggle', session, targetFields);
+    });
+    broadcastToSupervisors('agent_status_changed', { userId });
+    return updatedUser;
+  }
 
-      return updatedUser;
+  async setSupervisorStatus(
+    userId: string,
+    isSupervisor: boolean,
+    isCallAgentActive: boolean,
+    requestingUser: IUser,
+  ): Promise<IUser> {
+    const updatedUser = await this._withTransaction(async (session: ClientSession) => {
+      if (requestingUser.role !== 'admin' || !requestingUser.Call_centre_manager) {
+        throw new ForbiddenError('Only an Admin who is a Call Centre Manager can manage supervisors');
+      }
+      const user = await this.userRepo.findById(userId, session);
+      if (!user) {
+        throw new NotFoundError(`User with ID ${userId} not found`);
+      }
+
+      const newRole = isSupervisor ? 'supervisor' : 'expert';
+      const targetFields: Partial<IUser> = {
+        role: newRole,
+        ...(isSupervisor ? { dailyCallTarget: user.dailyCallTarget && user.role === 'supervisor' ? user.dailyCallTarget : getDefaultDailyTarget('supervisor') } : {}),
+      };
+
+      if (!isSupervisor || !isCallAgentActive) {
+        return await this._transitionAgentOffline(
+          userId,
+          isSupervisor ? 'admin_toggle' : 'role_changed',
+          session,
+          targetFields,
+        );
+      }
+
+      return await this._transitionAgentOnline(userId, 'admin_toggle', session, targetFields);
+    });
+    broadcastToSupervisors('agent_status_changed', { userId });
+    return updatedUser;
+  }
+
+  async updateDailyCallTarget(
+    userId: string,
+    dailyCallTarget: number,
+    requestingUser: IUser,
+  ): Promise<IUser> {
+    if (requestingUser.role !== 'admin' || !requestingUser.Call_centre_manager) {
+      throw new ForbiddenError('Only an Admin who is a Call Centre Manager can update daily call targets');
+    }
+    const targetNum = Math.round(Number(dailyCallTarget));
+    if (!Number.isFinite(targetNum) || targetNum < 1 || targetNum > 500) {
+      throw new BadRequestError('dailyCallTarget must be between 1 and 500');
+    }
+
+    return await this._withTransaction(async (session: ClientSession) => {
+      const user = await this.userRepo.findById(userId, session);
+      if (!user) {
+        throw new NotFoundError(`User with ID ${userId} not found`);
+      }
+      if (!isVoiceHandlerRole(user.role)) {
+        throw new BadRequestError('Daily call targets can only be set for call agents or supervisors');
+      }
+      const updated = await this.userRepo.edit(userId, { dailyCallTarget: targetNum }, session);
+      broadcastToSupervisors('agent_status_changed', { userId });
+      return updated;
     });
   }
 
   async toggleCallAgentActive(userId: string, requestingUser: IUser): Promise<IUser> {
-    return await this._withTransaction(async (session: ClientSession) => {
+    const updatedUser = await this._withTransaction(async (session: ClientSession) => {
       if (requestingUser.role !== 'admin' || !requestingUser.Call_centre_manager) {
         throw new ForbiddenError('Only an Admin who is a Call Centre Manager can toggle call agent active status');
       }
@@ -95,21 +302,30 @@ export class UserService extends BaseService {
       }
 
       const newActiveState = !user.isCallAgentActive;
+      if (isVoiceHandlerRole(user.role)) {
+        return newActiveState
+          ? await this._transitionAgentOnline(userId, 'admin_toggle', session)
+          : await this._transitionAgentOffline(userId, 'admin_toggle', session);
+      }
+
       const updatePayload: Partial<IUser> = {
         isCallAgentActive: newActiveState,
       };
-
       if (!newActiveState) {
         updatePayload.agent = 'not_available';
         updatePayload.isBusy = false;
         updatePayload.currentCallUuid = null;
         updatePayload.currentCallPhoneNumber = null;
       }
-
-      const updatedUser = await this.userRepo.edit(userId, updatePayload, session);
-
-      return updatedUser;
+      return await this.userRepo.edit(userId, updatePayload, session);
     });
+
+    broadcastToSupervisors('agent_status_changed', {
+      userId,
+      status: updatedUser.isCallAgentActive ? 'online' : 'offline',
+      reason: 'admin_toggle',
+    });
+    return updatedUser;
   }
 
   async setCallCentreManagerStatus(
@@ -153,66 +369,41 @@ export class UserService extends BaseService {
   }
 
   async setAgentOnline(userId: string): Promise<IUser> {
-    return await this._withTransaction(async (session: ClientSession) => {
-      const user = await this.userRepo.findById(userId, session);
-      if (!user) {
-        throw new NotFoundError(`User with ID ${userId} not found`);
-      }
-
-      if (user.role !== 'call_agent') {
-        throw new BadRequestError('User is not a call agent');
-      }
-
-      // Find the smallest available agent number
-      const allCallAgents = await this.userRepo.findCallAgents(session);
-      const assignedNumbers = new Set<string>();
-      for (const agent of allCallAgents) {
-        if (agent.agent && agent.agent !== 'not_available' && agent.isCallAgentActive) {
-          assignedNumbers.add(agent.agent);
-        }
-      }
-
-      let agentNumber = 1;
-      while (assignedNumbers.has(`agent_${agentNumber}`)) {
-        agentNumber++;
-      }
-
-      const assignedAgent = `agent_${agentNumber}`;
-
-      const updatedUser = await this.userRepo.edit(userId, {
-        agent: assignedAgent,
-        isCallAgentActive: true,
-        isBusy: false,
-        currentCallUuid: null,
-        currentCallPhoneNumber: null,
-        lastAgentActiveAt: new Date()
-      }, session);
-
-      return updatedUser;
+    const updatedUser = await this._withTransaction(async (session: ClientSession) => {
+      return await this._transitionAgentOnline(userId, 'manual_toggle', session);
     });
+
+    broadcastToSupervisors('agent_status_changed', {
+      userId,
+      status: 'online',
+      agent: updatedUser.agent,
+    });
+    return updatedUser;
   }
 
-  async setAgentOffline(userId: string): Promise<IUser> {
-    return await this._withTransaction(async (session: ClientSession) => {
+  async setAgentOffline(
+    userId: string,
+    reason: 'manual_toggle' | 'heartbeat_timeout' = 'manual_toggle',
+  ): Promise<IUser> {
+    const updatedUser = await this._withTransaction(async (session: ClientSession) => {
       const user = await this.userRepo.findById(userId, session);
       if (!user) {
         throw new NotFoundError(`User with ID ${userId} not found`);
       }
 
-      if (user.role !== 'call_agent') {
-        throw new BadRequestError('User is not a call agent');
+      if (!isVoiceHandlerRole(user.role)) {
+        throw new BadRequestError('User is not a call agent or supervisor');
       }
 
-      const updatedUser = await this.userRepo.edit(userId, {
-        agent: 'not_available',
-        isCallAgentActive: false,
-        isBusy: false,
-        currentCallUuid: null,
-        currentCallPhoneNumber: null
-      }, session);
-
-      return updatedUser;
+      return await this._transitionAgentOffline(userId, reason, session);
     });
+
+    broadcastToSupervisors('agent_status_changed', {
+      userId,
+      status: 'offline',
+      reason,
+    });
+    return updatedUser;
   }
 
   async updateAgentHeartbeat(
@@ -226,8 +417,8 @@ export class UserService extends BaseService {
         throw new NotFoundError(`User with ID ${userId} not found`);
       }
 
-      if (user.role !== 'call_agent') {
-        throw new BadRequestError('User is not a call agent');
+      if (!isVoiceHandlerRole(user.role)) {
+        throw new BadRequestError('User is not a call agent or supervisor');
       }
 
       const updateData: any = {
@@ -245,7 +436,7 @@ export class UserService extends BaseService {
   }
 
   async cleanupInactiveAgents(): Promise<void> {
-    const activeAgents = await this.userRepo.findActiveCallAgents();
+    const activeAgents = await this.userRepo.findActiveVoiceUsers();
     if (activeAgents.length === 0) {
       return;
     }
@@ -260,8 +451,8 @@ export class UserService extends BaseService {
       for (const agent of inactiveAgents) {
         try {
           const userId = agent._id.toString();
-          console.log(`♻️ [AGENT-CLEANUP] Marking inactive agent ${agent.agent} (ID: ${userId}) offline due to missing heartbeat`);
-          await this.setAgentOffline(userId);
+          console.log(`♻️ [AGENT-CLEANUP] Marking inactive ${agent.role} ${agent.agent} (ID: ${userId}) offline due to missing heartbeat`);
+          await this.setAgentOffline(userId, 'heartbeat_timeout');
         } catch (error) {
           console.error(`[AGENT-CLEANUP] Failed to mark agent ${agent._id} offline:`, error);
         }
@@ -286,21 +477,28 @@ export class UserService extends BaseService {
     });
   }
 
-  async markAgentAsAvailable(userId: string): Promise<IUser> {
-    return await this._withTransaction(async (session: ClientSession) => {
-      const user = await this.userRepo.findById(userId, session);
-      if (!user) {
-        throw new NotFoundError(`User with ID ${userId} not found`);
-      }
+  async markAgentAsAvailable(
+    userId: string,
+    callUuid?: string | null,
+    updateLastCallEnded: boolean = false,
+  ): Promise<IUser> {
+    const existing = await this.userRepo.findById(userId);
+    if (!existing) {
+      throw new NotFoundError(`User with ID ${userId} not found`);
+    }
 
-      const updatedUser = await this.userRepo.edit(userId, {
-        isBusy: false,
-        currentCallUuid: null,
-        currentCallPhoneNumber: null
-      }, session);
+    const updated = await this.userRepo.markAgentAsAvailableIfOnCall(
+      userId,
+      callUuid || null,
+      updateLastCallEnded,
+    );
 
-      return updatedUser;
-    });
+    if (updated) {
+      broadcastToSupervisors('agent_status_changed', { userId, status: 'available' });
+      return updated;
+    }
+
+    return existing;
   }
 
   async findAvailableAgent(): Promise<IUser | null> {

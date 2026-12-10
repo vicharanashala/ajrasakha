@@ -41,19 +41,25 @@ export const initWebSocket = (server: Server) => {
   const callDetailsRepository = getContainer().get<ICallDetailsRepository>(PLIVO_TYPES.CallDetailsRepository);
   const userRepository = getContainer().get<IUserRepository>(GLOBAL_TYPES.UserRepository);
 
-  const sendTargeted = (targetCallId: string, payload: any) => {
-    const assignedAgentId = plivoService.getCallAgent(targetCallId);
+  const sendTargeted = (targetCallId: string, payload: any, extraRecipientIds?: string[]) => {
+    const recipientIds = plivoService.getCallRecipients(targetCallId);
+    if (Array.isArray(extraRecipientIds)) {
+      for (const id of extraRecipientIds) {
+        if (id) recipientIds.add(String(id));
+      }
+    }
     let recipientCount = 0;
 
     Array.from(wss.clients).forEach((client: any) => {
       if (client.readyState === 1 && !client.isMediaStream) {
-        const isTargetAgent = Boolean(
-          assignedAgentId &&
-          (client.userId === assignedAgentId || client.agentNumber === assignedAgentId)
+        const isTargetParticipant = Boolean(
+          recipientIds.size > 0 &&
+          ((client.userId && recipientIds.has(client.userId)) ||
+            (client.agentNumber && recipientIds.has(client.agentNumber)))
         );
 
-        // Deliver strictly to the assigned call agent for this call to guarantee zero cross-talk
-        if (isTargetAgent) {
+        // Deliver strictly to the active participants on this call to guarantee zero cross-talk
+        if (isTargetParticipant) {
           try {
             client.send(JSON.stringify(payload));
             recipientCount++;
@@ -66,6 +72,10 @@ export const initWebSocket = (server: Server) => {
 
     return recipientCount;
   };
+
+  plivoService.registerCallEventBroadcaster((callUuid, payload, extraRecipientIds) =>
+    sendTargeted(callUuid, payload, extraRecipientIds),
+  );
 
   wss.on('connection', async (ws: WebSocket, req: IncomingMessage) => {
     console.log('🔌 Plivo stream connected');
@@ -134,8 +144,7 @@ export const initWebSocket = (server: Server) => {
 
       try {
         const isOutbound = plivoService.getCallDirection(callId.toString()) === 'outbound';
-        const callerTrack = isOutbound ? 'outbound' : 'inbound';
-        const agentTrack = isOutbound ? 'inbound' : 'outbound';
+        const { callerTrack, agentTrack } = plivoService.getTrackRoles(callId.toString());
 
         const finalCallerTranscript = plivoService.getTranscript(callId.toString(), callerTrack);
         const finalCallerTranslation = plivoService.getTranslation(callId.toString(), callerTrack);
@@ -175,16 +184,30 @@ export const initWebSocket = (server: Server) => {
       }
 
       let agentUserId = plivoService.getCallAgent(callId.toString());
+      const recipientIds = new Set<string>(plivoService.getCallRecipients(callId.toString()));
       if (!agentUserId) {
         // Fallback: recover agent from DB if memory had a cache miss across Cloud Run instances
         try {
           const doc = await callDetailsRepository.getByCallUuid(callId.toString());
           if (doc?.agent?.userid) {
             agentUserId = doc.agent.userid.toString();
-          } else {
+            recipientIds.add(agentUserId);
+          }
+          if (doc?.currentAgent?.userid) {
+            recipientIds.add(doc.currentAgent.userid.toString());
+          }
+          if (Array.isArray(doc?.participants)) {
+            for (const p of doc.participants) {
+              if (p.userId && p.status !== 'left' && p.status !== 'failed') {
+                recipientIds.add(p.userId);
+              }
+            }
+          }
+          if (!agentUserId) {
             const assignedUser = await userRepository.findByCurrentCallUuid(callId.toString());
             if (assignedUser) {
               agentUserId = assignedUser._id.toString();
+              recipientIds.add(agentUserId);
             }
           }
         } catch (recoverErr) {
@@ -218,19 +241,21 @@ export const initWebSocket = (server: Server) => {
         lastAudioErrorMap.delete(callId.toString());
       }
 
-      if (agentUserId) {
-        try {
-          console.log(`♻️ [WEBSOCKET] Marking agent ${agentUserId} as available (call ended)`);
-          await userService.markAgentAsAvailable(agentUserId);
-        } catch (error: any) {
-          logger.error({
-            stage: 'AGENT_LIFECYCLE',
-            callUuid: callId.toString(),
-            agentUserId,
-            message: `Failed to mark agent ${agentUserId} as available (call ended)`,
-            error: error.message,
-            stack: error.stack,
-          });
+      if (recipientIds.size > 0) {
+        for (const uid of recipientIds) {
+          try {
+            console.log(`♻️ [WEBSOCKET] Marking participant ${uid} as available if still on call ${callId}`);
+            await userRepository.markAgentAsAvailableIfOnCall(uid, callId.toString(), true);
+          } catch (error: any) {
+            logger.error({
+              stage: 'AGENT_LIFECYCLE',
+              callUuid: callId.toString(),
+              agentUserId: uid,
+              message: `Failed to mark participant ${uid} as available (call ended)`,
+              error: error.message,
+              stack: error.stack,
+            });
+          }
         }
       } else {
         console.log(`⚠️ [WEBSOCKET] No agent mapped to call ${callId.toString()}`);
@@ -244,10 +269,26 @@ export const initWebSocket = (server: Server) => {
         if (msg.event === 'start') {
           isMediaStream = true;
           (ws as any).isMediaStream = true;
-          callId = msg.start.callId;
-          console.log('📞 Call started:', msg.start);
+          const rawStreamCallId = msg.start.callId;
+          let resolvedCallId = plivoService.resolveParentCallUuid(rawStreamCallId);
 
-          // Database fallback for cross-instance agent mapping
+          // Check DB if outbound customer leg started stream on another instance
+          if (resolvedCallId === rawStreamCallId) {
+            try {
+              const parentByCustomerLeg = await callDetailsRepository.getByCustomerLegUuid(rawStreamCallId);
+              if (parentByCustomerLeg?.callUuid) {
+                resolvedCallId = parentByCustomerLeg.callUuid;
+                plivoService.mapLegToParent(rawStreamCallId, resolvedCallId);
+              }
+            } catch (e) {
+              // ignore lookup failure
+            }
+          }
+
+          callId = resolvedCallId;
+          console.log('📞 Call started:', msg.start, 'resolvedCallId:', callId);
+
+          // Database fallback for cross-instance agent & participant mapping
           let assignedAgentId = plivoService.getCallAgent(callId);
           if (!assignedAgentId) {
             console.log(`🔍 [WEBSOCKET] Cache miss in memory for call ${callId}. Querying DB fallback...`);
@@ -257,6 +298,7 @@ export const initWebSocket = (server: Server) => {
               let recoveredFrom: string | undefined;
               let recoveredTo: string | undefined;
               let recoveredDirection: 'inbound' | 'outbound' = 'inbound';
+              let recoveredStreamOnCustomerLeg = true;
               let recoveredStartTime = new Date();
 
               const callDoc = await callDetailsRepository.getByCallUuid(callId);
@@ -264,10 +306,23 @@ export const initWebSocket = (server: Server) => {
                 recoveredFrom = callDoc.from;
                 recoveredTo = callDoc.to;
                 recoveredDirection = (callDoc.direction as any) || 'inbound';
+                recoveredStreamOnCustomerLeg = recoveredDirection === 'outbound'
+                  ? Boolean(callDoc.mpcName || callDoc.customerLegUuid)
+                  : true;
                 if (callDoc.createdAt) recoveredStartTime = new Date(callDoc.createdAt);
-                if (callDoc.agent?.userid) {
+                if (callDoc.currentAgent?.userid) {
+                  recoveredAgentUserId = callDoc.currentAgent.userid.toString();
+                  recoveredAgentNumber = callDoc.currentAgent.username;
+                } else if (callDoc.agent?.userid) {
                   recoveredAgentUserId = callDoc.agent.userid.toString();
                   recoveredAgentNumber = callDoc.agent.username;
+                }
+                if (Array.isArray(callDoc.participants)) {
+                  for (const p of callDoc.participants) {
+                    if (p.userId && p.status !== 'left' && p.status !== 'failed') {
+                      plivoService.addCallParticipant(callId, p.userId);
+                    }
+                  }
                 }
               }
 
@@ -288,6 +343,7 @@ export const initWebSocket = (server: Server) => {
                   agentUserId: recoveredAgentUserId,
                   agentNumber: recoveredAgentNumber,
                   direction: recoveredDirection,
+                  streamOnCustomerLeg: recoveredStreamOnCustomerLeg,
                   startTime: recoveredStartTime,
                 });
                 assignedAgentId = recoveredAgentUserId;

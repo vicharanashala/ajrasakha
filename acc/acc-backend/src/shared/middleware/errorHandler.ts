@@ -124,17 +124,23 @@ export class HttpErrorHandler implements ExpressErrorMiddlewareInterface {
       ? `err_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`
       : undefined;
 
-    logger.error({
+    const logPayload = {
       message: error.message || 'Unhandled error',
       errorId,
       errors: error.errors,
-      stack: error.stack,
+      ...(isServerError ? { stack: error.stack } : {}),
       statusCode,
       url: request.originalUrl || request.url,
       method: request.method,
       ip: request.socket.remoteAddress || '-',
       callId: (request as any).callId || request.headers['x-call-id'],
-    });
+    };
+
+    if (isServerError) {
+      logger.error(logPayload);
+    } else {
+      logger.warn(logPayload);
+    }
 
     if (response.headersSent) {
       return;

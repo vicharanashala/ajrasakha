@@ -7,9 +7,85 @@ import type {
   ICallDetailsRepository,
   CallDetails,
   CallQuery,
+  CallParticipantEntry,
+  CallParticipantMatch,
+  CallAtomicMutation,
+  CallTimelineEvent,
   AgentAnalytics,
   ACCAnalytics,
 } from '#shared/database/interfaces/ICallDetailsRepository.js';
+
+const LIVE_STATUS_PROJECTION = {
+  callUuid: 1,
+  mpcName: 1,
+  status: 1,
+  direction: 1,
+  participants: 1,
+  pendingAction: 1,
+  currentAgent: 1,
+  'agent.userid': 1,
+  'agent.username': 1,
+  'agent.email': 1,
+  wasEscalated: 1,
+  wasDiverted: 1,
+  supervisorJoined: 1,
+};
+
+function stripUndefined<T>(value: T): T {
+  if (value === null || value === undefined || value instanceof Date || value instanceof ObjectId) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.filter((item) => item !== undefined).map(stripUndefined) as unknown as T;
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(value as Record<string, any>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefined(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function toPipelineLiteral(value: any): any {
+  const clean = stripUndefined(value);
+  if (clean === null || typeof clean !== 'object' || clean instanceof Date || clean instanceof ObjectId) {
+    return clean;
+  }
+  return { $literal: clean };
+}
+
+function buildParticipantElemMatch(match: CallParticipantMatch): Record<string, any> | null {
+  const orClauses: Record<string, any>[] = [];
+  if (match.participantUuid) orClauses.push({ participantUuid: match.participantUuid });
+  if (match.legCallUuid) orClauses.push({ legCallUuid: match.legCallUuid });
+  if (match.userId) orClauses.push({ userId: match.userId });
+  if (orClauses.length === 0) return null;
+  return {
+    status: match.status ? match.status : { $nin: ['left', 'failed'] },
+    ...(orClauses.length === 1 ? orClauses[0] : { $or: orClauses }),
+  };
+}
+
+function buildParticipantPipelineCond(match: CallParticipantMatch): any {
+  const idClauses: any[] = [];
+  if (match.participantUuid) idClauses.push({ $eq: ['$$p.participantUuid', match.participantUuid] });
+  if (match.legCallUuid) idClauses.push({ $eq: ['$$p.legCallUuid', match.legCallUuid] });
+  if (match.userId) idClauses.push({ $eq: ['$$p.userId', match.userId] });
+  if (idClauses.length === 0) return false;
+  const statusCond = match.status
+    ? { $eq: ['$$p.status', match.status] }
+    : { $not: [{ $in: ['$$p.status', ['left', 'failed']] }] };
+  return {
+    $and: [
+      statusCond,
+      idClauses.length === 1 ? idClauses[0] : { $or: idClauses },
+    ],
+  };
+}
 
 function getPhoneVariations(raw: string): string[] {
   if (!raw) return [];
@@ -32,6 +108,7 @@ function getPhoneVariations(raw: string): string[] {
 export class CallDetailsRepository implements ICallDetailsRepository {
   private callDetailsCollection!: Collection<CallDetails>;
   private callQueriesCollection!: Collection<CallQuery>;
+  private indexesEnsured = false;
 
   constructor(
     @inject(GLOBAL_TYPES.Database)
@@ -45,6 +122,15 @@ export class CallDetailsRepository implements ICallDetailsRepository {
     this.callQueriesCollection = await this.db.getCollection<CallQuery>(
       'call_queries',
     );
+    if (!this.indexesEnsured) {
+      this.indexesEnsured = true;
+      this.callDetailsCollection
+        .createIndex({ callUuid: 1 })
+        .catch(() => {});
+      this.callDetailsCollection
+        .createIndex({ createdAt: -1 })
+        .catch(() => {});
+    }
   }
 
   async create(
@@ -375,6 +461,8 @@ export class CallDetailsRepository implements ICallDetailsRepository {
       status?: string;
       direction?: string;
       agentId?: string;
+      escalatedOnly?: boolean;
+      divertedOnly?: boolean;
     },
     session?: ClientSession
   ): Promise<CallDetails[]> {
@@ -403,11 +491,26 @@ export class CallDetailsRepository implements ICallDetailsRepository {
         }
       }
 
+      if (params.escalatedOnly) {
+        filter.wasEscalated = true;
+      }
+      if (params.divertedOnly) {
+        filter.wasDiverted = true;
+      }
+
       if (params.agentId) {
         const idStr = String(params.agentId);
-        const orClauses: any[] = [{ 'agent.userid': idStr }];
+        const orClauses: any[] = [
+          { 'agent.userid': idStr },
+          { 'currentAgent.userid': idStr },
+          { 'participants.userId': idStr },
+        ];
         if (ObjectId.isValid(idStr)) {
-          orClauses.push({ 'agent.userid': new ObjectId(idStr) });
+          const objId = new ObjectId(idStr);
+          orClauses.push(
+            { 'agent.userid': objId },
+            { 'currentAgent.userid': objId },
+          );
         }
         filter.$and = filter.$and || [];
         filter.$and.push({ $or: orClauses });
@@ -559,10 +662,10 @@ export class CallDetailsRepository implements ICallDetailsRepository {
         updateDoc.caller = details.caller;
       }
       if (details.agent !== undefined) {
-        if (!details.agent.userid || !details.agent.username) {
+        if (!details.agent.userid || !details.agent.username || !details.agent.email) {
           const existing = await this.callDetailsCollection.findOne(
             { callUuid },
-            { projection: { 'agent.userid': 1, 'agent.username': 1 }, session }
+            { projection: { 'agent.userid': 1, 'agent.username': 1, 'agent.email': 1 }, session }
           );
           if (!details.agent.userid && existing?.agent?.userid) {
             details.agent.userid = existing.agent.userid;
@@ -570,9 +673,24 @@ export class CallDetailsRepository implements ICallDetailsRepository {
           if (!details.agent.username && existing?.agent?.username) {
             details.agent.username = existing.agent.username;
           }
+          if (!details.agent.email && existing?.agent?.email) {
+            details.agent.email = existing.agent.email;
+          }
         }
         updateDoc.agent = details.agent;
       }
+
+      if (details.mpcName !== undefined) updateDoc.mpcName = details.mpcName;
+      if (details.customerLegUuid !== undefined) updateDoc.customerLegUuid = details.customerLegUuid;
+      if (details.currentAgent !== undefined) updateDoc.currentAgent = details.currentAgent;
+      if (details.wasEscalated !== undefined) updateDoc.wasEscalated = details.wasEscalated;
+      if (details.wasDiverted !== undefined) updateDoc.wasDiverted = details.wasDiverted;
+      if (details.supervisorJoined !== undefined) updateDoc.supervisorJoined = details.supervisorJoined;
+      if (details.escalationType !== undefined) updateDoc.escalationType = details.escalationType;
+      if (details.escalatedAt !== undefined) updateDoc.escalatedAt = details.escalatedAt;
+      if (details.escalatedBy !== undefined) updateDoc.escalatedBy = details.escalatedBy;
+      if (details.escalatedTo !== undefined) updateDoc.escalatedTo = details.escalatedTo;
+      if (details.pendingAction !== undefined) updateDoc.pendingAction = details.pendingAction;
 
       if (details.conversations !== undefined) updateDoc.conversations = details.conversations;
       if (details.recording !== undefined) updateDoc.recording = details.recording;
@@ -586,6 +704,437 @@ export class CallDetailsRepository implements ICallDetailsRepository {
       console.error(`[CALL_DETAILS_FLOW] CallDetailsRepository.updateCallDetails: Error updating call details record for callUuid ${callUuid}:`, error.stack || error);
       throw new InternalServerError(`Failed to update call details: ${error}`);
     }
+  }
+
+  async applyAtomicCallUpdate(
+    callUuid: string,
+    mutation: CallAtomicMutation,
+    options?: {
+      requireParticipantMatch?: CallParticipantMatch;
+      session?: ClientSession;
+    }
+  ): Promise<Partial<CallDetails> | null> {
+    await this.init();
+    const now = new Date();
+    const filter: Record<string, any> = { callUuid };
+
+    if (options?.requireParticipantMatch) {
+      const elemMatch = buildParticipantElemMatch(options.requireParticipantMatch);
+      if (!elemMatch) return null;
+      filter.participants = { $elemMatch: elemMatch };
+    }
+
+    const stages: any[] = [];
+    const stage1Set: Record<string, any> = { updatedAt: now };
+
+    if (mutation.setFields) {
+      const s = mutation.setFields;
+      if (s.from !== undefined) stage1Set.from = s.from;
+      if (s.to !== undefined) stage1Set.to = s.to;
+      if (s.duration !== undefined) stage1Set.duration = s.duration;
+      if (s.direction !== undefined) stage1Set.direction = s.direction;
+      if (s.mpcName !== undefined) stage1Set.mpcName = s.mpcName;
+      if (s.customerLegUuid !== undefined) stage1Set.customerLegUuid = s.customerLegUuid;
+      if (s.agent !== undefined) stage1Set.agent = toPipelineLiteral(s.agent);
+      if (s.currentAgent !== undefined) stage1Set.currentAgent = toPipelineLiteral(s.currentAgent);
+      if (s.wasEscalated !== undefined) stage1Set.wasEscalated = s.wasEscalated;
+      if (s.wasDiverted !== undefined) stage1Set.wasDiverted = s.wasDiverted;
+      if (s.supervisorJoined !== undefined) stage1Set.supervisorJoined = s.supervisorJoined;
+      if (s.escalationType !== undefined) stage1Set.escalationType = s.escalationType;
+      if (s.escalatedAt !== undefined) stage1Set.escalatedAt = s.escalatedAt;
+      if (s.escalatedBy !== undefined) stage1Set.escalatedBy = s.escalatedBy;
+      if (s.escalatedTo !== undefined) stage1Set.escalatedTo = s.escalatedTo;
+      if (s.pendingAction !== undefined) stage1Set.pendingAction = toPipelineLiteral(s.pendingAction);
+      if (s.status !== undefined) {
+        const raw = String(s.status).toLowerCase();
+        const normalized = raw === 'cancelled' ? 'canceled' : raw;
+        if (['canceled', 'failed', 'ringing'].includes(normalized)) {
+          stage1Set.status = {
+            $cond: [
+              { $in: [{ $toLower: { $ifNull: ['$status', ''] } }, ['completed', 'rejected', 'no-answer']] },
+              '$status',
+              normalized,
+            ],
+          };
+        } else {
+          stage1Set.status = normalized;
+        }
+      }
+    }
+
+    if (mutation.upsertParticipant) {
+      const cleanUp = stripUndefined(mutation.upsertParticipant);
+      const activeMatchExpr = {
+        $and: [
+          { $eq: ['$$p.userId', cleanUp.userId] },
+          { $not: [{ $in: ['$$p.status', ['left', 'failed']] }] },
+        ],
+      };
+      const hasActiveExpr = {
+        $gt: [
+          {
+            $size: {
+              $filter: {
+                input: { $ifNull: ['$participants', []] },
+                as: 'p',
+                cond: activeMatchExpr,
+              },
+            },
+          },
+          0,
+        ],
+      };
+      const mergedObjExpr = cleanUp.joinedAt
+        ? {
+            $mergeObjects: [
+              '$$p',
+              { $literal: cleanUp },
+              { joinedAt: { $ifNull: ['$$p.joinedAt', cleanUp.joinedAt] } },
+            ],
+          }
+        : {
+            $mergeObjects: ['$$p', { $literal: cleanUp }],
+          };
+
+      stage1Set.participants = {
+        $cond: [
+          hasActiveExpr,
+          {
+            $map: {
+              input: { $ifNull: ['$participants', []] },
+              as: 'p',
+              in: { $cond: [activeMatchExpr, mergedObjExpr, '$$p'] },
+            },
+          },
+          {
+            $concatArrays: [{ $ifNull: ['$participants', []] }, [{ $literal: cleanUp }]],
+          },
+        ],
+      };
+    }
+
+    stages.push({ $set: stage1Set });
+
+    if (mutation.markAllActiveLeft || mutation.markLeftMatch || mutation.markFailedMatch) {
+      const stage2Set: Record<string, any> = {};
+      if (mutation.markAllActiveLeft || mutation.markLeftMatch) {
+        const condExpr = mutation.markAllActiveLeft
+          ? { $not: [{ $in: ['$$p.status', ['left', 'failed']] }] }
+          : buildParticipantPipelineCond(mutation.markLeftMatch!);
+        stage2Set.participants = {
+          $map: {
+            input: { $ifNull: ['$participants', []] },
+            as: 'p',
+            in: {
+              $cond: [
+                condExpr,
+                {
+                  $mergeObjects: [
+                    '$$p',
+                    {
+                      status: 'left',
+                      leftAt: now,
+                      durationSeconds: {
+                        $max: [
+                          0,
+                          {
+                            $round: [
+                              { $divide: [{ $subtract: [now, { $ifNull: ['$$p.joinedAt', now] }] }, 1000] },
+                              0,
+                            ],
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+                '$$p',
+              ],
+            },
+          },
+        };
+      } else if (mutation.markFailedMatch) {
+        const condExpr = buildParticipantPipelineCond(mutation.markFailedMatch.match);
+        const reason = mutation.markFailedMatch.failureReason;
+        stage2Set.participants = {
+          $map: {
+            input: { $ifNull: ['$participants', []] },
+            as: 'p',
+            in: {
+              $cond: [
+                condExpr,
+                {
+                  $mergeObjects: [
+                    '$$p',
+                    {
+                      status: 'failed',
+                      failureReason: reason ? reason : { $ifNull: ['$$p.failureReason', 'no-answer'] },
+                      leftAt: now,
+                    },
+                  ],
+                },
+                '$$p',
+              ],
+            },
+          },
+        };
+      }
+      stages.push({ $set: stage2Set });
+    }
+
+    if (mutation.timelineEvent || mutation.timelineEventIfMissingType) {
+      const ev = stripUndefined(mutation.timelineEvent || mutation.timelineEventIfMissingType!);
+      if (mutation.timelineEventIfMissingType && !mutation.timelineEvent) {
+        stages.push({
+          $set: {
+            timelineEvents: {
+              $cond: [
+                {
+                  $in: [
+                    ev.type,
+                    { $map: { input: { $ifNull: ['$timelineEvents', []] }, as: 'ev', in: '$$ev.type' } },
+                  ],
+                },
+                { $ifNull: ['$timelineEvents', []] },
+                { $concatArrays: [{ $ifNull: ['$timelineEvents', []] }, [{ $literal: ev }]] },
+              ],
+            },
+          },
+        });
+      } else {
+        stages.push({
+          $set: {
+            timelineEvents: {
+              $concatArrays: [{ $ifNull: ['$timelineEvents', []] }, [{ $literal: ev }]],
+            },
+          },
+        });
+      }
+    }
+
+    const updated = await this.callDetailsCollection.findOneAndUpdate(
+      filter,
+      stages as any,
+      {
+        returnDocument: 'after',
+        projection: LIVE_STATUS_PROJECTION,
+        session: options?.session,
+      }
+    );
+    return (updated as unknown as Partial<CallDetails>) || null;
+  }
+
+  async appendTimelineEvent(
+    callUuid: string,
+    event: CallTimelineEvent,
+    session?: ClientSession
+  ): Promise<void> {
+    await this.init();
+    await this.callDetailsCollection.updateOne(
+      { callUuid },
+      {
+        $push: { timelineEvents: stripUndefined(event) as any },
+        $set: { updatedAt: new Date() },
+      },
+      { session }
+    );
+  }
+
+  async upsertParticipant(
+    callUuid: string,
+    participant: CallParticipantEntry,
+    session?: ClientSession
+  ): Promise<void> {
+    await this.applyAtomicCallUpdate(
+      callUuid,
+      { upsertParticipant: participant },
+      { session }
+    );
+  }
+
+  private findLatestMatchedParticipant(
+    participants: CallParticipantEntry[] | undefined,
+    match: CallParticipantMatch,
+    expectedStatus: 'left' | 'failed'
+  ): CallParticipantEntry | null {
+    if (!Array.isArray(participants)) return null;
+    for (let i = participants.length - 1; i >= 0; i--) {
+      const p = participants[i];
+      if (p.status !== expectedStatus) continue;
+      const isMatch =
+        (match.participantUuid && p.participantUuid === match.participantUuid) ||
+        (match.legCallUuid && p.legCallUuid === match.legCallUuid) ||
+        (match.userId && p.userId === match.userId);
+      if (isMatch) return p;
+    }
+    return null;
+  }
+
+  async markParticipantLeft(
+    callUuid: string,
+    match: CallParticipantMatch,
+    session?: ClientSession
+  ): Promise<CallParticipantEntry | null> {
+    const updated = await this.applyAtomicCallUpdate(
+      callUuid,
+      { markLeftMatch: match },
+      { requireParticipantMatch: match, session }
+    );
+    return this.findLatestMatchedParticipant(updated?.participants, match, 'left');
+  }
+
+  async markParticipantFailed(
+    callUuid: string,
+    match: CallParticipantMatch,
+    failureReason?: string,
+    session?: ClientSession
+  ): Promise<CallParticipantEntry | null> {
+    const updated = await this.applyAtomicCallUpdate(
+      callUuid,
+      { markFailedMatch: { match, failureReason } },
+      { requireParticipantMatch: match, session }
+    );
+    return this.findLatestMatchedParticipant(updated?.participants, match, 'failed');
+  }
+
+  async getLiveStatusByCallUuid(
+    callUuid: string,
+    session?: ClientSession
+  ): Promise<Partial<CallDetails> | null> {
+    await this.init();
+    const doc = await this.callDetailsCollection.findOne(
+      { callUuid },
+      {
+        projection: LIVE_STATUS_PROJECTION,
+        session,
+      }
+    );
+    return (doc as unknown as Partial<CallDetails>) || null;
+  }
+
+  async getByCustomerLegUuid(customerLegUuid: string, session?: ClientSession): Promise<CallDetails | null> {
+    await this.init();
+    const doc = await this.callDetailsCollection.findOne({ customerLegUuid }, { session });
+    return (doc as unknown as CallDetails) || null;
+  }
+
+  async getByParticipantLegUuid(legCallUuid: string, session?: ClientSession): Promise<CallDetails | null> {
+    await this.init();
+    const doc = await this.callDetailsCollection.findOne(
+      {
+        $or: [
+          { callUuid: legCallUuid },
+          { customerLegUuid: legCallUuid },
+          { 'participants.legCallUuid': legCallUuid },
+        ],
+      },
+      { session }
+    );
+    return (doc as unknown as CallDetails) || null;
+  }
+
+  async getActiveCalls(session?: ClientSession): Promise<CallDetails[]> {
+    await this.init();
+    const recentCutoff = new Date(Date.now() - 4 * 60 * 60 * 1000);
+    const docs = await this.callDetailsCollection
+      .find(
+        {
+          callUuid: { $not: /^testing_/ },
+          status: { $in: ['ringing', 'connected', 'in-progress', 'held'] },
+          createdAt: { $gte: recentCutoff },
+        },
+        { session }
+      )
+      .sort({ createdAt: -1 })
+      .toArray();
+    return docs as unknown as CallDetails[];
+  }
+
+  async getTeamAnalyticsData(
+    params: { startDate?: Date; endDate?: Date; agentId?: string },
+    session?: ClientSession
+  ): Promise<{ calls: CallDetails[]; queries: CallQuery[] }> {
+    await this.init();
+    const filter: any = {
+      callUuid: { $not: /^testing_/ },
+      $or: [
+        { from: { $exists: true, $nin: [null, '', 'unknown', 'undefined', 'Unknown'] } },
+        { to: { $exists: true, $nin: [null, '', 'unknown', 'undefined', 'Unknown'] } },
+      ],
+    };
+
+    if (params.startDate || params.endDate) {
+      filter.createdAt = {};
+      if (params.startDate) filter.createdAt.$gte = params.startDate;
+      if (params.endDate) filter.createdAt.$lte = params.endDate;
+    }
+
+    if (params.agentId) {
+      const idStr = String(params.agentId);
+      const orClauses: any[] = [
+        { 'agent.userid': idStr },
+        { 'currentAgent.userid': idStr },
+        { 'participants.userId': idStr },
+      ];
+      if (ObjectId.isValid(idStr)) {
+        const objId = new ObjectId(idStr);
+        orClauses.push({ 'agent.userid': objId }, { 'currentAgent.userid': objId });
+      }
+      filter.$and = [{ $or: orClauses }];
+    }
+
+    const calls = (await this.callDetailsCollection
+      .find(filter, {
+        projection: {
+          callUuid: 1,
+          from: 1,
+          to: 1,
+          duration: 1,
+          status: 1,
+          direction: 1,
+          agent: 1,
+          currentAgent: 1,
+          participants: 1,
+          timelineEvents: 1,
+          wasEscalated: 1,
+          wasDiverted: 1,
+          supervisorJoined: 1,
+          escalationType: 1,
+          escalatedBy: 1,
+          escalatedTo: 1,
+          queryIds: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        session,
+      })
+      .sort({ createdAt: -1 })
+      .toArray()) as unknown as CallDetails[];
+
+    const callUuids = calls.map((c) => c.callUuid).filter(Boolean);
+    const queries =
+      callUuids.length > 0
+        ? ((await this.callQueriesCollection
+            .find(
+              { callUuid: { $in: callUuids } },
+              {
+                projection: {
+                  _id: 1,
+                  callUuid: 1,
+                  type: 1,
+                  reviewStatus: 1,
+                  farmerFollowUpStatus: 1,
+                  'metadata.extracted_domain': 1,
+                  'metadata.standardized_domains': 1,
+                  createdAt: 1,
+                },
+                session,
+              }
+            )
+            .toArray()) as unknown as CallQuery[])
+        : [];
+
+    return { calls, queries };
   }
 
   async addRecordingToCall(

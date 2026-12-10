@@ -26,11 +26,12 @@ import plivo from 'plivo';
 import { ObjectId } from 'mongodb';
 import { PLIVO_TYPES } from '../types.js';
 import { GLOBAL_TYPES } from '#root/types.js';
-import type { ICallDetailsRepository, CallDetails, AgentAnalytics, ACCAnalytics, CallRecording } from '#shared/database/interfaces/ICallDetailsRepository.js';
+import type { ICallDetailsRepository, CallDetails, CallTimelineEvent, AgentAnalytics, ACCAnalytics, CallRecording } from '#shared/database/interfaces/ICallDetailsRepository.js';
 import type { ICallFarmerRepository } from '#shared/database/interfaces/IFarmerRepository.js';
 import type { IPlivoCredentialsRepository } from '#shared/database/interfaces/IPlivoCredentialsRepository.js';
 import type { IUser } from '#shared/interfaces/models.js';
 import { PlivoService } from '../services/PlivoService.js';
+import { SupervisorAnalyticsService } from '../services/SupervisorAnalyticsService.js';
 import { StorageService } from '#root/modules/storage/services/StorageService.js';
 import { STORAGE_TYPES } from '#root/modules/storage/types.js';
 import { BsnlSmsService } from '#root/modules/sms/services/BsnlSmsService.js';
@@ -38,6 +39,8 @@ import { SMS_TYPES } from '#root/modules/sms/types.js';
 import { logger, maskPhone } from '#root/utils/logger.js';
 import { sendEmailNotification, getCronNotificationEmails } from '#root/utils/mailer.js';
 import { buildCronTestEmailTemplate } from '#root/utils/cronEmailTemplates.js';
+import { broadcastToSupervisors, registerSupervisorSse } from '#root/utils/supervisorEvents.js';
+import { isVoiceHandlerRole } from '#shared/interfaces/models.js';
 
 function stripMarkdown(text: string): string {
   if (!text) return '';
@@ -87,49 +90,559 @@ export class PlivoController {
     @inject(GLOBAL_TYPES.UserRepository) private userRepository: any,
     @inject(PLIVO_TYPES.AgentAssignmentService) private agentAssignmentService: any,
     @inject(PLIVO_TYPES.PlivoService) private plivoService: PlivoService,
+    @inject(PLIVO_TYPES.SupervisorAnalyticsService) private supervisorAnalyticsService: SupervisorAnalyticsService,
     @inject(PLIVO_TYPES.CallFarmerRepository) private callFarmerRepository: ICallFarmerRepository,
     @inject(GLOBAL_TYPES.PlivoCredentialsRepository) private plivoCredentialsRepository: IPlivoCredentialsRepository,
     @inject(STORAGE_TYPES.StorageService) private storageService: StorageService,
     @inject(SMS_TYPES.BsnlSmsService) private bsnlSmsService: BsnlSmsService
   ) { }
 
+  private formatUserName(user?: IUser | null): string {
+    if (!user) return 'Unknown';
+    return [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || user.agent || user.email || 'Unknown';
+  }
+
+  private resolveCallbackUrls(req: Request) {
+    const streamUrl = appConfig.plivo.streamUrl;
+    const myPlivoNumber = appConfig.plivo.plivo_number;
+    const effectiveCallerId = myPlivoNumber && !myPlivoNumber.includes('+1555') ? myPlivoNumber : '+918031150392';
+
+    const reqHost = req.headers['x-forwarded-host'] || req.get('host');
+    const reqProto = req.headers['x-forwarded-proto'] || (req.secure ? 'https' : 'http') || 'https';
+    const reqBaseUrl = reqHost ? `${reqProto}://${reqHost}` : undefined;
+
+    let effectiveRecordCallbackUrl = appConfig.plivo.recordCallbackUrl;
+    if (!effectiveRecordCallbackUrl || effectiveRecordCallbackUrl.includes('localhost')) {
+      effectiveRecordCallbackUrl = reqBaseUrl ? `${reqBaseUrl}/api/plivo/webhook/record` : appConfig.plivo.recordCallbackUrl;
+    }
+
+    const baseFromRecord = effectiveRecordCallbackUrl
+      ? effectiveRecordCallbackUrl.replace(/\/api\/plivo\/webhook\/record.*$/, '')
+      : '';
+    const effectiveBase =
+      baseFromRecord && !baseFromRecord.includes('localhost')
+        ? baseFromRecord
+        : reqBaseUrl || baseFromRecord || '';
+
+    const apiPrefix = `${effectiveBase}/api/plivo`;
+    return {
+      streamUrl,
+      myPlivoNumber,
+      effectiveCallerId,
+      effectiveRecordCallbackUrl,
+      dialActionUrl: `${apiPrefix}/dial-action`,
+      mpcEventsUrl: `${apiPrefix}/mpc-events`,
+      mpcParticipantStatusUrl: `${apiPrefix}/mpc-participant-status`,
+      mpcExitActionUrl: `${apiPrefix}/mpc-exit-action`,
+    };
+  }
+
+  private buildCallRecordCallbackUrl(baseUrl: string | undefined, callUuid: string): string {
+    if (!baseUrl) return '';
+    const sep = baseUrl.includes('?') ? '&' : '?';
+    return `${baseUrl}${sep}parentCallUuid=${encodeURIComponent(callUuid)}`;
+  }
+
+  private formatPlivoError(err: any, fallback = 'Plivo API request failed'): string {
+    const msg = typeof err?.message === 'string' ? err.message.trim() : '';
+    if (msg) return msg;
+    if (err?.status) {
+      return `Plivo HTTP ${err.status}${err.statusText ? ` ${err.statusText}` : ''}`.trim();
+    }
+    return fallback;
+  }
+
+  private collectParticipantUserIds(callDoc?: Partial<CallDetails> | null): string[] {
+    const ids = new Set<string>();
+    if (!callDoc) return [];
+    if (callDoc.agent?.userid) ids.add(callDoc.agent.userid.toString());
+    if (callDoc.currentAgent?.userid) ids.add(callDoc.currentAgent.userid.toString());
+    if (Array.isArray(callDoc.participants)) {
+      for (const p of callDoc.participants) {
+        if (p?.userId) ids.add(String(p.userId));
+      }
+    }
+    return Array.from(ids);
+  }
+
+  private async emitCallParticipantsSnapshot(
+    callUuid: string,
+    eventDetail?: Record<string, any>,
+    preloadedSnapshot?: Partial<CallDetails> | null
+  ): Promise<void> {
+    if (!callUuid) return;
+    try {
+      const live = preloadedSnapshot ?? (await this.callDetailsRepository.getLiveStatusByCallUuid(callUuid));
+      if (!live) return;
+      const recipients = this.collectParticipantUserIds(live);
+      this.plivoService.emitCallEvent(
+        callUuid,
+        {
+          type: 'participant_status_update',
+          callId: callUuid,
+          callUuid,
+          status: live.status,
+          participants: live.participants || [],
+          pendingAction: live.pendingAction || null,
+          currentAgent: live.currentAgent,
+          eventDetail,
+          timestamp: new Date().toISOString(),
+        },
+        recipients
+      );
+    } catch (err) {
+      console.warn(`[PLIVO-CONTROLLER] Failed to emit participant snapshot for ${callUuid}:`, err);
+    }
+  }
+
+  /**
+   * Idempotently transitions a ringing secondary participant (supervisor / added agent / divert target)
+   * to `'joined'` across concurrent browser, dial-status, and MPC webhooks without duplicating events.
+   * Preserves `pendingAction` for `forward`/`divert` so `/mpc-events` `ParticipantJoin` completes the handover kick.
+   */
+  private async confirmSecondaryParticipantJoined(
+    callUuid: string,
+    callDoc: CallDetails,
+    params: {
+      userId: string;
+      legCallUuid?: string;
+      participantUuid?: string;
+    }
+  ): Promise<Partial<CallDetails> | null> {
+    const { userId, legCallUuid, participantUuid } = params;
+    const validLegUuid = legCallUuid && legCallUuid !== callUuid ? legCallUuid : undefined;
+    if (validLegUuid) {
+      this.plivoService.mapLegToParent(validLegUuid, callUuid);
+    }
+    this.plivoService.addCallParticipant(callUuid, userId);
+
+    const activeEntry = callDoc.participants?.find(
+      (p) => p.userId === userId && p.status !== 'left' && p.status !== 'failed'
+    );
+    const pending = callDoc.pendingAction;
+    const pendingMatches = Boolean(pending && pending.targetUserId === userId);
+    const isDeferredHandover = Boolean(
+      pendingMatches && (pending?.type === 'forward' || pending?.type === 'divert')
+    );
+
+    const now = new Date();
+    if (!activeEntry) {
+      const targetUser = ObjectId.isValid(userId) ? await this.userRepository.findById(userId) : null;
+      const targetName = pendingMatches && pending?.targetName ? pending.targetName : this.formatUserName(targetUser);
+      const role =
+        pendingMatches && pending?.targetRole
+          ? pending.targetRole
+          : targetUser?.role === 'supervisor'
+            ? 'supervisor'
+            : 'call_agent';
+      const joinType = pendingMatches
+        ? pending?.type === 'divert'
+          ? 'diverted'
+          : pending?.type === 'forward'
+            ? 'warm_transfer'
+            : pending?.type === 'barge_in'
+              ? 'barge_in'
+              : 'agent_added'
+        : 'agent_added';
+
+      const updatedLive = await this.callDetailsRepository.applyAtomicCallUpdate(callUuid, {
+        upsertParticipant: {
+          userId,
+          name: targetName,
+          email: targetUser?.email,
+          role,
+          joinType,
+          ...(participantUuid ? { participantUuid } : {}),
+          ...(validLegUuid ? { legCallUuid: validLegUuid } : {}),
+          status: 'joined',
+          joinedAt: now,
+        },
+        setFields: {
+          status: 'connected',
+          ...(role === 'supervisor' && !isDeferredHandover
+            ? {
+                supervisorJoined: true,
+                wasEscalated: true,
+                escalatedAt: callDoc.escalatedAt || now,
+                escalatedTo: userId,
+              }
+            : {}),
+          ...(pendingMatches && !isDeferredHandover ? { pendingAction: null } : {}),
+        },
+      });
+      await this.emitCallParticipantsSnapshot(
+        callUuid,
+        {
+          event: 'participant_joined',
+          userId,
+          name: targetName,
+          role,
+          joinType,
+        },
+        updatedLive
+      );
+      return updatedLive;
+    }
+
+    if (activeEntry.status === 'ringing') {
+      const escalationSets: Partial<CallDetails> =
+        activeEntry.role === 'supervisor' && !isDeferredHandover
+          ? {
+              supervisorJoined: true,
+              wasEscalated: true,
+              escalationType:
+                callDoc.escalationType ||
+                (activeEntry.joinType === 'barge_in' ? 'supervisor_barge_in' : 'add_supervisor'),
+              escalatedAt: callDoc.escalatedAt || now,
+              escalatedTo: userId,
+            }
+          : {};
+
+      let timelineEvent: CallTimelineEvent | undefined;
+      if (!isDeferredHandover) {
+        if (activeEntry.role === 'supervisor') {
+          const isBargeIn = pending?.type === 'barge_in' || activeEntry.joinType === 'barge_in';
+          timelineEvent = {
+            type: 'supervisor_joined',
+            timestamp: now,
+            actorUserId: userId,
+            actorName: activeEntry.name,
+            summary: isBargeIn
+              ? `Supervisor ${activeEntry.name || ''} joined live call (Barge-In)`.trim()
+              : `Supervisor ${activeEntry.name || ''} joined 3-way call`.trim(),
+          };
+        } else if (activeEntry.joinType === 'agent_added') {
+          timelineEvent = {
+            type: 'agent_added',
+            timestamp: now,
+            actorUserId: pending?.initiatedByUserId,
+            actorName: pending?.initiatedByName,
+            targetUserId: userId,
+            targetName: activeEntry.name,
+            summary: `Agent ${activeEntry.name || ''} joined 3-way call (added by ${pending?.initiatedByName || 'Supervisor'})`.trim(),
+          };
+        }
+      }
+
+      const updatedLive = await this.callDetailsRepository.applyAtomicCallUpdate(
+        callUuid,
+        {
+          upsertParticipant: {
+            ...activeEntry,
+            ...(participantUuid ? { participantUuid } : {}),
+            ...(validLegUuid ? { legCallUuid: validLegUuid } : {}),
+            status: 'joined',
+            joinedAt: activeEntry.joinedAt || now,
+          },
+          setFields: {
+            status: 'connected',
+            ...escalationSets,
+            ...(pendingMatches && !isDeferredHandover ? { pendingAction: null } : {}),
+          },
+          ...(timelineEvent ? { timelineEvent } : {}),
+        },
+        { requireParticipantMatch: { userId, status: 'ringing' } }
+      );
+
+      if (updatedLive) {
+        await this.emitCallParticipantsSnapshot(
+          callUuid,
+          {
+            event: 'participant_joined',
+            userId,
+            name: activeEntry.name,
+            role: activeEntry.role,
+            joinType: activeEntry.joinType,
+          },
+          updatedLive
+        );
+        return updatedLive;
+      }
+    }
+
+    // Already joined — persist any newly discovered leg/MPC identifiers without duplicating join events
+    if (
+      (participantUuid && activeEntry.participantUuid !== participantUuid) ||
+      (validLegUuid && activeEntry.legCallUuid !== validLegUuid)
+    ) {
+      return await this.callDetailsRepository.applyAtomicCallUpdate(
+        callUuid,
+        {
+          upsertParticipant: {
+            ...activeEntry,
+            ...(participantUuid ? { participantUuid } : {}),
+            ...(validLegUuid ? { legCallUuid: validLegUuid } : {}),
+            status: 'joined',
+          },
+        },
+        { requireParticipantMatch: { userId, status: 'joined' } }
+      );
+    }
+
+    return null;
+  }
+
+  private async resolveAndKickMpcParticipant(
+    callDoc: Partial<CallDetails>,
+    target: { userId?: string; participantUuid?: string; legCallUuid?: string },
+    mpcName: string
+  ): Promise<string | undefined> {
+    let kickUuid = target.participantUuid;
+    const entry = callDoc.participants?.find(
+      (p) =>
+        (target.userId && p.userId === target.userId && p.status !== 'left') ||
+        (target.legCallUuid && p.legCallUuid === target.legCallUuid)
+    );
+    if (!kickUuid) {
+      kickUuid = entry?.participantUuid;
+    }
+    const targetLegUuid = target.legCallUuid || entry?.legCallUuid;
+
+    if (!kickUuid && mpcName) {
+      try {
+        const listRes: any = await (this.client.multiPartyCalls as any).listParticipants({ friendlyName: mpcName });
+        const items = listRes?.objects || listRes || [];
+        if (Array.isArray(items)) {
+          const matchItem = items.find((it: any) => {
+            const itCallUuid = it.callUuid || it.call_uuid;
+            if (targetLegUuid && itCallUuid === targetLegUuid) return true;
+            return false;
+          }) || items.find((it: any) => {
+            const roleStr = String(it.role || '').toLowerCase();
+            if (roleStr === 'customer') return false;
+            if (entry?.role === 'supervisor' && roleStr === 'supervisor') return true;
+            if (entry?.role === 'call_agent' && roleStr === 'agent') return true;
+            return false;
+          });
+          kickUuid = matchItem?.participantUuid || matchItem?.participant_uuid || matchItem?.memberId || matchItem?.member_id;
+        }
+      } catch (listErr) {
+        console.warn(`[PLIVO-CONTROLLER] Could not list participants for kick on ${mpcName}:`, listErr);
+      }
+    }
+
+    if (kickUuid && mpcName) {
+      await (this.client.multiPartyCalls as any)
+        .kickParticipant(kickUuid, { friendlyName: mpcName })
+        .catch((kErr: any) => {
+          const msg = String(kErr?.message || kErr || '').toLowerCase();
+          if (
+            msg.includes('already exited') ||
+            msg.includes('not found') ||
+            kErr?.status === 404
+          ) {
+            return;
+          }
+          console.warn(`[PLIVO-CONTROLLER] Kick participant ${kickUuid} warning:`, kErr?.message || kErr);
+        });
+    }
+    return kickUuid;
+  }
+
+  private async stopMpcAndCleanup(
+    callUuid: string,
+    callDoc: Partial<CallDetails> | null,
+    options: { reason: string; terminalStatus?: string }
+  ): Promise<void> {
+    const mpcName = callDoc?.mpcName || `mpc_${callUuid}`;
+    const recipients = this.collectParticipantUserIds(callDoc);
+    const activeParticipantIds = new Set<string>();
+
+    if (callDoc?.participants) {
+      for (const p of callDoc.participants) {
+        if (p.userId && p.status !== 'left' && p.status !== 'failed') {
+          activeParticipantIds.add(p.userId);
+          this.plivoService.removeCallParticipant(callUuid, p.userId);
+        }
+      }
+    }
+
+    this.plivoService.markCallEnded(callUuid);
+
+    const releaseAllVoiceUsers = async () => {
+      try {
+        const allVoiceUsers = await this.userRepository.findCallAgentsAndSupervisors();
+        for (const u of allVoiceUsers) {
+          if (u.currentCallUuid === callUuid && u._id) {
+            activeParticipantIds.add(u._id.toString());
+          }
+        }
+      } catch {
+        // ignore sweep failure; participant list still freed below
+      }
+      await Promise.all(
+        Array.from(activeParticipantIds).map((uid) =>
+          this.userRepository.markAgentAsAvailableIfOnCall(uid, callUuid, true).catch(() => { })
+        )
+      );
+    };
+
+    const [, updatedDoc] = await Promise.all([
+      (this.client.multiPartyCalls as any).stop({ friendlyName: mpcName }).catch(() => { }),
+      this.callDetailsRepository
+        .applyAtomicCallUpdate(callUuid, {
+          markAllActiveLeft: true,
+          setFields: {
+            pendingAction: null,
+            ...(options.terminalStatus ? { status: options.terminalStatus } : {}),
+          },
+          timelineEventIfMissingType: {
+            type: 'call_ended',
+            timestamp: new Date(),
+            summary: `Call ended (${callDoc?.duration || 0}s)`,
+          },
+        })
+        .catch(() => null),
+      releaseAllVoiceUsers(),
+    ]);
+
+    const finalRecipients = Array.from(new Set([...recipients, ...this.collectParticipantUserIds(updatedDoc)]));
+    this.plivoService.emitCallEvent(
+      callUuid,
+      {
+        type: 'mpc_call_ended',
+        callId: callUuid,
+        callUuid,
+        reason: options.reason,
+        timestamp: new Date().toISOString(),
+      },
+      finalRecipients
+    );
+    broadcastToSupervisors('live_floor_update', { callUuid });
+  }
+
+  private async resolveSipEndpoint(user: IUser): Promise<string> {
+    if (!user.agent || user.agent === 'not_available') {
+      throw new BadRequestError(`User ${user.email} does not have an active SIP slot`);
+    }
+    const credentials = await this.agentAssignmentService.getAgentCredentials(user.agent);
+    return credentials.username;
+  }
+
   @Post('/answer')
   @HttpCode(200)
   @UseBefore(urlencoded({ extended: true }))
-  @OpenAPI({ summary: 'Handle inbound call answer or agent outbound redial from Plivo' })
+  @OpenAPI({ summary: 'Handle inbound call answer, outbound MPC redial, or supervisor MPC join from Plivo' })
   async answer(@Req() req: Request, @Res() res: Response): Promise<any> {
     let availableAgent: IUser | null = null;
     try {
-      const streamUrl = appConfig.plivo.streamUrl;
-      const myPlivoNumber = appConfig.plivo.plivo_number;
+      const {
+        streamUrl,
+        myPlivoNumber,
+        effectiveCallerId,
+        effectiveRecordCallbackUrl,
+        mpcEventsUrl,
+        mpcParticipantStatusUrl,
+        mpcExitActionUrl,
+      } = this.resolveCallbackUrls(req);
+
       const callUuid = req.body?.CallUUID || req.query?.CallUUID;
       const callerNumber = req.body?.From || req.query?.From || 'unknown';
+      const headerCallType =
+        req.body?.['X-PH-callType'] ||
+        req.headers?.['x-ph-calltype'] ||
+        req.query?.['X-PH-callType'];
 
-      // Dynamically resolve public base URL from request headers (Cloud Run / reverse proxy)
-      const reqHost = req.headers['x-forwarded-host'] || req.get('host');
-      const reqProto = req.headers['x-forwarded-proto'] || (req.secure ? 'https' : 'http') || 'https';
-      const reqBaseUrl = reqHost ? `${reqProto}://${reqHost}` : undefined;
+      // --- Case 1: Supervisor 1-Click MPC Join from Live Team Monitor ---
+      if (headerCallType === 'mpc_join') {
+        const targetParentUuid =
+          req.body?.['X-PH-parentCallUuid'] ||
+          req.headers?.['x-ph-parentcalluuid'] ||
+          req.query?.['X-PH-parentCallUuid'];
+        const requestedMpcName =
+          req.body?.['X-PH-mpcName'] ||
+          req.headers?.['x-ph-mpcname'] ||
+          req.query?.['X-PH-mpcName'] ||
+          (targetParentUuid ? `mpc_${targetParentUuid}` : '');
+        const supervisorId =
+          req.body?.['X-PH-agentId'] ||
+          req.headers?.['x-ph-agentid'] ||
+          req.query?.['X-PH-agentId'];
 
-      let effectiveRecordCallbackUrl = appConfig.plivo.recordCallbackUrl;
-      if (!effectiveRecordCallbackUrl || effectiveRecordCallbackUrl.includes('localhost')) {
-        effectiveRecordCallbackUrl = reqBaseUrl ? `${reqBaseUrl}/api/plivo/webhook/record` : appConfig.plivo.recordCallbackUrl;
+        if (!requestedMpcName || !targetParentUuid) {
+          res.set('Content-Type', 'text/xml');
+          return res.send(`<?xml version="1.0" encoding="UTF-8"?><Response><Speak>Invalid conference target.</Speak><Hangup /></Response>`);
+        }
+
+        let supUser: IUser | null = null;
+        let parentCall: CallDetails | null = null;
+        try {
+          const [activeUsers, resolvedParent] = await Promise.all([
+            this.userRepository.findActiveVoiceUsers(),
+            this.callDetailsRepository.getByCallUuid(targetParentUuid),
+          ]);
+          parentCall = resolvedParent;
+          if (supervisorId) {
+            supUser = activeUsers.find((u: IUser) => u._id?.toString() === supervisorId || u.agent === supervisorId) || null;
+          }
+          if (!supUser && typeof callerNumber === 'string' && callerNumber.startsWith('sip:')) {
+            const sipUser = callerNumber.replace(/^sip:/, '').split('@')[0];
+            const allCreds = await this.plivoCredentialsRepository.getAllAgentCredentials();
+            const matchedCred = allCreds.find((c) => c.username === sipUser || c.agentNumber === sipUser);
+            if (matchedCred) {
+              supUser = activeUsers.find((u: IUser) => u.agent === matchedCred.agentNumber) || null;
+            }
+          }
+        } catch (err) {
+          console.warn('[PLIVO-CONTROLLER] Error identifying supervisor on mpc_join:', err);
+        }
+
+        if (!supUser || (supUser.role !== 'supervisor' && supUser.role !== 'admin') || !parentCall) {
+          res.set('Content-Type', 'text/xml');
+          return res.send(`<?xml version="1.0" encoding="UTF-8"?><Response><Speak>Unauthorized or inactive call.</Speak><Hangup /></Response>`);
+        }
+
+        const supUid = supUser._id!.toString();
+        const supName = this.formatUserName(supUser);
+        const now = new Date();
+        this.plivoService.addCallParticipant(targetParentUuid, supUid);
+        this.plivoService.mapLegToParent(callUuid, targetParentUuid);
+
+        await this.callDetailsRepository.applyAtomicCallUpdate(targetParentUuid, {
+          upsertParticipant: {
+            userId: supUid,
+            name: supName,
+            email: supUser.email,
+            role: 'supervisor',
+            joinType: 'barge_in',
+            legCallUuid: callUuid,
+            status: 'joined',
+            joinedAt: now,
+          },
+          setFields: {
+            supervisorJoined: true,
+            wasEscalated: true,
+            escalationType: parentCall.escalationType || 'supervisor_barge_in',
+            escalatedAt: parentCall.escalatedAt || now,
+            escalatedTo: supUid,
+          },
+          timelineEvent: {
+            type: 'supervisor_joined',
+            timestamp: now,
+            actorUserId: supUid,
+            actorName: supName,
+            summary: `Supervisor ${supName} joined live call (Barge-In)`,
+          },
+        });
+
+        broadcastToSupervisors('participant_changed', { callUuid: targetParentUuid, userId: supUid, action: 'supervisor_joined' });
+
+        const joinXml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <MultiPartyCall role="Supervisor" coachMode="false" stayAlone="false" endMpcOnExit="false" startMpcOnEnter="false" enterSound="none" exitSound="none" statusCallbackUrl="${mpcEventsUrl}" statusCallbackMethod="POST" statusCallbackEvents="mpc-state-changes,participant-state-changes,add-participant-api-events" onExitActionUrl="${mpcExitActionUrl}" onExitActionMethod="POST">${requestedMpcName}</MultiPartyCall>
+</Response>`;
+        res.set('Content-Type', 'text/xml');
+        return res.send(joinXml);
       }
 
-      let dialActionUrl = effectiveRecordCallbackUrl ? effectiveRecordCallbackUrl.replace('/webhook/record', '/dial-action') : '';
-      if (!dialActionUrl || dialActionUrl.includes('localhost')) {
-        dialActionUrl = reqBaseUrl ? `${reqBaseUrl}/api/plivo/dial-action` : '/api/plivo/dial-action';
-      }
-
-      // Check if this call is initiated outbound by an agent's SIP WebRTC softphone
+      // --- Case 2: Outbound Redial initiated by Agent / Supervisor WebRTC Softphone ---
       const isOutbound =
         (typeof callerNumber === 'string' && callerNumber.startsWith('sip:')) ||
-        req.body?.['X-PH-callType'] === 'outbound' ||
-        req.headers?.['x-ph-calltype'] === 'outbound' ||
-        req.query?.['X-PH-callType'] === 'outbound' ||
+        headerCallType === 'outbound' ||
         Boolean(req.body?.['X-PH-destination'] || req.headers?.['x-ph-destination'] || req.query?.['X-PH-destination']);
 
       if (isOutbound) {
-        console.log(`📞 [PLIVO-CONTROLLER] Agent outbound redial call detected: CallUUID=${callUuid}, From=${callerNumber}`);
+        console.log(`📞 [PLIVO-CONTROLLER] Outbound MPC redial detected: CallUUID=${callUuid}, From=${callerNumber}`);
 
         const rawDest =
           req.body?.['X-PH-destination'] ||
@@ -143,7 +656,6 @@ export class PlivoController {
           req.headers?.['x-ph-agentid'] ||
           req.query?.['X-PH-agentId'];
 
-        // Format destination phone number to E.164 (+91...)
         let destination = String(rawDest || '').trim();
         if (destination) {
           destination = destination.replace(/[^\d+]/g, '');
@@ -161,7 +673,6 @@ export class PlivoController {
         }
 
         if (!destination || destination.length < 10) {
-          console.warn(`⚠️ [PLIVO-CONTROLLER] Invalid destination for outbound call ${callUuid}: ${destination}`);
           const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Speak voice="MAN" language="en-US">Invalid destination number.</Speak>
@@ -171,23 +682,19 @@ export class PlivoController {
           return res.send(xml);
         }
 
-        // Identify agent user in DB
         let agentUser: IUser | null = null;
         try {
-          const activeAgents = await this.userRepository.findActiveCallAgents();
+          const activeAgents = await this.userRepository.findActiveVoiceUsers();
           if (agentIdentifier) {
-            agentUser = activeAgents.find(a => a.agent === agentIdentifier || a._id.toString() === agentIdentifier) || null;
+            agentUser = activeAgents.find((a: IUser) => a.agent === agentIdentifier || a._id?.toString() === agentIdentifier) || null;
           }
           if (!agentUser && typeof callerNumber === 'string' && callerNumber.startsWith('sip:')) {
             const sipUser = callerNumber.replace(/^sip:/, '').split('@')[0];
             const allCreds = await this.plivoCredentialsRepository.getAllAgentCredentials();
-            const matchedCred = allCreds.find(c => c.username === sipUser || c.agentNumber === sipUser);
+            const matchedCred = allCreds.find((c) => c.username === sipUser || c.agentNumber === sipUser);
             if (matchedCred) {
-              agentUser = activeAgents.find(a => a.agent === matchedCred.agentNumber) || null;
+              agentUser = activeAgents.find((a: IUser) => a.agent === matchedCred.agentNumber) || null;
             }
-          }
-          if (!agentUser) {
-            console.warn(`⚠️ [PLIVO-CONTROLLER] Could not identify agent for outbound call ${callUuid}. Caller: ${callerNumber}, Identifier: ${agentIdentifier}`);
           }
         } catch (findErr) {
           console.warn(`⚠️ [PLIVO-CONTROLLER] Error identifying agent for outbound call ${callUuid}:`, findErr);
@@ -199,153 +706,318 @@ export class PlivoController {
             callUuid,
             callerNumber: maskPhone(callerNumber),
             destination: maskPhone(destination),
-            message: `Refusing outbound call ${callUuid} because no agent could be verified`,
+            message: `Refusing outbound call ${callUuid} because no agent/supervisor could be verified`,
           });
-          const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Speak voice="MAN" language="en-US">Agent identity could not be verified for outbound call.</Speak>
-  <Hangup />
-</Response>`;
           res.set('Content-Type', 'text/xml');
-          return res.send(xml);
+          return res.send(`<?xml version="1.0" encoding="UTF-8"?><Response><Speak voice="MAN" language="en-US">Agent identity could not be verified for outbound call.</Speak><Hangup /></Response>`);
         }
 
-        const effectiveCallerId = myPlivoNumber && !myPlivoNumber.includes('+1555') ? myPlivoNumber : '+918031150392';
+        const mpcName = `mpc_${callUuid}`;
+        const agentIdStr = agentUser._id!.toString();
+        const agentName = this.formatUserName(agentUser);
+        const agentRole = agentUser.role === 'supervisor' ? 'supervisor' : 'call_agent';
 
         availableAgent = agentUser;
-        await this.agentAssignmentService.markAgentAsBusy(agentUser._id.toString(), callUuid, destination);
+        await this.agentAssignmentService.markAgentAsBusy(agentIdStr, callUuid, destination);
 
         this.plivoService.registerCall(callUuid, {
           from: effectiveCallerId,
           to: destination,
-          agentUserId: agentUser._id.toString(),
+          agentUserId: agentIdStr,
           agentNumber: agentUser.agent,
           direction: 'outbound',
+          streamOnCustomerLeg: true,
           startTime: new Date(),
         });
 
-        // Immediate call_details Creation (T = 0s)
         try {
-          const agentObjId = agentUser._id ? new ObjectId(agentUser._id.toString()) : undefined;
+          const agentObjId = new ObjectId(agentIdStr);
+          const now = new Date();
           await this.callDetailsRepository.create({
             callUuid,
+            mpcName,
             from: effectiveCallerId,
             to: destination,
             direction: 'outbound',
             status: 'ringing',
             duration: 0,
-            caller: {
-              transcript: '',
-              translation: '',
-              detectedLanguage: 'unknown',
-            },
+            caller: { transcript: '', translation: '', detectedLanguage: 'unknown' },
             agent: {
               userid: agentObjId,
-              username: agentUser.agent || undefined,
+              username: agentName,
+              email: agentUser.email,
               transcript: '',
               translation: '',
               detectedLanguage: 'unknown',
             },
-            createdAt: new Date(),
-            updatedAt: new Date(),
+            currentAgent: {
+              userid: agentObjId,
+              username: agentName,
+              email: agentUser.email,
+              transcript: '',
+              translation: '',
+              detectedLanguage: 'unknown',
+            },
+            participants: [
+              {
+                userId: agentIdStr,
+                name: agentName,
+                email: agentUser.email,
+                role: agentRole,
+                joinType: 'initial',
+                legCallUuid: callUuid,
+                status: 'joined',
+                joinedAt: now,
+              },
+            ],
+            timelineEvents: [
+              {
+                type: 'call_started',
+                timestamp: now,
+                summary: `Outbound call initiated to ${maskPhone(destination)}`,
+              },
+              {
+                type: 'agent_assigned',
+                timestamp: now,
+                actorUserId: agentIdStr,
+                actorName: agentName,
+                summary: `Initiated by ${agentName} (${agentRole})`,
+              },
+            ],
+            createdAt: now,
+            updatedAt: now,
           });
-          console.log(`✅ [PLIVO-CONTROLLER] [T=0s] Created initial call_details document for outbound call ${callUuid}`);
         } catch (dbErr: any) {
           logger.error({
             stage: 'CALL_PERSISTENCE',
             callUuid,
-            agentUserId: agentUser._id?.toString(),
-            agentNumber: agentUser.agent,
+            agentUserId: agentIdStr,
             message: `Failed to create call_details at T=0s for outbound call ${callUuid}: ${dbErr.message}`,
             error: dbErr.message,
-            stack: dbErr.stack,
           });
         }
 
-        console.log(`✅ [PLIVO-CONTROLLER] Outbound call ${callUuid} to ${destination} registered for agent ${agentUser.agent || 'unknown'}`);
+        broadcastToSupervisors('call_started', { callUuid, direction: 'outbound', agentUserId: agentIdStr });
 
+        // Dial the Farmer into the MPC asynchronously after returning Agent's MPC XML
+        const customerCallbackUrl = `${mpcParticipantStatusUrl}?parentCallUuid=${encodeURIComponent(callUuid)}&participantRole=customer&targetUserId=${encodeURIComponent(agentIdStr)}&isInitial=true`;
+        setImmediate(async () => {
+          try {
+            await (this.client.multiPartyCalls as any).addParticipant('customer', {
+              friendlyName: mpcName,
+              from: effectiveCallerId,
+              to: destination,
+              ringTimeout: 60,
+              callStatusCallbackUrl: customerCallbackUrl,
+              callStatusCallbackMethod: 'POST',
+              statusCallbackUrl: mpcEventsUrl,
+              statusCallbackMethod: 'POST',
+              statusCallbackEvents: 'mpc-state-changes,participant-state-changes,add-participant-api-events',
+              startMpcOnEnter: 'true',
+              endMpcOnExit: 'true',
+              enterSound: 'none',
+              exitSound: 'none',
+            });
+          } catch (mpcErr: any) {
+            const errReason = this.formatPlivoError(mpcErr);
+            logger.error({
+              stage: 'CALL_ROUTING',
+              callUuid,
+              agentUserId: agentIdStr,
+              message: `Failed to add customer ${maskPhone(destination)} to outbound MPC ${mpcName}: ${errReason}`,
+              error: errReason,
+            });
+            await this.userRepository.markAgentAsAvailableIfOnCall(agentIdStr, callUuid, false);
+            await this.callDetailsRepository.updateCallDetails(callUuid, { status: 'failed', duration: 0 }).catch(() => { });
+            await (this.client.multiPartyCalls as any).stop({ friendlyName: mpcName }).catch(() => { });
+            this.plivoService.emitCallEvent(
+              callUuid,
+              { type: 'mpc_call_ended', callId: callUuid, callUuid, reason: 'outbound_dial_failed', timestamp: new Date().toISOString() },
+              [agentIdStr]
+            );
+            broadcastToSupervisors('live_floor_update', { callUuid });
+          }
+        });
+
+        const scopedRecordCallbackUrl = this.buildCallRecordCallbackUrl(effectiveRecordCallbackUrl, callUuid);
         const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Stream contentType="audio/x-l16;rate=16000" noiseCancellation="true" audioTrack="both" noiseCancellationLevel="95">${streamUrl}</Stream>
-  <Record action="${effectiveRecordCallbackUrl}" method="POST" startOnDialAnswer="true" redirect="false" fileFormat="mp3" maxLength="3600" />
-  <Dial action="${dialActionUrl}" timeout="60" callerId="${effectiveCallerId}">
-    <Number>${destination}</Number>
-  </Dial>
+  <MultiPartyCall role="Agent" stayAlone="false" endMpcOnExit="false" startMpcOnEnter="true" record="true" recordFileFormat="mp3" recordMinMemberCount="1" recordCoachVoice="true" recordingCallbackUrl="${scopedRecordCallbackUrl}" recordingCallbackMethod="POST" statusCallbackUrl="${mpcEventsUrl}" statusCallbackMethod="POST" statusCallbackEvents="mpc-state-changes,participant-state-changes,add-participant-api-events" enterSound="none" exitSound="none" onExitActionUrl="${mpcExitActionUrl}" onExitActionMethod="POST">${mpcName}</MultiPartyCall>
 </Response>`;
 
         res.set('Content-Type', 'text/xml');
         return res.send(xml);
       }
 
-      // --- Inbound Call Flow ---
+      // --- Case 3: Inbound Farmer Call -> Tier-1 call_agent / Tier-2 supervisor fallback ---
       availableAgent = await this.agentAssignmentService.findAndMarkAvailableAgent(callUuid, callerNumber);
 
-      let endpointUser: string;
-      let fallbackMessage: string;
-      let welcomeMessage = 'Thank you for calling ACC, we will connect you with a specialist shortly. Please stay on the line.';
+      let endpointUser = '';
+      let fallbackMessage = 'All agents are busy. Please call back later.';
+      const welcomeMessage = 'Thank you for calling ACC, we will connect you with a specialist shortly. Please stay on the line.';
 
       if (availableAgent && availableAgent.agent) {
         const agentNumber = availableAgent.agent;
-        const credentials = await this.agentAssignmentService.getAgentCredentials(agentNumber);
-        endpointUser = credentials.username;
+        const agentIdStr = availableAgent._id!.toString();
+        const agentName = this.formatUserName(availableAgent);
+        const agentRole = availableAgent.role === 'supervisor' ? 'supervisor' : 'call_agent';
+        const mpcName = `mpc_${callUuid}`;
 
         this.plivoService.registerCall(callUuid, {
           from: callerNumber,
           to: myPlivoNumber,
-          agentUserId: availableAgent._id.toString(),
+          agentUserId: agentIdStr,
           agentNumber: agentNumber,
           direction: 'inbound',
+          streamOnCustomerLeg: true,
           startTime: new Date(),
         });
 
-        // Immediate call_details Creation (T = 0s)
-        try {
-          const agentObjId = availableAgent._id ? new ObjectId(availableAgent._id.toString()) : undefined;
-          await this.callDetailsRepository.create({
-            callUuid,
-            from: callerNumber,
-            to: myPlivoNumber,
-            direction: 'inbound',
-            status: 'ringing',
-            duration: 0,
-            caller: {
-              transcript: '',
-              translation: '',
-              detectedLanguage: 'unknown',
-            },
-            agent: {
-              userid: agentObjId,
-              username: agentNumber,
-              transcript: '',
-              translation: '',
-              detectedLanguage: 'unknown',
-            },
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          });
-          console.log(`✅ [PLIVO-CONTROLLER] [T=0s] Created initial call_details document for inbound call ${callUuid} (agent: ${agentNumber})`);
-        } catch (dbErr: any) {
-          logger.error({
-            stage: 'CALL_PERSISTENCE',
-            callUuid,
-            agentUserId: availableAgent._id?.toString(),
-            agentNumber,
-            message: `Failed to create call_details at T=0s for inbound call ${callUuid}: ${dbErr.message}`,
-            error: dbErr.message,
-            stack: dbErr.stack,
-          });
-        }
+        const agentObjId = new ObjectId(agentIdStr);
+        const now = new Date();
+        const [credentials] = await Promise.all([
+          this.agentAssignmentService.getAgentCredentials(agentNumber),
+          this.callDetailsRepository
+            .create({
+              callUuid,
+              mpcName,
+              customerLegUuid: callUuid,
+              from: callerNumber,
+              to: myPlivoNumber,
+              direction: 'inbound',
+              status: 'ringing',
+              duration: 0,
+              caller: { transcript: '', translation: '', detectedLanguage: 'unknown' },
+              agent: {
+                userid: agentObjId,
+                username: agentName,
+                email: availableAgent.email,
+                transcript: '',
+                translation: '',
+                detectedLanguage: 'unknown',
+              },
+              currentAgent: {
+                userid: agentObjId,
+                username: agentName,
+                email: availableAgent.email,
+                transcript: '',
+                translation: '',
+                detectedLanguage: 'unknown',
+              },
+              participants: [
+                {
+                  userId: agentIdStr,
+                  name: agentName,
+                  email: availableAgent.email,
+                  role: agentRole,
+                  joinType: 'initial',
+                  status: 'ringing',
+                },
+              ],
+              timelineEvents: [
+                {
+                  type: 'call_started',
+                  timestamp: now,
+                  summary: `Inbound call received from ${maskPhone(callerNumber)}`,
+                },
+                {
+                  type: 'agent_assigned',
+                  timestamp: now,
+                  actorUserId: agentIdStr,
+                  actorName: agentName,
+                  summary: `Routed to ${agentName} (${agentRole === 'supervisor' ? 'Supervisor Fallback' : 'Call Agent'})`,
+                },
+              ],
+              createdAt: now,
+              updatedAt: now,
+            })
+            .catch((dbErr: any) => {
+              logger.error({
+                stage: 'CALL_PERSISTENCE',
+                callUuid,
+                agentUserId: agentIdStr,
+                agentNumber,
+                message: `Failed to create call_details at T=0s for inbound call ${callUuid}: ${dbErr.message}`,
+                error: dbErr.message,
+              });
+            }),
+        ]);
+        endpointUser = credentials.username;
 
-        // console.log(`✅ [PLIVO-CONTROLLER] Assigned agent ${agentNumber} (userId=${availableAgent._id}, endpoint=${endpointUser}) to call ${callUuid}`);
-        fallbackMessage = 'The specialist is busy. Please stay on the line.';
+        const isAgentNetworkWeak = availableAgent?.networkQuality === 'weak';
+        const dialTimeout = isAgentNetworkWeak ? 20 : 60;
+
+        sendSseAlertToAgent(agentIdStr, {
+          type: 'call_incoming_attempt',
+          callUuid,
+          callerNumber,
+          timestamp: new Date().toISOString(),
+        });
+        broadcastToSupervisors('call_started', { callUuid, direction: 'inbound', agentUserId: agentIdStr });
+
+        // Dial assigned agent/supervisor SIP into the MPC asynchronously
+        const agentStatusUrl = `${mpcParticipantStatusUrl}?parentCallUuid=${encodeURIComponent(callUuid)}&participantRole=agent&targetUserId=${encodeURIComponent(agentIdStr)}&isInitial=true`;
+        setImmediate(async () => {
+          try {
+            await (this.client.multiPartyCalls as any).addParticipant('agent', {
+              friendlyName: mpcName,
+              from: callerNumber && !String(callerNumber).startsWith('sip:') ? callerNumber : effectiveCallerId,
+              to: endpointUser,
+              ringTimeout: dialTimeout,
+              sipHeaders: `parentCallUuid=${callUuid}`,
+              callStatusCallbackUrl: agentStatusUrl,
+              callStatusCallbackMethod: 'POST',
+              statusCallbackUrl: mpcEventsUrl,
+              statusCallbackMethod: 'POST',
+              statusCallbackEvents: 'mpc-state-changes,participant-state-changes,add-participant-api-events',
+              startMpcOnEnter: 'true',
+              endMpcOnExit: 'false',
+              enterSound: 'none',
+              exitSound: 'none',
+            });
+          } catch (mpcErr: any) {
+            const errReason = this.formatPlivoError(mpcErr, 'Endpoint Unreachable');
+            logger.error({
+              stage: 'CALL_ROUTING',
+              callUuid,
+              agentUserId: agentIdStr,
+              message: `Failed to add initial agent ${agentNumber} to MPC ${mpcName}: ${errReason}`,
+              error: errReason,
+            });
+            await this.userRepository.markAgentAsAvailableIfOnCall(agentIdStr, callUuid, false);
+            await this.callDetailsRepository.updateCallDetails(callUuid, { status: 'failed', duration: 0 }).catch(() => { });
+            const alertData = {
+              callUuid,
+              callerNumber,
+              reason: errReason,
+              timestamp: new Date().toISOString(),
+            };
+            sendSseAlertToAgent(agentIdStr, { type: 'call_delivery_failed', ...alertData });
+            this.plivoService.addAgentAlert(agentIdStr, alertData);
+            await (this.client.multiPartyCalls as any).stop({ friendlyName: mpcName }).catch(() => { });
+            broadcastToSupervisors('live_floor_update', { callUuid });
+          }
+        });
+
+        const scopedRecordCallbackUrl = this.buildCallRecordCallbackUrl(effectiveRecordCallbackUrl, callUuid);
+        const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Stream contentType="audio/x-l16;rate=16000" noiseCancellation="true" audioTrack="both" noiseCancellationLevel="85">${streamUrl}</Stream>
+  <Speak voice="MAN" language="en-US">${welcomeMessage}</Speak>
+  <MultiPartyCall role="Customer" stayAlone="true" endMpcOnExit="true" startMpcOnEnter="true" record="true" recordFileFormat="mp3" recordMinMemberCount="1" recordCoachVoice="true" recordingCallbackUrl="${scopedRecordCallbackUrl}" recordingCallbackMethod="POST" statusCallbackUrl="${mpcEventsUrl}" statusCallbackMethod="POST" statusCallbackEvents="mpc-state-changes,participant-state-changes,add-participant-api-events" enterSound="none" exitSound="none" onExitActionUrl="${mpcExitActionUrl}" onExitActionMethod="POST">${mpcName}</MultiPartyCall>
+  <Speak voice="MAN" language="en-US">Thank you for calling Annam Call Centre</Speak>
+  <Wait length="2" />
+  <Hangup />
+</Response>`;
+
+        res.set('Content-Type', 'text/xml');
+        return res.send(xml);
       } else {
-        endpointUser = '';
-        fallbackMessage = 'All agents are busy. Please call back later.';
         logger.warn({
           stage: 'CALL_ROUTING',
           callUuid,
           callerNumber: maskPhone(callerNumber),
-          message: `No available agents for call ${callUuid}`,
+          message: `No available agents or fallback supervisors for call ${callUuid}`,
           status: 'all_agents_busy',
         });
         this.plivoService.registerCall(callUuid, {
@@ -354,40 +1026,7 @@ export class PlivoController {
           direction: 'inbound',
           startTime: new Date(),
         });
-      }
 
-      let xml: string;
-      if (endpointUser) {
-        const isAgentNetworkWeak = availableAgent?.networkQuality === 'weak';
-        const dialTimeout = isAgentNetworkWeak ? 20 : 60;
-        // console.log(`📞 [PLIVO-CONTROLLER] Incoming call ${callUuid} routing to agent ${availableAgent?.agent} (network=${availableAgent?.networkQuality || 'healthy'}, timeout=${dialTimeout}s)`);
-
-        if (availableAgent?._id) {
-          const attemptPayload = {
-            type: 'call_incoming_attempt',
-            callUuid,
-            callerNumber,
-            timestamp: new Date().toISOString(),
-          };
-          sendSseAlertToAgent(availableAgent._id.toString(), attemptPayload);
-        }
-
-        xml = `<?xml version="1.0" encoding="UTF-8"?>
-                    <Response>
-                              <Stream contentType="audio/x-l16;rate=16000"
-          noiseCancellation="true" audioTrack="both" noiseCancellationLevel="85"
-          >${streamUrl}</Stream>
-                              <Speak voice="MAN" language="en-US">${welcomeMessage}</Speak>
-                              <Record action="${effectiveRecordCallbackUrl}" method="POST" startOnDialAnswer="true" redirect="false" fileFormat="mp3" maxLength="3600" />
-                              <Dial action="${dialActionUrl}" timeout="${dialTimeout}" callerId="${callerNumber}" sipHeaders="parentCallUuid=${callUuid}">
-                                        <User sipHeaders="parentCallUuid=${callUuid}">${endpointUser}</User>
-                              </Dial>
-                              <Speak voice="MAN" language="en-US">Thank you for calling Annam Call Centre</Speak>
-                              <Wait length="2" />
-                              <Hangup />
-                    </Response>`;
-      } else {
-        // Persist unassigned inbound call as failed in DB for redial in Call History
         try {
           await this.callDetailsRepository.create({
             callUuid,
@@ -396,16 +1035,8 @@ export class PlivoController {
             direction: 'inbound',
             status: 'failed',
             duration: 0,
-            caller: {
-              transcript: '',
-              translation: '',
-              detectedLanguage: 'unknown',
-            },
-            agent: {
-              transcript: '',
-              translation: '',
-              detectedLanguage: 'unknown',
-            },
+            caller: { transcript: '', translation: '', detectedLanguage: 'unknown' },
+            agent: { transcript: '', translation: '', detectedLanguage: 'unknown' },
             createdAt: new Date(),
             updatedAt: new Date(),
           });
@@ -413,15 +1044,9 @@ export class PlivoController {
           console.warn(`⚠️ [PLIVO-CONTROLLER] Failed to persist unassigned failed call ${callUuid}:`, dbErr);
         }
 
-        xml = `<?xml version="1.0" encoding="UTF-8"?>
-                    <Response>
-                              <Speak>${fallbackMessage}</Speak>
-                              <Hangup />
-                    </Response>`;
+        res.set('Content-Type', 'text/xml');
+        return res.send(`<?xml version="1.0" encoding="UTF-8"?><Response><Speak>${fallbackMessage}</Speak><Hangup /></Response>`);
       }
-
-      res.set('Content-Type', 'text/xml');
-      return res.send(xml);
     } catch (error: any) {
       logger.error({
         stage: 'CALL_ROUTING',
@@ -435,16 +1060,14 @@ export class PlivoController {
       });
       if (availableAgent) {
         try {
-          console.log(`♻️ [PLIVO-CONTROLLER] Releasing agent ${availableAgent._id} due to answer endpoint error`);
-          await this.agentAssignmentService.markAgentAsAvailable(availableAgent._id.toString());
+          await this.userRepository.markAgentAsAvailableIfOnCall(availableAgent._id!.toString(), req.body?.CallUUID || req.query?.CallUUID, false);
         } catch (releaseError: any) {
           logger.error({
             stage: 'AGENT_LIFECYCLE',
             callUuid: req.body?.CallUUID || req.query?.CallUUID,
-            agentUserId: availableAgent._id.toString(),
+            agentUserId: availableAgent._id!.toString(),
             message: `Failed to release agent ${availableAgent._id} after error: ${releaseError.message}`,
             error: releaseError.message,
-            stack: releaseError.stack,
           });
         }
       }
@@ -462,19 +1085,76 @@ export class PlivoController {
       const body = req.body || {};
       const query = req.query || {};
 
-      const recordingId = body.RecordingID || query.RecordingID || body.recording_id;
-      const callUuid = body.CallUUID || query.CallUUID || body.call_uuid;
-      const recordUrl = body.RecordUrl || query.RecordUrl || body.recording_url;
-      const recordingDuration = body.RecordingDuration || query.RecordingDuration || body.recording_duration;
-      const recordingDurationMs = body.RecordingDurationMs || query.RecordingDurationMs || body.recording_duration_ms;
+      const recordingId =
+        body.RecordingUUID ||
+        body.RecordingID ||
+        query.RecordingUUID ||
+        query.RecordingID ||
+        body.recording_uuid ||
+        body.recording_id;
+      const mpcNameRaw = String(
+        body.MPCName ||
+        body.MpcName ||
+        body.FriendlyName ||
+        query.MPCName ||
+        query.MpcName ||
+        query.FriendlyName ||
+        body.mpc_name ||
+        ''
+      );
+      const callUuidFromMpc = mpcNameRaw.startsWith('mpc_') ? mpcNameRaw.replace(/^mpc_/, '') : '';
+      const rawCallUuid =
+        query.parentCallUuid ||
+        body.parentCallUuid ||
+        callUuidFromMpc ||
+        body.CallUUID ||
+        query.CallUUID ||
+        body.call_uuid;
+      const callUuid = rawCallUuid ? this.plivoService.resolveParentCallUuid(String(rawCallUuid)) : '';
+      const recordUrl =
+        body.RecordingURL ||
+        body.RecordUrl ||
+        body.RecordingUrl ||
+        query.RecordingURL ||
+        query.RecordUrl ||
+        query.RecordingUrl ||
+        body.recording_url;
+      const recordingDuration = body.RecordingDuration ?? query.RecordingDuration ?? body.recording_duration;
+      const recordingDurationMs = body.RecordingDurationMs ?? query.RecordingDurationMs ?? body.recording_duration_ms;
       const recordingFormat = body.RecordingFormat || query.RecordingFormat || body.recording_format || 'mp3';
-      const recordingType = body.RecordingType || query.RecordingType || body.recording_type || 'normal';
+      const recordingType = body.RecordingType || query.RecordingType || body.recording_type || (mpcNameRaw ? 'conference' : 'normal');
+      const eventName = String(body.EventName || query.EventName || body.Event || body.event_name || '').trim();
+      const evLower = eventName.toLowerCase();
+      const recordingEndTime = body.RecordingEndTime || query.RecordingEndTime || body.recording_end_time;
 
-      console.log(`🎙️ [PLIVO-CONTROLLER] Received recording webhook: CallUUID=${callUuid}, RecordingID=${recordingId}, Duration=${recordingDuration}s`);
+      console.log(`🎙️ [PLIVO-CONTROLLER] Received recording webhook: CallUUID=${callUuid}, RecordingID=${recordingId}, Event=${eventName || 'none'}, Duration=${recordingDuration}s`);
+
+      if (evLower === 'mpcrecordingfailed') {
+        console.warn(`⚠️ [PLIVO-CONTROLLER] Plivo reported MPC recording failure for ${callUuid} (RecordingID=${recordingId})`);
+        return res.status(200).send('OK: recording failure noted');
+      }
 
       if (!callUuid || !recordUrl) {
         console.warn('⚠️ [PLIVO-CONTROLLER] Missing CallUUID or RecordUrl in record webhook payload:', body);
         return res.status(200).send('Ignored: missing fields');
+      }
+
+      // Skip intermediate recording-start/pause/resume callbacks and incomplete payloads while the call is still live.
+      // Plivo records during the call and fires a final completion webhook with duration/end time after hangup.
+      const isIntermediateEvent =
+        evLower === 'mpcrecordinginitiated' ||
+        evLower === 'mpcrecordingpaused' ||
+        evLower === 'mpcrecordingresumed';
+      const hasCompletionDuration =
+        (recordingDuration !== undefined && recordingDuration !== '') ||
+        (recordingDurationMs !== undefined && recordingDurationMs !== '');
+      const isCompletedMpcEvent = evLower === 'mpcrecordingcompleted';
+
+      if (isIntermediateEvent || (!isCompletedMpcEvent && !hasCompletionDuration && !recordingEndTime)) {
+        console.log(
+          `⏭️ [PLIVO-CONTROLLER] Skipping non-completed recording webhook for ${callUuid} (Event=${eventName || 'none'}, Duration=${recordingDuration}s); will download after call completes.`
+        );
+        return res.status(200).send('OK: awaiting completed recording');
       }
 
       // Respond 200 OK immediately to Plivo so webhook does not timeout
@@ -483,10 +1163,10 @@ export class PlivoController {
       // Process streaming upload to GCS / Storage Emulator asynchronously
       (async () => {
         try {
-          // If media streams are still active, wait a brief moment (max 10s) for stream to finalize
+          // If media streams are still closing right after hangup, wait briefly for stream teardown
           if (this.plivoService.isCallActive(callUuid)) {
-            console.log(`⏳ [PLIVO-CONTROLLER] Recording webhook arrived for ${callUuid}, waiting briefly for streams to finalize...`);
-            const maxWaitCallEndMs = 10000; // max 10s
+            console.log(`⏳ [PLIVO-CONTROLLER] Completed recording webhook arrived for ${callUuid}, waiting briefly for streams to finalize...`);
+            const maxWaitCallEndMs = 15000; // max 15s
             const startWait = Date.now();
             while (this.plivoService.isCallActive(callUuid) && (Date.now() - startWait) < maxWaitCallEndMs) {
               await new Promise((r) => setTimeout(r, 1000));
@@ -557,10 +1237,14 @@ export class PlivoController {
             stack: uploadError.stack,
           });
           try {
+            const existingCall = await this.callDetailsRepository.getByCallUuid(callUuid).catch(() => null);
+            if (existingCall?.recording?.status === 'completed' && existingCall.recording.storagePath) {
+              return;
+            }
             const failedItem: CallRecording = {
               recordingId: recordingId || `rec_${Date.now()}`,
               storagePath: '',
-              storageBucket: appConfig.firebase.storageBucket,
+              storageBucket: appConfig.storage.bucket || appConfig.firebase.storageBucket,
               duration: Math.round(Number(recordingDuration) || 0),
               format: 'mp3',
               status: 'failed',
@@ -607,11 +1291,12 @@ export class PlivoController {
         throw new BadRequestError(`Call details not found for UUID: ${callUuid}`);
       }
 
-      // Authorization check: User must be admin, moderator, or the agent who handled the call
+      // Authorization check: User must be admin, moderator, supervisor, or the agent who handled the call
       if (
         currentUser.role !== 'admin' &&
-        currentUser.role !== 'moderator' &&
-        callDetails.agent?.userid?.toString() !== currentUser._id?.toString()
+        currentUser.role !== 'supervisor' &&
+        callDetails.agent?.userid?.toString() !== currentUser._id?.toString() &&
+        !callDetails.participants?.some((p) => p.userId === currentUser._id?.toString())
       ) {
         throw new ForbiddenError('As you did not attend this call, you will not be able to access this recording');
       }
@@ -816,21 +1501,77 @@ export class PlivoController {
             detectedLanguage: '',
           },
           agent: agentObj,
+          currentAgent: agentObj,
         });
       } else {
-        console.log(`✅ [PLIVO-CONTROLLER] Updating existing call_details document for ${effectiveCallUuid} to connected`);
-        await this.callDetailsRepository.updateCallDetails(effectiveCallUuid, {
-          status: 'connected',
-          ...(fromNumber ? { from: fromNumber } : {}),
-          ...(toNumber ? { to: toNumber } : {}),
-          direction: direction || existingCall.direction || (isOutbound ? 'outbound' : 'inbound'),
-          agent: {
+        const existingPrimaryId = existingCall.agent?.userid?.toString();
+        const isDifferentSecondaryUser = Boolean(existingPrimaryId && agentId && existingPrimaryId !== agentId);
+        const hasSecondaryInviteForUser = Boolean(
+          agentId &&
+          existingCall.participants?.some(
+            (p) => p.userId === agentId && p.status === 'ringing' && p.joinType !== 'initial'
+          )
+        );
+
+        if (isDifferentSecondaryUser || hasSecondaryInviteForUser) {
+          // A Supervisor, Added Agent, or Divert target answered a secondary leg — preserve primary agent attribution!
+          console.log(`✅ [PLIVO-CONTROLLER] Secondary participant ${agentId} answered on call ${effectiveCallUuid} (primary agent preserved: ${existingPrimaryId})`);
+          const updatedLive = await this.confirmSecondaryParticipantJoined(effectiveCallUuid, existingCall, {
+            userId: agentId!,
+            legCallUuid: body.callUuid,
+          });
+          if (!updatedLive && existingCall.status !== 'connected') {
+            await this.callDetailsRepository.applyAtomicCallUpdate(effectiveCallUuid, {
+              setFields: { status: 'connected' },
+            });
+          }
+        } else {
+          const actorUser = agentId && ObjectId.isValid(agentId) ? await this.userRepository.findById(agentId) : null;
+          const actorName = this.formatUserName(actorUser) || existingCall.agent?.username || 'Agent';
+          const mergedAgent = {
             ...existingCall.agent,
             ...agentObj,
-          }
-        });
+            ...(actorName && !agentObj.username ? { username: actorName } : {}),
+            ...(actorUser?.email && !existingCall.agent?.email ? { email: actorUser.email } : {}),
+          };
+          const hasAnsweredEvent = existingCall.timelineEvents?.some((e) => e.type === 'agent_answered');
+          await this.callDetailsRepository.applyAtomicCallUpdate(effectiveCallUuid, {
+            setFields: {
+              status: 'connected',
+              ...(fromNumber ? { from: fromNumber } : {}),
+              ...(toNumber ? { to: toNumber } : {}),
+              direction: direction || existingCall.direction || (isOutbound ? 'outbound' : 'inbound'),
+              agent: mergedAgent,
+            },
+            ...(agentId
+              ? {
+                  upsertParticipant: {
+                    userId: agentId,
+                    name: actorName,
+                    email: actorUser?.email,
+                    role: actorUser?.role === 'supervisor' ? 'supervisor' : 'call_agent',
+                    joinType: 'initial',
+                    status: 'joined',
+                    joinedAt: new Date(),
+                  },
+                  ...(!hasAnsweredEvent
+                    ? {
+                        timelineEventIfMissingType: {
+                          type: 'agent_answered',
+                          timestamp: new Date(),
+                          actorUserId: agentId,
+                          actorName,
+                          summary: `Attended by ${actorName}`,
+                        },
+                      }
+                    : {}),
+                }
+              : {}),
+          });
+        }
       }
 
+      broadcastToSupervisors('live_floor_update', { callUuid: effectiveCallUuid });
       return { success: true, callUuid: effectiveCallUuid, farmerProfile };
     } catch (error: any) {
       console.error('❌ [PLIVO-CONTROLLER] Error in call-answered endpoint:', error);
@@ -882,11 +1623,58 @@ export class PlivoController {
       }
 
       if (targetCallUuid) {
-        if (existingCall) {
+        const isAlreadyConnected = existingCall?.status === 'connected' || existingCall?.status === 'in-progress';
+        const isSecondaryLeg = Boolean(
+          isAlreadyConnected ||
+          (existingCall?.agent?.userid && agentUserId && existingCall.agent.userid.toString() !== agentUserId)
+        );
+
+        if (isSecondaryLeg) {
+          // Do NOT reject an active call just because a supervisor/divert target rejected their add-on ring!
+          console.log(`ℹ️ [PLIVO-CONTROLLER] Secondary leg rejected by ${agentUserId} on active call ${targetCallUuid}. Keeping call live.`);
+          if (agentUserId) {
+            const [updatedLive] = await Promise.all([
+              this.callDetailsRepository.applyAtomicCallUpdate(
+                targetCallUuid,
+                {
+                  markFailedMatch: { match: { userId: agentUserId }, failureReason: 'rejected' },
+                  ...(existingCall?.pendingAction?.targetUserId === agentUserId
+                    ? { setFields: { pendingAction: null } }
+                    : {}),
+                  timelineEvent: {
+                    type: existingCall?.pendingAction?.type === 'divert' ? 'divert_failed' : 'escalation_failed',
+                    timestamp: new Date(),
+                    actorUserId: agentUserId,
+                    summary: 'Requested participant declined the call',
+                  },
+                }
+              ),
+              this.userRepository.markAgentAsAvailableIfOnCall(agentUserId, targetCallUuid, false).catch(() => { }),
+            ]);
+            await this.emitCallParticipantsSnapshot(
+              targetCallUuid,
+              {
+                event: 'failed',
+                userId: agentUserId,
+                reason: 'rejected',
+              },
+              updatedLive
+            );
+            broadcastToSupervisors('live_floor_update', { callUuid: targetCallUuid });
+          } else if (existingCall?.pendingAction?.targetUserId === agentUserId) {
+            await this.callDetailsRepository.applyAtomicCallUpdate(targetCallUuid, {
+              setFields: { pendingAction: null },
+            });
+          }
+        } else if (existingCall) {
           await this.callDetailsRepository.updateCallDetails(targetCallUuid, {
             status: 'rejected',
             duration: 0,
           });
+          this.plivoService.markCallTerminalStatus(targetCallUuid, 'rejected');
+          if (existingCall.mpcName) {
+            (this.client.multiPartyCalls as any).stop({ friendlyName: existingCall.mpcName }).catch(() => { });
+          }
           console.log(`✅ [PLIVO-CONTROLLER] Successfully marked call ${targetCallUuid} as 'rejected' in database.`);
         } else {
           console.warn(`⚠️ [PLIVO-CONTROLLER] Call ${targetCallUuid} document not found to mark rejected. Creating fallback record.`);
@@ -902,13 +1690,14 @@ export class PlivoController {
             createdAt: new Date(),
             updatedAt: new Date(),
           });
+          this.plivoService.markCallTerminalStatus(targetCallUuid, 'rejected');
         }
-        this.plivoService.markCallTerminalStatus(targetCallUuid, 'rejected');
       }
 
       if (agentUserId) {
-        await this.agentAssignmentService.markAgentAsAvailable(agentUserId);
+        await this.userRepository.markAgentAsAvailableIfOnCall(agentUserId, targetCallUuid || null, false);
       }
+      broadcastToSupervisors('live_floor_update', { callUuid: targetCallUuid });
       return { success: true };
     } catch (e: any) {
       console.error('❌ [PLIVO-CONTROLLER] Error in call-rejected endpoint:', e);
@@ -1028,10 +1817,10 @@ export class PlivoController {
           });
         }
 
-        // Always ensure agent is freed if dial attempt did not connect
+        // Always ensure agent is freed if dial attempt did not connect (never overwrite another call or lastCallEndedAt)
         if (agentUserId) {
           try {
-            await this.agentAssignmentService.markAgentAsAvailable(agentUserId);
+            await this.agentAssignmentService.markAgentAsAvailable(agentUserId, callUuid || null, false);
           } catch (mErr) {
             // ignore
           }
@@ -1043,7 +1832,7 @@ export class PlivoController {
 
         // 1. Free agent so they are not stuck in isBusy
         try {
-          await this.agentAssignmentService.markAgentAsAvailable(agentUserId);
+          await this.agentAssignmentService.markAgentAsAvailable(agentUserId, callUuid || null, false);
         } catch (mErr: any) {
           logger.error({
             stage: 'AGENT_LIFECYCLE',
@@ -1086,7 +1875,7 @@ export class PlivoController {
       // If call rang on agent softphone but agent did not answer before timeout
       if (DialStatus === 'no-answer' && agentUserId) {
         try {
-          await this.agentAssignmentService.markAgentAsAvailable(agentUserId);
+          await this.agentAssignmentService.markAgentAsAvailable(agentUserId, callUuid || null, false);
         } catch (mErr) {
           // ignore
         }
@@ -1116,8 +1905,8 @@ export class PlivoController {
   }
 
   @Get('/agent-alerts')
-  @Authorized(['call_agent'])
-  @OpenAPI({ summary: 'Server-Sent Events stream for agent real-time undelivered call alerts' })
+  @Authorized(['call_agent', 'supervisor'])
+  @OpenAPI({ summary: 'Server-Sent Events stream for agent/supervisor real-time undelivered call alerts' })
   async subscribeAgentAlerts(
     @Req() req: Request,
     @Res() res: Response,
@@ -1182,28 +1971,27 @@ export class PlivoController {
         this.plivoService.markCallEnded(callUuid);
       }
 
-      // 1. Immediately free the agent so they can accept the next incoming call without delay
+      // 1. Free all voice users still assigned to this callUuid (safe against cross-call wipe)
       let freedAgentId: string | undefined;
       try {
-        const allCallAgents = await this.userRepository.findCallAgents();
-        const agentWithCall = allCallAgents.find(agent => agent.currentCallUuid === callUuid);
+        const allVoiceUsers = await this.userRepository.findCallAgentsAndSupervisors();
+        const usersOnCall = allVoiceUsers.filter((u: IUser) => u.currentCallUuid === callUuid);
 
-        if (agentWithCall) {
-          freedAgentId = agentWithCall._id.toString();
-          await this.agentAssignmentService.markAgentAsAvailable(freedAgentId);
-          console.log(`✅ [PLIVO-CONTROLLER] Marked agent ${agentWithCall.agent} as available`);
-        } else if (callUuid) {
+        for (const u of usersOnCall) {
+          const uid = u._id!.toString();
+          freedAgentId = freedAgentId || uid;
+          await this.userRepository.markAgentAsAvailableIfOnCall(uid, callUuid, true);
+        }
+
+        if (usersOnCall.length === 0 && callUuid) {
           const mappedAgentId = this.plivoService.getCallAgent(callUuid);
           if (mappedAgentId) {
             freedAgentId = mappedAgentId;
-            await this.agentAssignmentService.markAgentAsAvailable(mappedAgentId);
-            console.log(`✅ [PLIVO-CONTROLLER] Marked agent ${mappedAgentId} as available (via PlivoService map)`);
-          } else {
-            console.log(`⚠️ [PLIVO-CONTROLLER] No agent found with currentCallUuid=${callUuid}`);
+            await this.userRepository.markAgentAsAvailableIfOnCall(mappedAgentId, callUuid, true);
           }
         }
       } catch (agentErr) {
-        console.error(`❌ [PLIVO-CONTROLLER] Error freeing agent in call ended webhook for ${callUuid}:`, agentErr);
+        console.error(`❌ [PLIVO-CONTROLLER] Error freeing agents in call ended webhook for ${callUuid}:`, agentErr);
       }
 
       // 2. Update call status and duration in MongoDB if call ended without answer or finalization
@@ -1226,13 +2014,17 @@ export class PlivoController {
               console.log(`ℹ️ [PLIVO-CONTROLLER] Call ${callUuid} already has specific terminal status '${existingCall.status}'. Preserving.`);
               if (!freedAgentId && existingCall.agent?.userid) {
                 const dbAgentId = existingCall.agent.userid.toString();
-                await this.agentAssignmentService.markAgentAsAvailable(dbAgentId);
+                await this.agentAssignmentService.markAgentAsAvailable(
+                  dbAgentId,
+                  callUuid,
+                  existingCall.status.toLowerCase() === 'completed'
+                );
               }
               res.status(200).send('OK');
               return;
             }
 
-            const wasConnected = existingCall.status === 'connected';
+            const wasConnected = ['connected', 'in-progress', 'held'].includes(String(existingCall.status || '').toLowerCase());
 
             if (!wasConnected) {
               let terminalStatus = 'no-answer';
@@ -1274,7 +2066,7 @@ export class PlivoController {
             // Fallback 2: If agent was still not freed, check call_details agent record
             if (!freedAgentId && existingCall.agent?.userid) {
               const dbAgentId = existingCall.agent.userid.toString();
-              await this.agentAssignmentService.markAgentAsAvailable(dbAgentId);
+              await this.agentAssignmentService.markAgentAsAvailable(dbAgentId, callUuid, wasConnected);
               console.log(`✅ [PLIVO-CONTROLLER] Marked agent ${dbAgentId} as available (via call_details agent)`);
             }
           }
@@ -1283,11 +2075,1370 @@ export class PlivoController {
         }
       }
 
+      if (callUuid) {
+        const existingDoc = await this.callDetailsRepository.getByCallUuid(callUuid);
+        const hasEndEvent = existingDoc?.timelineEvents?.some((e) => e.type === 'call_ended');
+        if (existingDoc && !hasEndEvent) {
+          await this.callDetailsRepository.appendTimelineEvent(callUuid, {
+            type: 'call_ended',
+            timestamp: new Date(),
+            summary: `Call ended (${existingDoc.duration || 0}s)`,
+          }).catch(() => { });
+        }
+        this.plivoService.emitCallEvent(
+          callUuid,
+          {
+            type: 'mpc_call_ended',
+            callId: callUuid,
+            callUuid,
+            reason: 'webhook_call_ended',
+            timestamp: new Date().toISOString(),
+          },
+          this.collectParticipantUserIds(existingDoc)
+        );
+      }
+      broadcastToSupervisors('live_floor_update', { callUuid });
       res.status(200).send('OK');
     } catch (error: any) {
       console.error('❌ [PLIVO-CONTROLLER] Error in call ended webhook:', error);
       res.status(500).send('Internal Server Error');
     }
+  }
+
+  @Post('/mpc-events')
+  @HttpCode(200)
+  @UseBefore(urlencoded({ extended: true }))
+  @OpenAPI({ summary: 'Handle Plivo MultiPartyCall state & participant lifecycle events' })
+  async handleMpcEvents(@Req() req: Request, @Res() res: Response): Promise<any> {
+    try {
+      const payload = { ...(req.query || {}), ...(req.body || {}) };
+      const eventName = String(payload.EventName || payload.Event || payload.event_name || '').trim();
+      const mpcName = String(payload.MPCName || payload.MpcName || payload.FriendlyName || payload.mpc_name || '');
+      const participantUuid = payload.MemberID || payload.MemberUUID || payload.ParticipantUUID || payload.participant_uuid;
+      const legCallUuid = payload.ParticipantCallUUID || payload.MemberCallUUID || payload.CallUUID || payload.participant_call_uuid;
+      const participantRole = String(payload.ParticipantRole || payload.MemberRole || payload.Role || payload.participant_role || '').toLowerCase();
+
+      let parentCallUuid = mpcName.startsWith('mpc_') ? mpcName.replace(/^mpc_/, '') : '';
+      if (!parentCallUuid && legCallUuid) {
+        parentCallUuid = this.plivoService.resolveParentCallUuid(legCallUuid);
+        if (parentCallUuid === legCallUuid) {
+          const matchedDoc = await this.callDetailsRepository.getByParticipantLegUuid(legCallUuid);
+          if (matchedDoc) parentCallUuid = matchedDoc.callUuid;
+        }
+      }
+
+      if (!parentCallUuid) {
+        return res.status(200).send('OK');
+      }
+
+      const callDoc = await this.callDetailsRepository.getByCallUuid(parentCallUuid);
+      if (!callDoc) {
+        return res.status(200).send('OK');
+      }
+
+      if (legCallUuid) {
+        this.plivoService.mapLegToParent(legCallUuid, parentCallUuid);
+      }
+
+      const evLower = eventName.toLowerCase();
+
+      if (evLower === 'participantjoin') {
+        const now = new Date();
+        const pending = callDoc.pendingAction;
+        const roleMatchesParticipant = (p: { role?: string }) =>
+          (participantRole === 'supervisor' && p.role === 'supervisor') ||
+          (participantRole === 'agent' && p.role === 'call_agent');
+
+        // Match participant in call_details (including recently browser-answered secondary legs missing participantUuid) or pendingAction
+        let matchedParticipant = callDoc.participants?.find(
+          (p) =>
+            (legCallUuid && p.legCallUuid === legCallUuid) ||
+            (participantUuid && p.participantUuid === participantUuid) ||
+            (p.status === 'ringing' && roleMatchesParticipant(p)) ||
+            (p.status === 'joined' && !p.participantUuid && p.joinType !== 'initial' && roleMatchesParticipant(p))
+        );
+
+        if (!matchedParticipant && pending && participantRole !== 'customer') {
+          matchedParticipant = {
+            userId: pending.targetUserId,
+            name: pending.targetName,
+            role: pending.targetRole || (participantRole === 'supervisor' ? 'supervisor' : 'call_agent'),
+            joinType: pending.type === 'divert' ? 'diverted' : pending.type === 'forward' ? 'warm_transfer' : 'agent_added',
+          };
+        }
+
+        const participantUpdate = matchedParticipant
+          ? {
+              ...matchedParticipant,
+              participantUuid: participantUuid || matchedParticipant.participantUuid,
+              legCallUuid: legCallUuid || matchedParticipant.legCallUuid,
+              status: 'joined' as const,
+              joinedAt: matchedParticipant.joinedAt || now,
+            }
+          : undefined;
+
+        const statusUpdate = callDoc.status === 'ringing' ? { status: 'connected' } : {};
+
+        // Execute deferred handover/divert kick once target participant has joined the MPC
+        if (
+          pending &&
+          matchedParticipant &&
+          pending.targetUserId === matchedParticipant.userId &&
+          (pending.type === 'forward' || pending.type === 'divert')
+        ) {
+          this.plivoService.addCallParticipant(parentCallUuid, matchedParticipant.userId);
+          const [, , targetUserDoc] = await Promise.all([
+            callDoc.mpcName
+              ? this.resolveAndKickMpcParticipant(
+                  callDoc,
+                  {
+                    userId: pending.fromUserId,
+                    participantUuid: pending.fromParticipantUuid,
+                    legCallUuid: pending.fromLegCallUuid,
+                  },
+                  callDoc.mpcName
+                )
+              : Promise.resolve(undefined),
+            pending.fromUserId
+              ? this.userRepository.markAgentAsAvailableIfOnCall(pending.fromUserId, parentCallUuid, true)
+              : Promise.resolve(null),
+            ObjectId.isValid(pending.targetUserId) ? this.userRepository.findById(pending.targetUserId) : Promise.resolve(null),
+          ]);
+
+          if (pending.fromUserId) {
+            this.plivoService.removeCallParticipant(parentCallUuid, pending.fromUserId);
+          }
+
+          const updatedLive = await this.callDetailsRepository.applyAtomicCallUpdate(parentCallUuid, {
+            upsertParticipant: participantUpdate,
+            markLeftMatch: pending.fromUserId ? { userId: pending.fromUserId } : undefined,
+            setFields: {
+              ...statusUpdate,
+              currentAgent: {
+                userid: ObjectId.isValid(pending.targetUserId) ? new ObjectId(pending.targetUserId) : undefined,
+                username: pending.targetName || this.formatUserName(targetUserDoc),
+                email: targetUserDoc?.email,
+                transcript: callDoc.agent?.transcript || '',
+                translation: callDoc.agent?.translation || '',
+                detectedLanguage: callDoc.agent?.detectedLanguage || 'unknown',
+              },
+              ...(pending.type === 'divert' ? { wasDiverted: true } : { wasEscalated: true, supervisorJoined: true }),
+              pendingAction: null,
+            },
+            timelineEvent: {
+              type: pending.type === 'divert' ? 'call_diverted' : 'warm_transfer_handover',
+              timestamp: now,
+              actorUserId: pending.initiatedByUserId || pending.fromUserId,
+              actorName: pending.initiatedByName || pending.fromName,
+              targetUserId: pending.targetUserId,
+              targetName: pending.targetName,
+              summary:
+                pending.type === 'divert'
+                  ? `${pending.initiatedByName || 'Supervisor'} diverted call from ${pending.fromName || 'Agent'} to ${pending.targetName || 'Agent'}`
+                  : `${pending.fromName || 'Agent'} handed over call to Supervisor ${pending.targetName || ''}`.trim(),
+              metadata: { fromUserId: pending.fromUserId, fromName: pending.fromName },
+            },
+          });
+
+          await this.emitCallParticipantsSnapshot(
+            parentCallUuid,
+            {
+              event: 'participant_joined',
+              userId: matchedParticipant.userId,
+              name: matchedParticipant.name,
+              role: matchedParticipant.role,
+              joinType: matchedParticipant.joinType,
+            },
+            updatedLive
+          );
+        } else if (matchedParticipant && participantRole !== 'customer') {
+          await this.confirmSecondaryParticipantJoined(parentCallUuid, callDoc, {
+            userId: matchedParticipant.userId,
+            legCallUuid,
+            participantUuid,
+          });
+        } else if (participantUpdate || Object.keys(statusUpdate).length > 0) {
+          const updatedLive = await this.callDetailsRepository.applyAtomicCallUpdate(parentCallUuid, {
+            ...(participantUpdate ? { upsertParticipant: participantUpdate } : {}),
+            ...(Object.keys(statusUpdate).length > 0 ? { setFields: statusUpdate } : {}),
+          });
+          if (matchedParticipant) {
+            await this.emitCallParticipantsSnapshot(
+              parentCallUuid,
+              {
+                event: 'participant_joined',
+                userId: matchedParticipant.userId,
+                name: matchedParticipant.name,
+                role: matchedParticipant.role,
+                joinType: matchedParticipant.joinType,
+              },
+              updatedLive
+            );
+          }
+        }
+        broadcastToSupervisors('participant_changed', { callUuid: parentCallUuid, event: 'join' });
+      } else if (evLower === 'participantexit') {
+        if (participantRole === 'customer') {
+          const finalStatus = ['connected', 'in-progress', 'held'].includes(String(callDoc.status || '').toLowerCase())
+            ? 'completed'
+            : undefined;
+          await this.stopMpcAndCleanup(parentCallUuid, callDoc, {
+            reason: 'customer_left',
+            terminalStatus: finalStatus,
+          });
+        } else {
+          const leftEntry = await this.callDetailsRepository.markParticipantLeft(parentCallUuid, {
+            participantUuid,
+            legCallUuid,
+          });
+          let latest: Partial<CallDetails> | null = null;
+          if (leftEntry?.userId) {
+            this.plivoService.removeCallParticipant(parentCallUuid, leftEntry.userId);
+            const [, updatedLive] = await Promise.all([
+              this.userRepository.markAgentAsAvailableIfOnCall(leftEntry.userId, parentCallUuid, true),
+              this.callDetailsRepository.applyAtomicCallUpdate(parentCallUuid, {
+                timelineEvent: {
+                  type: 'participant_left',
+                  timestamp: new Date(),
+                  actorUserId: leftEntry.userId,
+                  actorName: leftEntry.name,
+                  summary: `${leftEntry.name || 'Participant'} left the call`,
+                },
+              }),
+            ]);
+            latest = updatedLive;
+          } else {
+            latest = await this.callDetailsRepository.getLiveStatusByCallUuid(parentCallUuid);
+          }
+
+          // Check if any staff members remain connected or ringing; if none, close MPC so Farmer isn't left stranded
+          const hasRemainingStaff = Boolean(
+            latest?.participants?.some((p) => p.status === 'joined' || p.status === 'ringing') ||
+            latest?.pendingAction
+          );
+          if (!hasRemainingStaff) {
+            const finalStatus = ['connected', 'in-progress', 'held'].includes(String(latest?.status || callDoc.status || '').toLowerCase())
+              ? 'completed'
+              : undefined;
+            await this.stopMpcAndCleanup(parentCallUuid, latest || callDoc, {
+              reason: 'no_staff_remaining',
+              terminalStatus: finalStatus,
+            });
+          } else {
+            await this.emitCallParticipantsSnapshot(
+              parentCallUuid,
+              {
+                event: 'participant_left',
+                userId: leftEntry?.userId,
+                name: leftEntry?.name,
+                role: leftEntry?.role,
+              },
+              latest
+            );
+            broadcastToSupervisors('live_floor_update', { callUuid: parentCallUuid });
+          }
+        }
+      } else if (evLower === 'mpcend') {
+        const finalStatus = ['connected', 'in-progress', 'held'].includes(String(callDoc.status || '').toLowerCase())
+          ? 'completed'
+          : undefined;
+        await this.stopMpcAndCleanup(parentCallUuid, callDoc, {
+          reason: 'mpc_ended',
+          terminalStatus: finalStatus,
+        });
+      }
+
+      return res.status(200).send('OK');
+    } catch (error: any) {
+      console.error('❌ [MPC-EVENTS] Error handling MPC event:', error);
+      return res.status(200).send('OK');
+    }
+  }
+
+  @Post('/mpc-participant-status')
+  @HttpCode(200)
+  @UseBefore(urlencoded({ extended: true }))
+  @OpenAPI({ summary: 'Handle Plivo MPC participant dial status callback' })
+  async handleMpcParticipantStatus(@Req() req: Request, @Res() res: Response): Promise<any> {
+    try {
+      const parentCallUuid = String(req.query?.parentCallUuid || req.body?.parentCallUuid || '');
+      const participantRole = String(req.query?.participantRole || '').toLowerCase();
+      const targetUserId = String(req.query?.targetUserId || '');
+      const isInitial = String(req.query?.isInitial || '') === 'true';
+      const actionType = String(req.query?.actionType || '');
+
+      const callStatus = String(req.body?.CallStatus || req.body?.DialStatus || '').toLowerCase();
+      const hangupCause = String(req.body?.HangupCause || req.body?.DialHangupCause || '').toLowerCase();
+      const legCallUuid = String(req.body?.CallUUID || '');
+
+      if (!parentCallUuid) {
+        return res.status(200).send('OK');
+      }
+
+      const callDoc = await this.callDetailsRepository.getByCallUuid(parentCallUuid);
+      if (!callDoc) {
+        return res.status(200).send('OK');
+      }
+
+      // On outbound calls, once Customer answers, attach Sarvam <Stream> to the Customer leg
+      // so live transcripts survive Warm Transfer / Divert even if initial agent leaves!
+      if (
+        participantRole === 'customer' &&
+        (callStatus === 'in-progress' || callStatus === 'answered') &&
+        legCallUuid
+      ) {
+        this.plivoService.mapLegToParent(legCallUuid, parentCallUuid);
+        if (!callDoc.customerLegUuid) {
+          await this.callDetailsRepository.updateCallDetails(parentCallUuid, {
+            customerLegUuid: legCallUuid,
+            status: 'connected',
+          });
+          const { streamUrl } = this.resolveCallbackUrls(req);
+          if (streamUrl) {
+            (this.client.calls as any)
+              .stream(legCallUuid, streamUrl, {
+                audioTrack: 'both',
+                contentType: 'audio/x-l16;rate=16000',
+              })
+              .catch((sErr: any) => {
+                console.warn(`⚠️ [MPC-PARTICIPANT] Failed to attach stream to customer leg ${legCallUuid}:`, sErr?.message || sErr);
+              });
+          }
+          broadcastToSupervisors('live_floor_update', { callUuid: parentCallUuid });
+        }
+        return res.status(200).send('OK');
+      }
+
+      if (
+        !isInitial &&
+        targetUserId &&
+        (callStatus === 'in-progress' || callStatus === 'answered')
+      ) {
+        await this.confirmSecondaryParticipantJoined(parentCallUuid, callDoc, {
+          userId: targetUserId,
+          legCallUuid,
+        });
+        broadcastToSupervisors('live_floor_update', { callUuid: parentCallUuid });
+        return res.status(200).send('OK');
+      }
+
+      const isFailure = ['busy', 'failed', 'timeout', 'no-answer', 'canceled', 'rejected'].includes(callStatus) ||
+        hangupCause.includes('reject') ||
+        hangupCause.includes('busy') ||
+        hangupCause.includes('timeout') ||
+        hangupCause.includes('not registered');
+
+      if (isFailure) {
+        let targetStatus = 'no-answer';
+        if (hangupCause.includes('reject') || hangupCause.includes('decline') || callStatus === 'rejected') {
+          targetStatus = 'rejected';
+        } else if (hangupCause.includes('busy') || callStatus === 'busy') {
+          targetStatus = 'busy';
+        } else if (hangupCause.includes('cancel') || callStatus === 'canceled') {
+          targetStatus = 'canceled';
+        } else if (callStatus === 'failed' || hangupCause.includes('not registered') || hangupCause.includes('2020')) {
+          targetStatus = 'failed';
+        }
+
+        if (!isInitial && targetUserId) {
+          // Secondary add-supervisor / forward / divert dial failed — only free the target user, keep live call intact!
+          const priorEntry = callDoc.participants?.find((p) => p.userId === targetUserId && p.status !== 'left');
+          const [, updatedLive] = await Promise.all([
+            this.userRepository.markAgentAsAvailableIfOnCall(targetUserId, parentCallUuid, false),
+            this.callDetailsRepository.applyAtomicCallUpdate(parentCallUuid, {
+              markFailedMatch: { match: { userId: targetUserId }, failureReason: targetStatus },
+              ...(callDoc.pendingAction?.targetUserId === targetUserId
+                ? { setFields: { pendingAction: null } }
+                : {}),
+              timelineEvent: {
+                type: actionType === 'divert' ? 'divert_failed' : 'escalation_failed',
+                timestamp: new Date(),
+                targetUserId,
+                targetName: priorEntry?.name,
+                summary: `Requested ${actionType || 'participant'} (${priorEntry?.name || targetUserId}) could not be reached (${targetStatus})`,
+              },
+            }),
+          ]);
+          const failedEntry =
+            updatedLive?.participants?.slice().reverse().find((p) => p.userId === targetUserId && p.status === 'failed') ||
+            priorEntry;
+          await this.emitCallParticipantsSnapshot(
+            parentCallUuid,
+            {
+              event: 'participant_failed',
+              userId: targetUserId,
+              name: failedEntry?.name,
+              role: failedEntry?.role,
+              reason: targetStatus,
+            },
+            updatedLive
+          );
+          broadcastToSupervisors('live_floor_update', { callUuid: parentCallUuid });
+        } else if (isInitial) {
+          // Initial dial failed before any connection
+          const wasConnected = callDoc.status === 'connected';
+          if (!wasConnected) {
+            await this.callDetailsRepository.updateCallDetails(parentCallUuid, {
+              status: targetStatus,
+              duration: 0,
+            });
+            this.plivoService.markCallTerminalStatus(parentCallUuid, targetStatus);
+          }
+          if (targetUserId) {
+            await this.userRepository.markAgentAsAvailableIfOnCall(targetUserId, parentCallUuid, false);
+            if (targetStatus === 'failed') {
+              const alertData = {
+                callUuid: parentCallUuid,
+                callerNumber: callDoc.from || 'Unknown',
+                reason: hangupCause || 'Endpoint Unreachable / Weak Internet',
+                timestamp: new Date().toISOString(),
+              };
+              sendSseAlertToAgent(targetUserId, { type: 'call_delivery_failed', ...alertData });
+              this.plivoService.addAgentAlert(targetUserId, alertData);
+            }
+          }
+          if (!wasConnected) {
+            await this.stopMpcAndCleanup(parentCallUuid, callDoc, { reason: `initial_${targetStatus}`, terminalStatus: targetStatus });
+          } else {
+            broadcastToSupervisors('live_floor_update', { callUuid: parentCallUuid });
+          }
+        }
+      }
+
+      return res.status(200).send('OK');
+    } catch (error: any) {
+      console.error('❌ [MPC-PARTICIPANT-STATUS] Error:', error);
+      return res.status(200).send('OK');
+    }
+  }
+
+  @Post('/mpc-exit-action')
+  @HttpCode(200)
+  @UseBefore(urlencoded({ extended: true }))
+  @OpenAPI({ summary: 'Handle Plivo MultiPartyCall onExitAction XML' })
+  async handleMpcExitAction(@Res() res: Response): Promise<any> {
+    res.set('Content-Type', 'text/xml');
+    return res.send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup /></Response>');
+  }
+
+  @Post('/calls/:callUuid/add-supervisor')
+  @Authorized(['call_agent', 'supervisor'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Add an online supervisor to an active call (3-way) or forward call to supervisor' })
+  async addSupervisorToCall(
+    @Param('callUuid') callUuid: string,
+    @Body() body: { supervisorUserId?: string; mode?: 'three_way' | 'forward' },
+    @CurrentUser() currentUser: IUser,
+    @Req() req: Request
+  ): Promise<any> {
+    const mode: 'three_way' | 'forward' = body?.mode === 'forward' ? 'forward' : 'three_way';
+    const callDoc = await this.callDetailsRepository.getByCallUuid(callUuid);
+    if (!callDoc) {
+      throw new BadRequestError(`Call ${callUuid} not found`);
+    }
+    if (callDoc.status !== 'connected' && callDoc.status !== 'in-progress' && callDoc.status !== 'held') {
+      throw new BadRequestError('Call must be active/connected to add or forward to a supervisor');
+    }
+
+    const callerIdStr = currentUser._id!.toString();
+    const isCallerOnCall =
+      callDoc.agent?.userid?.toString() === callerIdStr ||
+      callDoc.currentAgent?.userid?.toString() === callerIdStr ||
+      callDoc.participants?.some((p) => p.userId === callerIdStr && p.status !== 'left' && p.status !== 'failed');
+    if (!isCallerOnCall && currentUser.role !== 'admin') {
+      throw new ForbiddenError('Only a participant currently on this call can add a supervisor');
+    }
+
+    // Pick requested or first available online idle supervisor
+    let chosenSupervisor: IUser | null = null;
+    if (body?.supervisorUserId) {
+      chosenSupervisor = await this.userRepository.findAndMarkSpecificAgentBusy(
+        body.supervisorUserId,
+        callUuid,
+        callDoc.direction === 'outbound' ? callDoc.to : callDoc.from
+      );
+      if (!chosenSupervisor || chosenSupervisor.role !== 'supervisor') {
+        if (chosenSupervisor && chosenSupervisor.role !== 'supervisor') {
+          await this.userRepository.markAgentAsAvailableIfOnCall(chosenSupervisor._id!.toString(), callUuid, false);
+        }
+        throw new BadRequestError('Selected supervisor is not currently online and available');
+      }
+    } else {
+      const supervisors = await this.userRepository.findSupervisors();
+      const onlineFree = supervisors.filter(
+        (s: IUser) =>
+          s._id?.toString() !== callerIdStr &&
+          Boolean(s.isCallAgentActive) &&
+          !s.isBusy &&
+          s.agent &&
+          s.agent !== 'not_available'
+      );
+      for (const candidate of onlineFree) {
+        const claimed = await this.userRepository.findAndMarkSpecificAgentBusy(
+          candidate._id!.toString(),
+          callUuid,
+          callDoc.direction === 'outbound' ? callDoc.to : callDoc.from
+        );
+        if (claimed) {
+          chosenSupervisor = claimed;
+          break;
+        }
+      }
+      if (!chosenSupervisor) {
+        throw new BadRequestError('No supervisor is currently online and free');
+      }
+    }
+
+    const supIdStr = chosenSupervisor._id!.toString();
+    const supName = this.formatUserName(chosenSupervisor);
+    const callerName = this.formatUserName(currentUser);
+    const mpcName = callDoc.mpcName || `mpc_${callUuid}`;
+
+    try {
+      const { effectiveCallerId, mpcEventsUrl, mpcParticipantStatusUrl } = this.resolveCallbackUrls(req);
+      const currentParticipant = callDoc.participants?.find((p) => p.userId === callerIdStr && p.status !== 'left');
+      const now = new Date();
+
+      const [supSip, updatedLive] = await Promise.all([
+        this.resolveSipEndpoint(chosenSupervisor),
+        this.callDetailsRepository.applyAtomicCallUpdate(callUuid, {
+          upsertParticipant: {
+            userId: supIdStr,
+            name: supName,
+            email: chosenSupervisor.email,
+            role: 'supervisor',
+            joinType: mode === 'forward' ? 'warm_transfer' : 'agent_added',
+            status: 'ringing',
+          },
+          setFields: {
+            wasEscalated: true,
+            escalationType: mode === 'forward' ? 'forward_to_supervisor' : 'add_supervisor',
+            escalatedAt: callDoc.escalatedAt || now,
+            escalatedBy: callerIdStr,
+            escalatedTo: supIdStr,
+            pendingAction: {
+              type: mode === 'forward' ? 'forward' : 'add_supervisor',
+              targetUserId: supIdStr,
+              targetName: supName,
+              targetRole: 'supervisor',
+              fromUserId: callerIdStr,
+              fromName: callerName,
+              fromParticipantUuid: currentParticipant?.participantUuid,
+              fromLegCallUuid: currentParticipant?.legCallUuid,
+              initiatedByUserId: callerIdStr,
+              initiatedByName: callerName,
+              initiatedAt: now,
+            },
+          },
+          timelineEvent: {
+            type: 'escalation_requested',
+            timestamp: now,
+            actorUserId: callerIdStr,
+            actorName: callerName,
+            targetUserId: supIdStr,
+            targetName: supName,
+            summary:
+              mode === 'forward'
+                ? `${callerName} initiated call forward to Supervisor ${supName}`
+                : `${callerName} added Supervisor ${supName} (3-Way)`,
+          },
+        }),
+      ]);
+
+      this.plivoService.addCallParticipant(callUuid, supIdStr);
+
+      await (this.client.multiPartyCalls as any).addParticipant('supervisor', {
+        friendlyName: mpcName,
+        from: effectiveCallerId,
+        to: supSip,
+        ringTimeout: 45,
+        coachMode: 'false',
+        sipHeaders: `parentCallUuid=${callUuid},escalationMode=${mode}`,
+        callStatusCallbackUrl: `${mpcParticipantStatusUrl}?parentCallUuid=${encodeURIComponent(callUuid)}&participantRole=supervisor&targetUserId=${encodeURIComponent(supIdStr)}&actionType=${mode}`,
+        callStatusCallbackMethod: 'POST',
+        statusCallbackUrl: mpcEventsUrl,
+        statusCallbackMethod: 'POST',
+        statusCallbackEvents: 'mpc-state-changes,participant-state-changes,add-participant-api-events',
+        startMpcOnEnter: 'false',
+        endMpcOnExit: 'false',
+        enterSound: 'none',
+        exitSound: 'none',
+      });
+
+      await this.emitCallParticipantsSnapshot(
+        callUuid,
+        {
+          event: 'participant_ringing',
+          userId: supIdStr,
+          name: supName,
+          role: 'supervisor',
+          mode,
+        },
+        updatedLive
+      );
+      broadcastToSupervisors('live_floor_update', { callUuid });
+      return { success: true, callUuid, supervisorName: supName, mode };
+    } catch (err: any) {
+      const [, failedLive] = await Promise.all([
+        this.userRepository.markAgentAsAvailableIfOnCall(supIdStr, callUuid, false),
+        this.callDetailsRepository
+          .applyAtomicCallUpdate(callUuid, {
+            markFailedMatch: { match: { userId: supIdStr }, failureReason: 'dial_error' },
+            setFields: { pendingAction: null },
+          })
+          .catch(() => null),
+      ]);
+      await this.emitCallParticipantsSnapshot(
+        callUuid,
+        {
+          event: 'participant_failed',
+          userId: supIdStr,
+          name: supName,
+          role: 'supervisor',
+          reason: 'dial_error',
+        },
+        failedLive
+      );
+      throw new InternalServerError(err?.message || 'Failed to add supervisor to call');
+    }
+  }
+
+  @Post('/calls/:callUuid/leave-call')
+  @Authorized(['call_agent', 'supervisor'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Handover / leave a 3-way call while keeping farmer and supervisor connected' })
+  async leaveCallHandover(
+    @Param('callUuid') callUuid: string,
+    @CurrentUser() currentUser: IUser
+  ): Promise<any> {
+    const callDoc = await this.callDetailsRepository.getByCallUuid(callUuid);
+    if (!callDoc) {
+      throw new BadRequestError(`Call ${callUuid} not found`);
+    }
+
+    const userIdStr = currentUser._id!.toString();
+    const userName = this.formatUserName(currentUser);
+    const otherActiveParticipant = callDoc.participants?.find(
+      (p) => p.userId !== userIdStr && p.status === 'joined'
+    );
+
+    if (!otherActiveParticipant) {
+      throw new BadRequestError('Cannot handover call: no other active agent or supervisor is in the call');
+    }
+
+    const selfParticipant = callDoc.participants?.find((p) => p.userId === userIdStr && p.status !== 'left');
+    const mpcName = callDoc.mpcName || `mpc_${callUuid}`;
+
+    this.plivoService.removeCallParticipant(callUuid, userIdStr);
+    const [, , updatedLive] = await Promise.all([
+      this.resolveAndKickMpcParticipant(
+        callDoc,
+        {
+          userId: userIdStr,
+          participantUuid: selfParticipant?.participantUuid,
+          legCallUuid: selfParticipant?.legCallUuid,
+        },
+        mpcName
+      ),
+      this.userRepository.markAgentAsAvailableIfOnCall(userIdStr, callUuid, true),
+      this.callDetailsRepository.applyAtomicCallUpdate(callUuid, {
+        markLeftMatch: { userId: userIdStr },
+        setFields: {
+          currentAgent: {
+            userid: ObjectId.isValid(otherActiveParticipant.userId)
+              ? new ObjectId(otherActiveParticipant.userId)
+              : undefined,
+            username: otherActiveParticipant.name,
+            email: otherActiveParticipant.email,
+            transcript: callDoc.agent?.transcript || '',
+            translation: callDoc.agent?.translation || '',
+            detectedLanguage: callDoc.agent?.detectedLanguage || 'unknown',
+          },
+        },
+        timelineEvent: {
+          type: 'warm_transfer_handover',
+          timestamp: new Date(),
+          actorUserId: userIdStr,
+          actorName: userName,
+          targetUserId: otherActiveParticipant.userId,
+          targetName: otherActiveParticipant.name,
+          summary: `${userName} left the call (Handover to ${otherActiveParticipant.name || 'Supervisor'})`,
+        },
+      }),
+    ]);
+
+    await this.emitCallParticipantsSnapshot(
+      callUuid,
+      {
+        event: 'participant_left',
+        userId: userIdStr,
+        name: userName,
+        role: currentUser.role,
+      },
+      updatedLive
+    );
+    broadcastToSupervisors('live_floor_update', { callUuid });
+    return { success: true };
+  }
+
+  @Post('/supervisor/join-call')
+  @Authorized(['supervisor', 'admin'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Dial Supervisor SIP into an active MPC call (1-click barge-in)' })
+  async prepareSupervisorJoin(
+    @Body() body: { callUuid: string },
+    @CurrentUser() currentUser: IUser,
+    @Req() req: Request
+  ): Promise<any> {
+    if (!body?.callUuid) {
+      throw new BadRequestError('callUuid is required');
+    }
+    const callDoc = await this.callDetailsRepository.getByCallUuid(body.callUuid);
+    if (!callDoc) {
+      throw new BadRequestError(`Call ${body.callUuid} not found`);
+    }
+    if (callDoc.status !== 'connected' && callDoc.status !== 'in-progress' && callDoc.status !== 'held') {
+      throw new BadRequestError('Can only join an active connected call');
+    }
+    if (!currentUser.isCallAgentActive || !currentUser.agent || currentUser.agent === 'not_available') {
+      throw new BadRequestError('Please toggle Online before joining a live call');
+    }
+
+    const supId = currentUser._id!.toString();
+    if (callDoc.participants?.some((p) => p.userId === supId && p.status === 'joined')) {
+      throw new BadRequestError('You are already connected to this call');
+    }
+    if (currentUser.isBusy && currentUser.currentCallUuid !== body.callUuid) {
+      throw new BadRequestError('You are already busy on another active call');
+    }
+
+    const farmerPhone = callDoc.direction === 'outbound' ? callDoc.to : callDoc.from;
+    if (!currentUser.isBusy) {
+      const claimed = await this.userRepository.findAndMarkSpecificAgentBusy(
+        supId,
+        body.callUuid,
+        farmerPhone
+      );
+      if (!claimed) {
+        throw new BadRequestError('Could not reserve your softphone for joining');
+      }
+    }
+
+    const supName = this.formatUserName(currentUser);
+    const mpcName = callDoc.mpcName || `mpc_${body.callUuid}`;
+
+    try {
+      const { effectiveCallerId, mpcEventsUrl, mpcParticipantStatusUrl } = this.resolveCallbackUrls(req);
+      const [supSip, updatedLive] = await Promise.all([
+        this.resolveSipEndpoint(currentUser),
+        this.callDetailsRepository.applyAtomicCallUpdate(body.callUuid, {
+          upsertParticipant: {
+            userId: supId,
+            name: supName,
+            email: currentUser.email,
+            role: 'supervisor',
+            joinType: 'barge_in',
+            status: 'ringing',
+          },
+          setFields: {
+            pendingAction: {
+              type: 'barge_in',
+              targetUserId: supId,
+              targetName: supName,
+              targetRole: 'supervisor',
+              initiatedByUserId: supId,
+              initiatedByName: supName,
+              initiatedAt: new Date(),
+            },
+          },
+        }),
+      ]);
+
+      this.plivoService.addCallParticipant(body.callUuid, supId);
+
+      await (this.client.multiPartyCalls as any).addParticipant('supervisor', {
+        friendlyName: mpcName,
+        from: (farmerPhone && !String(farmerPhone).startsWith('sip:')) ? farmerPhone : effectiveCallerId,
+        to: supSip,
+        ringTimeout: 30,
+        coachMode: 'false',
+        sipHeaders: `parentCallUuid=${body.callUuid},escalationMode=barge_in`,
+        callStatusCallbackUrl: `${mpcParticipantStatusUrl}?parentCallUuid=${encodeURIComponent(body.callUuid)}&participantRole=supervisor&targetUserId=${encodeURIComponent(supId)}&actionType=barge_in`,
+        callStatusCallbackMethod: 'POST',
+        statusCallbackUrl: mpcEventsUrl,
+        statusCallbackMethod: 'POST',
+        statusCallbackEvents: 'mpc-state-changes,participant-state-changes,add-participant-api-events',
+        startMpcOnEnter: 'false',
+        endMpcOnExit: 'false',
+        enterSound: 'none',
+        exitSound: 'none',
+      });
+
+      await this.emitCallParticipantsSnapshot(
+        body.callUuid,
+        {
+          event: 'participant_ringing',
+          userId: supId,
+          name: supName,
+          role: 'supervisor',
+          mode: 'barge_in',
+        },
+        updatedLive
+      );
+      broadcastToSupervisors('live_floor_update', { callUuid: body.callUuid });
+      return { success: true, callUuid: body.callUuid, mpcName };
+    } catch (err: any) {
+      const [, failedLive] = await Promise.all([
+        this.userRepository.markAgentAsAvailableIfOnCall(supId, body.callUuid, false),
+        this.callDetailsRepository
+          .applyAtomicCallUpdate(body.callUuid, {
+            markFailedMatch: { match: { userId: supId }, failureReason: 'dial_error' },
+            setFields: { pendingAction: null },
+          })
+          .catch(() => null),
+      ]);
+      await this.emitCallParticipantsSnapshot(
+        body.callUuid,
+        {
+          event: 'participant_failed',
+          userId: supId,
+          name: supName,
+          role: 'supervisor',
+          reason: 'dial_error',
+        },
+        failedLive
+      );
+      throw new InternalServerError(this.formatPlivoError(err, 'Failed to connect supervisor to call'));
+    }
+  }
+
+  @Post('/supervisor/divert-call')
+  @Authorized(['supervisor', 'admin'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Manually divert a ringing or active call to an idle agent or supervisor' })
+  async divertCall(
+    @Body() body: { callUuid: string; targetUserId: string },
+    @CurrentUser() currentUser: IUser,
+    @Req() req: Request
+  ): Promise<any> {
+    if (!body?.callUuid || !body?.targetUserId) {
+      throw new BadRequestError('callUuid and targetUserId are required');
+    }
+
+    const callDoc = await this.callDetailsRepository.getByCallUuid(body.callUuid);
+    if (!callDoc) {
+      throw new BadRequestError(`Call ${body.callUuid} not found`);
+    }
+    if (!['ringing', 'connected', 'in-progress', 'held'].includes(String(callDoc.status || '').toLowerCase())) {
+      throw new BadRequestError('Only ringing or active calls can be diverted');
+    }
+
+    const currentOwnerId =
+      callDoc.currentAgent?.userid?.toString() || callDoc.agent?.userid?.toString();
+    if (currentOwnerId === body.targetUserId) {
+      throw new BadRequestError('Target agent is already handling this call');
+    }
+
+    const farmerPhone = callDoc.direction === 'outbound' ? callDoc.to : callDoc.from;
+    const targetUser = await this.userRepository.findAndMarkSpecificAgentBusy(
+      body.targetUserId,
+      body.callUuid,
+      farmerPhone
+    );
+    if (!targetUser) {
+      throw new BadRequestError('Target agent is not online and idle');
+    }
+
+    const targetIdStr = targetUser._id!.toString();
+    const targetName = this.formatUserName(targetUser);
+    const supName = this.formatUserName(currentUser);
+    const prevOwnerName = callDoc.currentAgent?.username || callDoc.agent?.username || 'Agent';
+    const prevParticipant = callDoc.participants?.find((p) => p.userId === currentOwnerId && p.status !== 'left');
+    const mpcName = callDoc.mpcName || `mpc_${body.callUuid}`;
+
+    try {
+      const { effectiveCallerId, mpcEventsUrl, mpcParticipantStatusUrl } = this.resolveCallbackUrls(req);
+      const targetRole = targetUser.role === 'supervisor' ? 'supervisor' : 'call_agent';
+
+      const [targetSip, updatedLive] = await Promise.all([
+        this.resolveSipEndpoint(targetUser),
+        this.callDetailsRepository.applyAtomicCallUpdate(body.callUuid, {
+          upsertParticipant: {
+            userId: targetIdStr,
+            name: targetName,
+            email: targetUser.email,
+            role: targetRole,
+            joinType: 'diverted',
+            status: 'ringing',
+          },
+          setFields: {
+            pendingAction: {
+              type: 'divert',
+              targetUserId: targetIdStr,
+              targetName,
+              targetRole,
+              fromUserId: currentOwnerId,
+              fromName: prevOwnerName,
+              fromParticipantUuid: prevParticipant?.participantUuid,
+              fromLegCallUuid: prevParticipant?.legCallUuid,
+              initiatedByUserId: currentUser._id!.toString(),
+              initiatedByName: supName,
+              initiatedAt: new Date(),
+            },
+          },
+        }),
+      ]);
+
+      this.plivoService.addCallParticipant(body.callUuid, targetIdStr);
+
+      await (this.client.multiPartyCalls as any).addParticipant(
+        targetRole === 'supervisor' ? 'supervisor' : 'agent',
+        {
+          friendlyName: mpcName,
+          from: effectiveCallerId,
+          to: targetSip,
+          ringTimeout: 45,
+          coachMode: 'false',
+          sipHeaders: `parentCallUuid=${body.callUuid},divertFrom=${currentOwnerId || ''}`,
+          callStatusCallbackUrl: `${mpcParticipantStatusUrl}?parentCallUuid=${encodeURIComponent(body.callUuid)}&participantRole=${targetRole === 'supervisor' ? 'supervisor' : 'agent'}&targetUserId=${encodeURIComponent(targetIdStr)}&actionType=divert`,
+          callStatusCallbackMethod: 'POST',
+          statusCallbackUrl: mpcEventsUrl,
+          statusCallbackMethod: 'POST',
+          statusCallbackEvents: 'mpc-state-changes,participant-state-changes,add-participant-api-events',
+          startMpcOnEnter: 'false',
+          endMpcOnExit: 'false',
+          enterSound: 'none',
+          exitSound: 'none',
+        }
+      );
+
+      await this.emitCallParticipantsSnapshot(
+        body.callUuid,
+        {
+          event: 'participant_ringing',
+          userId: targetIdStr,
+          name: targetName,
+          role: targetRole,
+          mode: 'divert',
+        },
+        updatedLive
+      );
+      broadcastToSupervisors('live_floor_update', { callUuid: body.callUuid });
+      return { success: true, callUuid: body.callUuid, targetName };
+    } catch (err: any) {
+      const targetRole = targetUser.role === 'supervisor' ? 'supervisor' : 'call_agent';
+      const [, failedLive] = await Promise.all([
+        this.userRepository.markAgentAsAvailableIfOnCall(targetIdStr, body.callUuid, false),
+        this.callDetailsRepository
+          .applyAtomicCallUpdate(body.callUuid, {
+            markFailedMatch: { match: { userId: targetIdStr }, failureReason: 'dial_error' },
+            setFields: { pendingAction: null },
+          })
+          .catch(() => null),
+      ]);
+      await this.emitCallParticipantsSnapshot(
+        body.callUuid,
+        {
+          event: 'participant_failed',
+          userId: targetIdStr,
+          name: targetName,
+          role: targetRole,
+          reason: 'dial_error',
+        },
+        failedLive
+      );
+      throw new InternalServerError(err?.message || 'Failed to divert call');
+    }
+  }
+
+  @Get('/calls/:callUuid/live-status')
+  @Authorized(['call_agent', 'supervisor', 'admin'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Get live participant & escalation status snapshot for a call' })
+  async getCallLiveStatus(
+    @Param('callUuid') callUuid: string,
+    @CurrentUser() currentUser: IUser
+  ): Promise<any> {
+    const live = await this.callDetailsRepository.getLiveStatusByCallUuid(callUuid);
+    if (!live) {
+      throw new BadRequestError(`Call ${callUuid} not found`);
+    }
+
+    const callerIdStr = currentUser._id!.toString();
+    const isAuthorizedParticipant =
+      currentUser.role === 'admin' ||
+      currentUser.role === 'supervisor' ||
+      live.agent?.userid?.toString() === callerIdStr ||
+      live.currentAgent?.userid?.toString() === callerIdStr ||
+      live.participants?.some((p) => p.userId === callerIdStr);
+
+    if (!isAuthorizedParticipant) {
+      throw new ForbiddenError('Not authorized to view status for this call');
+    }
+
+    return {
+      callUuid,
+      status: live.status,
+      participants: live.participants || [],
+      pendingAction: live.pendingAction || null,
+      currentAgent: live.currentAgent || null,
+    };
+  }
+
+  @Post('/calls/:callUuid/hangup')
+  @Authorized(['call_agent', 'supervisor', 'admin'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Hang up active call respecting 2-party and 3-way rules' })
+  async hangupCallEndpoint(
+    @Param('callUuid') callUuid: string,
+    @CurrentUser() currentUser: IUser
+  ): Promise<any> {
+    const callerIdStr = currentUser._id!.toString();
+    const callerName = this.formatUserName(currentUser);
+    const callDoc = await this.callDetailsRepository.getByCallUuid(callUuid);
+
+    if (!callDoc) {
+      await this.userRepository.markAgentAsAvailableIfOnCall(callerIdStr, callUuid, true).catch(() => { });
+      return { success: true, terminatedAll: true };
+    }
+
+    const statusLower = String(callDoc.status || '').toLowerCase();
+    const terminalStatuses = ['completed', 'canceled', 'failed', 'no-answer', 'busy', 'rejected'];
+    if (terminalStatuses.includes(statusLower)) {
+      await this.userRepository.markAgentAsAvailableIfOnCall(callerIdStr, callUuid, true).catch(() => { });
+      this.plivoService.emitCallEvent(
+        callUuid,
+        { type: 'mpc_call_ended', callId: callUuid, callUuid, reason: 'already_ended' },
+        this.collectParticipantUserIds(callDoc)
+      );
+      return { success: true, terminatedAll: true, alreadyEnded: true };
+    }
+
+    const otherJoinedStaff = (callDoc.participants || []).filter(
+      (p) => p.userId !== callerIdStr && p.status === 'joined'
+    );
+
+    // 3-way call rule: Supervisor clicking End Call only disconnects Supervisor; Agent + Farmer stay connected
+    if (currentUser.role === 'supervisor' && otherJoinedStaff.length > 0) {
+      const mpcName = callDoc.mpcName || `mpc_${callUuid}`;
+      const selfParticipant = callDoc.participants?.find((p) => p.userId === callerIdStr && p.status !== 'left');
+
+      const updateFields: Partial<CallDetails> = {};
+      if (callDoc.currentAgent?.userid?.toString() === callerIdStr) {
+        const nextOwner = otherJoinedStaff[0];
+        updateFields.currentAgent = {
+          userid: ObjectId.isValid(nextOwner.userId) ? new ObjectId(nextOwner.userId) : undefined,
+          username: nextOwner.name,
+          email: nextOwner.email,
+          transcript: callDoc.agent?.transcript || '',
+          translation: callDoc.agent?.translation || '',
+          detectedLanguage: callDoc.agent?.detectedLanguage || 'unknown',
+        };
+      }
+
+      this.plivoService.removeCallParticipant(callUuid, callerIdStr);
+      const [, , updatedLive] = await Promise.all([
+        this.resolveAndKickMpcParticipant(
+          callDoc,
+          {
+            userId: callerIdStr,
+            participantUuid: selfParticipant?.participantUuid,
+            legCallUuid: selfParticipant?.legCallUuid,
+          },
+          mpcName
+        ),
+        this.userRepository.markAgentAsAvailableIfOnCall(callerIdStr, callUuid, true),
+        this.callDetailsRepository.applyAtomicCallUpdate(callUuid, {
+          markLeftMatch: { userId: callerIdStr },
+          ...(Object.keys(updateFields).length > 0 ? { setFields: updateFields } : {}),
+          timelineEvent: {
+            type: 'participant_left',
+            timestamp: new Date(),
+            actorUserId: callerIdStr,
+            actorName: callerName,
+            summary: `${callerName} left the call`,
+          },
+        }),
+      ]);
+
+      await this.emitCallParticipantsSnapshot(
+        callUuid,
+        {
+          event: 'participant_left',
+          userId: callerIdStr,
+          name: callerName,
+          role: currentUser.role,
+        },
+        updatedLive
+      );
+      broadcastToSupervisors('live_floor_update', { callUuid });
+      return { success: true, terminatedAll: false };
+    }
+
+    // 2-party call OR Agent clicking End Call: terminate entire MPC call for all participants
+    const wasConnected = ['connected', 'in-progress', 'held'].includes(statusLower);
+    await this.stopMpcAndCleanup(callUuid, callDoc, {
+      reason: 'hangup_by_user',
+      terminalStatus: wasConnected ? 'completed' : 'canceled',
+    });
+    return { success: true, terminatedAll: true };
+  }
+
+  @Post('/calls/:callUuid/route-agent')
+  @Authorized(['supervisor', 'admin'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Supervisor routes an active call to an online idle call agent (Forward or 3-Way)' })
+  async routeCallToAgent(
+    @Param('callUuid') callUuid: string,
+    @Body() body: { agentUserId?: string; mode?: 'three_way' | 'forward' },
+    @CurrentUser() currentUser: IUser,
+    @Req() req: Request
+  ): Promise<any> {
+    const mode: 'three_way' | 'forward' = body?.mode === 'three_way' ? 'three_way' : 'forward';
+    const callDoc = await this.callDetailsRepository.getByCallUuid(callUuid);
+    if (!callDoc) {
+      throw new BadRequestError(`Call ${callUuid} not found`);
+    }
+    if (!['ringing', 'connected', 'in-progress', 'held'].includes(String(callDoc.status || '').toLowerCase())) {
+      throw new BadRequestError('Only ringing or active calls can be routed to an agent');
+    }
+
+    const callerIdStr = currentUser._id!.toString();
+    const farmerPhone = callDoc.direction === 'outbound' ? callDoc.to : callDoc.from;
+
+    let chosenAgent: IUser | null = null;
+    if (body?.agentUserId) {
+      const claimed = await this.userRepository.findAndMarkSpecificAgentBusy(
+        body.agentUserId,
+        callUuid,
+        farmerPhone
+      );
+      if (!claimed || claimed.role !== 'call_agent') {
+        if (claimed && claimed.role !== 'call_agent') {
+          await this.userRepository.markAgentAsAvailableIfOnCall(claimed._id!.toString(), callUuid, false);
+        }
+        throw new BadRequestError('Selected call agent is not currently online and available');
+      }
+      chosenAgent = claimed;
+    } else {
+      const allVoice = await this.userRepository.findCallAgentsAndSupervisors();
+      const freeAgents = allVoice.filter(
+        (u: IUser) =>
+          u.role === 'call_agent' &&
+          u._id?.toString() !== callerIdStr &&
+          Boolean(u.isCallAgentActive) &&
+          !u.isBusy &&
+          u.agent &&
+          u.agent !== 'not_available'
+      );
+      for (const candidate of freeAgents) {
+        const claimed = await this.userRepository.findAndMarkSpecificAgentBusy(
+          candidate._id!.toString(),
+          callUuid,
+          farmerPhone
+        );
+        if (claimed) {
+          chosenAgent = claimed;
+          break;
+        }
+      }
+      if (!chosenAgent) {
+        throw new BadRequestError('No call agent is currently online and free');
+      }
+    }
+
+    const targetIdStr = chosenAgent._id!.toString();
+    const targetName = this.formatUserName(chosenAgent);
+    const callerName = this.formatUserName(currentUser);
+    const currentOwnerId = callDoc.currentAgent?.userid?.toString() || callDoc.agent?.userid?.toString();
+    const activeFromParticipant =
+      callDoc.participants?.find((p) => p.userId === callerIdStr && p.status !== 'left') ||
+      callDoc.participants?.find((p) => p.userId === currentOwnerId && p.status !== 'left');
+    const fromUserId = activeFromParticipant?.userId || currentOwnerId || callerIdStr;
+    const fromName = activeFromParticipant?.name || callerName;
+    const mpcName = callDoc.mpcName || `mpc_${callUuid}`;
+
+    try {
+      const { effectiveCallerId, mpcEventsUrl, mpcParticipantStatusUrl } = this.resolveCallbackUrls(req);
+      const now = new Date();
+
+      const [targetSip, updatedLive] = await Promise.all([
+        this.resolveSipEndpoint(chosenAgent),
+        this.callDetailsRepository.applyAtomicCallUpdate(callUuid, {
+          upsertParticipant: {
+            userId: targetIdStr,
+            name: targetName,
+            email: chosenAgent.email,
+            role: 'call_agent',
+            joinType: mode === 'forward' ? 'diverted' : 'agent_added',
+            status: 'ringing',
+          },
+          setFields: {
+            pendingAction: {
+              type: mode === 'forward' ? 'divert' : 'add_agent',
+              targetUserId: targetIdStr,
+              targetName,
+              targetRole: 'call_agent',
+              fromUserId,
+              fromName,
+              fromParticipantUuid: activeFromParticipant?.participantUuid,
+              fromLegCallUuid: activeFromParticipant?.legCallUuid,
+              initiatedByUserId: callerIdStr,
+              initiatedByName: callerName,
+              initiatedAt: now,
+            },
+          },
+          timelineEvent: {
+            type: 'agent_added',
+            timestamp: now,
+            actorUserId: callerIdStr,
+            actorName: callerName,
+            targetUserId: targetIdStr,
+            targetName,
+            summary:
+              mode === 'forward'
+                ? `${callerName} initiated forward to Agent ${targetName}`
+                : `${callerName} added Agent ${targetName} (3-Way)`,
+          },
+        }),
+      ]);
+
+      this.plivoService.addCallParticipant(callUuid, targetIdStr);
+
+      await (this.client.multiPartyCalls as any).addParticipant('agent', {
+        friendlyName: mpcName,
+        from: effectiveCallerId,
+        to: targetSip,
+        ringTimeout: 45,
+        coachMode: 'false',
+        sipHeaders: `parentCallUuid=${callUuid},routeMode=${mode},divertFrom=${fromUserId}`,
+        callStatusCallbackUrl: `${mpcParticipantStatusUrl}?parentCallUuid=${encodeURIComponent(callUuid)}&participantRole=agent&targetUserId=${encodeURIComponent(targetIdStr)}&actionType=${mode === 'forward' ? 'divert' : 'add_agent'}`,
+        callStatusCallbackMethod: 'POST',
+        statusCallbackUrl: mpcEventsUrl,
+        statusCallbackMethod: 'POST',
+        statusCallbackEvents: 'mpc-state-changes,participant-state-changes,add-participant-api-events',
+        startMpcOnEnter: 'false',
+        endMpcOnExit: 'false',
+        enterSound: 'none',
+        exitSound: 'none',
+      });
+
+      await this.emitCallParticipantsSnapshot(
+        callUuid,
+        {
+          event: 'participant_ringing',
+          userId: targetIdStr,
+          name: targetName,
+          role: 'call_agent',
+          mode,
+        },
+        updatedLive
+      );
+      broadcastToSupervisors('live_floor_update', { callUuid });
+      return { success: true, callUuid, targetName, mode };
+    } catch (err: any) {
+      const [, failedLive] = await Promise.all([
+        this.userRepository.markAgentAsAvailableIfOnCall(targetIdStr, callUuid, false),
+        this.callDetailsRepository
+          .applyAtomicCallUpdate(callUuid, {
+            markFailedMatch: { match: { userId: targetIdStr }, failureReason: 'dial_error' },
+            setFields: { pendingAction: null },
+          })
+          .catch(() => null),
+      ]);
+      await this.emitCallParticipantsSnapshot(
+        callUuid,
+        {
+          event: 'participant_failed',
+          userId: targetIdStr,
+          name: targetName,
+          role: 'call_agent',
+          reason: 'dial_error',
+        },
+        failedLive
+      );
+      throw new InternalServerError(err?.message || 'Failed to route call to agent');
+    }
+  }
+
+  @Get('/supervisor/live-stream')
+  @Authorized(['supervisor', 'admin'])
+  @OpenAPI({ summary: 'Real-time SSE stream for Supervisor Live Team Monitor updates' })
+  async subscribeSupervisorLiveStream(
+    @Req() req: Request,
+    @Res() res: Response,
+    @CurrentUser() currentUser: IUser
+  ): Promise<any> {
+    const userId = currentUser?._id?.toString();
+    if (!userId) {
+      return res.status(401).send('Unauthorized');
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+
+    const unregister = registerSupervisorSse(userId, res);
+    res.write(`data: ${JSON.stringify({ type: 'connected', timestamp: new Date().toISOString() })}\n\n`);
+
+    const pingInterval = setInterval(() => {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        clearInterval(pingInterval);
+      }
+    }, 25000);
+
+    req.on('close', () => {
+      clearInterval(pingInterval);
+      unregister();
+    });
+
+    return res;
+  }
+
+  @Get('/supervisor/live-floor')
+  @Authorized(['supervisor', 'admin'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Get real-time agent occupancy, idle timers, breaks, and active calls' })
+  async getSupervisorLiveFloor() {
+    return await this.supervisorAnalyticsService.getLiveFloor();
+  }
+
+  @Get('/supervisor/team-analytics')
+  @Authorized(['supervisor', 'admin'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Get team performance scorecard, hourly trends, and outcomes' })
+  async getSupervisorTeamAnalytics(
+    @QueryParam('startDate') startDate?: string,
+    @QueryParam('endDate') endDate?: string
+  ) {
+    const start = startDate ? new Date(startDate) : undefined;
+    const end = endDate ? new Date(endDate) : undefined;
+    if (start && isNaN(start.getTime())) throw new BadRequestError('Invalid startDate format');
+    if (end && isNaN(end.getTime())) throw new BadRequestError('Invalid endDate format');
+    return await this.supervisorAnalyticsService.getTeamAnalytics({ startDate: start, endDate: end });
+  }
+
+  @Get('/supervisor/agent-analytics/:agentId')
+  @Authorized(['supervisor', 'admin'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Get detailed daily/weekly/monthly analytics for a specific agent' })
+  async getSupervisorAgentAnalytics(
+    @Param('agentId') agentId: string,
+    @QueryParam('startDate') startDate?: string,
+    @QueryParam('endDate') endDate?: string
+  ) {
+    const start = startDate ? new Date(startDate) : undefined;
+    const end = endDate ? new Date(endDate) : undefined;
+    if (start && isNaN(start.getTime())) throw new BadRequestError('Invalid startDate format');
+    if (end && isNaN(end.getTime())) throw new BadRequestError('Invalid endDate format');
+    return await this.supervisorAnalyticsService.getAgentDetailedAnalytics(agentId, {
+      startDate: start,
+      endDate: end,
+    });
   }
 
   @Get('/history')
@@ -1300,7 +3451,9 @@ export class PlivoController {
     @QueryParam('endDate') endDate?: string,
     @QueryParam('status') status?: string,
     @QueryParam('direction') direction?: string,
-    @QueryParam('agentId') agentId?: string
+    @QueryParam('agentId') agentId?: string,
+    @QueryParam('escalatedOnly') escalatedOnly?: boolean,
+    @QueryParam('divertedOnly') divertedOnly?: boolean
   ): Promise<Array<{
     uuid: string;
     from: string;
@@ -1323,7 +3476,9 @@ export class PlivoController {
         endDate,
         status,
         direction,
-        agentId
+        agentId,
+        escalatedOnly,
+        divertedOnly,
       });
 
       const myPlivoNumber = appConfig.plivo.plivo_number || '+918031150392';
@@ -1376,7 +3531,14 @@ export class PlivoController {
             recording: call.recording,
             recordings: call.recordings || (call.recording ? [call.recording] : []),
             queries: call.queries,
-            QA_pairs: call.QA_pairs
+            QA_pairs: call.QA_pairs,
+            currentAgent: call.currentAgent,
+            participants: call.participants || [],
+            timelineEvents: call.timelineEvents || [],
+            wasEscalated: Boolean(call.wasEscalated),
+            wasDiverted: Boolean(call.wasDiverted),
+            supervisorJoined: Boolean(call.supervisorJoined),
+            escalationType: call.escalationType,
           }
         });
       }
@@ -1444,8 +3606,8 @@ export class PlivoController {
     @QueryParam('endDate') endDate?: string
   ): Promise<AgentAnalytics> {
     try {
-      if (user.role !== 'call_agent') {
-        throw new BadRequestError('Only call agents can access their analytics');
+      if (!isVoiceHandlerRole(user.role)) {
+        throw new BadRequestError('Only call agents and supervisors can access their analytics');
       }
 
       let start: Date | undefined;
@@ -1548,8 +3710,8 @@ export class PlivoController {
     @CurrentUser() user?: IUser
   ): Promise<any> {
     try {
-      if (user?.role !== 'admin' && user?.role !== 'moderator') {
-        throw new BadRequestError('Only admins/moderators can access ACC queries');
+      if (user?.role !== 'admin' && user?.role !== 'supervisor') {
+        throw new BadRequestError('Only admins/moderators/supervisors can access ACC queries');
       }
 
       let start: Date | undefined;
@@ -1666,8 +3828,8 @@ export class PlivoController {
     @CurrentUser() user?: IUser
   ): Promise<any> {
     try {
-      if (user?.role !== 'admin' && user?.role !== 'moderator') {
-        throw new BadRequestError('Only admins/moderators can access ACC queries download');
+      if (user?.role !== 'admin' && user?.role !== 'supervisor') {
+        throw new BadRequestError('Only admins/moderators/supervisors can access ACC queries download');
       }
 
       let start: Date | undefined;
@@ -1806,7 +3968,7 @@ export class PlivoController {
     let agentNumber = latestUser?.agent || currentUser?.agent;
 
     if (!agentNumber || agentNumber === 'not_available') {
-      if (latestUser?.role === 'call_agent' || currentUser?.role === 'call_agent') {
+      if (isVoiceHandlerRole(latestUser?.role) || isVoiceHandlerRole(currentUser?.role)) {
         agentNumber = 'agent_1';
       } else {
         return {

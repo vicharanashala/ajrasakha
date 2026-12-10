@@ -91,6 +91,31 @@ export interface CallTranscriptMessage {
   timestamp?: string | Date;
 }
 
+export interface CallParticipantEntry {
+  userId: string;
+  name?: string;
+  email?: string;
+  role: 'call_agent' | 'supervisor';
+  joinType: 'initial' | 'agent_added' | 'barge_in' | 'diverted' | 'warm_transfer';
+  participantUuid?: string;
+  legCallUuid?: string;
+  status?: 'ringing' | 'joined' | 'left' | 'failed';
+  joinedAt?: string;
+  leftAt?: string;
+  durationSeconds?: number;
+}
+
+export interface CallTimelineEvent {
+  type: string;
+  timestamp: string;
+  actorUserId?: string;
+  actorName?: string;
+  targetUserId?: string;
+  targetName?: string;
+  summary: string;
+  metadata?: Record<string, any>;
+}
+
 export interface CallHistoryItem {
   uuid: string;
   from: string;
@@ -106,6 +131,13 @@ export interface CallHistoryItem {
   callDetails?: {
     caller?: { transcript: string; translation: string; detectedLanguage: string };
     agent?: { transcript: string; translation: string; detectedLanguage: string; userid?: string; username?: string; email?: string };
+    currentAgent?: { userid?: string; username?: string; email?: string };
+    participants?: CallParticipantEntry[];
+    timelineEvents?: CallTimelineEvent[];
+    wasEscalated?: boolean;
+    wasDiverted?: boolean;
+    supervisorJoined?: boolean;
+    escalationType?: string;
     conversations?: CallTranscriptMessage[];
     recording?: CallRecordingItem;
     recordings?: CallRecordingItem[];
@@ -180,6 +212,187 @@ export interface ACCAnalytics {
   domains: { domain: string; count: number; today: number; thisWeek: number; thisMonth: number }[];
   monthlyTrend: { month: string; count: number }[];
   dailyTrend: { date: string; count: number }[];
+}
+
+export interface LiveFloorAgentItem {
+  userId: string;
+  name: string;
+  email: string;
+  role: 'call_agent' | 'supervisor';
+  agentSlot: string;
+  isOnline: boolean;
+  isBusy: boolean;
+  status: 'in_call' | 'idle' | 'offline';
+  networkQuality: 'healthy' | 'weak';
+  networkRtt: number | null;
+  currentCallUuid: string | null;
+  currentCallPhoneNumber: string | null;
+  currentCallStatus: string | null;
+  currentCallDirection: string | null;
+  currentCallDurationSeconds: number;
+  supervisorJoined: boolean;
+  wasEscalated: boolean;
+  idleSeconds: number;
+  awaySeconds: number;
+  onlineSecondsToday: number;
+  breakSecondsToday: number;
+  breakCountToday: number;
+  firstOnlineAtToday: string | null;
+  callsReceivedToday: number;
+  callsAttendedToday: number;
+  dailyCallTarget: number;
+  targetAttainmentPct: number;
+  targetAchieved: boolean;
+  escalationsToday: number;
+}
+
+export interface LiveFloorActiveCall {
+  callUuid: string;
+  mpcName: string;
+  farmerNumber: string;
+  direction: string;
+  status: string;
+  durationSeconds: number;
+  startedAt: string;
+  currentOwnerUserId: string | null;
+  currentOwnerName: string;
+  supervisorJoined: boolean;
+  wasEscalated: boolean;
+  wasDiverted: boolean;
+  participants: CallParticipantEntry[];
+}
+
+export interface SupervisorLiveFloorResponse {
+  generatedAt: string;
+  summary: {
+    totalTeam: number;
+    onlineCount: number;
+    inCallCount: number;
+    idleCount: number;
+    offlineCount: number;
+    escalatedTodayCount: number;
+    teamCallsAttendedToday: number;
+    teamDailyTargetTotal: number;
+    teamTargetPct: number;
+  };
+  agents: LiveFloorAgentItem[];
+  activeCalls: LiveFloorActiveCall[];
+}
+
+export interface AgentScorecardItem {
+  userId: string;
+  name: string;
+  email: string;
+  role: 'call_agent' | 'supervisor';
+  isOnline: boolean;
+  isBusy: boolean;
+  dailyCallTarget: number;
+  callsReceived: number;
+  callsAttended: number;
+  completedCount: number;
+  noAnswerCount: number;
+  rejectedCount: number;
+  failedCount: number;
+  canceledCount: number;
+  completionRatePct: number;
+  avgDurationSeconds: number;
+  onlineSeconds: number;
+  breakSeconds: number;
+  breakCount: number;
+  currentIdleSeconds: number;
+  activeDaysCount: number;
+  daysTargetMetCount: number;
+  periodTargetCalls: number;
+  targetAttainmentPct: number;
+  escalationsSent: number;
+  supervisorJoins: number;
+  divertsIn: number;
+  divertsOut: number;
+  anaraPending: number;
+  anaraApproved: number;
+}
+
+export interface SupervisorTeamAnalyticsResponse {
+  startDate: string;
+  endDate: string;
+  summary: {
+    totalCallsReceived: number;
+    totalCallsAttended: number;
+    avgDurationSeconds: number;
+    completionRatePct: number;
+    totalEscalations: number;
+    escalationRatePct: number;
+    totalDiverts: number;
+    targetMetAgentsCount: number;
+    totalAgents: number;
+  };
+  callsByStatus: { status: string; count: number }[];
+  hourlyVolume: { hour: number; label: string; count: number }[];
+  dailyTrend: { date: string; received: number; attended: number; escalated: number }[];
+  agents: AgentScorecardItem[];
+}
+
+export interface SupervisorAgentDetailedAnalyticsResponse {
+  agent: {
+    userId: string;
+    name: string;
+    email: string;
+    role: 'call_agent' | 'supervisor';
+    isOnline: boolean;
+    isBusy: boolean;
+    dailyCallTarget: number;
+  };
+  summary: {
+    callsReceived: number;
+    callsAttended: number;
+    completionRatePct: number;
+    avgDurationSeconds: number;
+    dailyCallTarget: number;
+    activeDaysCount: number;
+    daysTargetMetCount: number;
+    periodTargetCalls: number;
+    targetAttainmentPct: number;
+    onlineSeconds: number;
+    breakSeconds: number;
+    breakCount: number;
+    escalationsCount: number;
+    supervisorJoins?: number;
+    divertsIn: number;
+    divertsOut: number;
+  };
+  dailyBreakdown: Array<{
+    dateKey: string;
+    received: number;
+    attended: number;
+    target: number;
+    metTarget: boolean;
+    onlineSeconds: number;
+    breakSeconds: number;
+    breakCount: number;
+    escalatedCount: number;
+  }>;
+  activityTimeline: Array<{
+    dateKey: string;
+    event: string;
+    timestamp: string;
+    reason?: string;
+    durationUntilNextSeconds?: number;
+  }>;
+  callsByStatus: { status: string; count: number }[];
+  domains: { domain: string; count: number }[];
+  recentCalls: Array<{
+    callUuid: string;
+    from: string;
+    to: string;
+    direction: string;
+    status: string;
+    duration: number;
+    createdAt: string;
+    wasEscalated: boolean;
+    wasDiverted: boolean;
+    supervisorJoined: boolean;
+    timelineEvents: CallTimelineEvent[];
+  }>;
 }
 
 export interface PlivoAgentCredential {
@@ -343,6 +556,8 @@ export class PlivoService {
     status?: string;
     direction?: string;
     agentId?: string;
+    escalatedOnly?: boolean;
+    divertedOnly?: boolean;
   }): Promise<CallHistoryItem[]> {
     const queryParams = new URLSearchParams();
 
@@ -353,6 +568,8 @@ export class PlivoService {
     if (params.status) queryParams.append('status', params.status);
     if (params.direction) queryParams.append('direction', params.direction);
     if (params.agentId) queryParams.append('agentId', params.agentId);
+    if (params.escalatedOnly) queryParams.append('escalatedOnly', 'true');
+    if (params.divertedOnly) queryParams.append('divertedOnly', 'true');
 
     const url = `${this._baseUrl}/history${queryParams.toString() ? `?${queryParams.toString()}` : ''}`;
     const response = await apiFetch<CallHistoryItem[]>(url);
@@ -698,6 +915,140 @@ export class PlivoService {
 
   async getAgentCredentials(): Promise<{ username: string; password: string; streamUrl: string } | null> {
     return apiFetch<{ username: string; password: string; streamUrl: string }>(`${this._baseUrl}/agent-credentials`);
+  }
+
+  async addSupervisorToCall(
+    callUuid: string,
+    payload: { supervisorUserId?: string; mode?: 'three_way' | 'forward' }
+  ): Promise<{ success: boolean; callUuid: string; supervisorName: string; mode: string }> {
+    const res = await apiFetch<{ success: boolean; callUuid: string; supervisorName: string; mode: string }>(
+      `${this._baseUrl}/calls/${encodeURIComponent(callUuid)}/add-supervisor`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!res) throw new Error('Failed to add supervisor');
+    return res;
+  }
+
+  async leaveCallHandover(callUuid: string): Promise<{ success: boolean }> {
+    const res = await apiFetch<{ success: boolean }>(
+      `${this._baseUrl}/calls/${encodeURIComponent(callUuid)}/leave-call`,
+      { method: 'POST' }
+    );
+    if (!res) throw new Error('Failed to leave call');
+    return res;
+  }
+
+  async prepareSupervisorJoin(callUuid: string): Promise<{ success: boolean; callUuid: string; mpcName: string }> {
+    const res = await apiFetch<{ success: boolean; callUuid: string; mpcName: string }>(
+      `${this._baseUrl}/supervisor/join-call`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ callUuid }),
+      }
+    );
+    if (!res) throw new Error('Failed to prepare supervisor join');
+    return res;
+  }
+
+  async divertCall(callUuid: string, targetUserId: string): Promise<{ success: boolean; callUuid: string; targetName: string }> {
+    const res = await apiFetch<{ success: boolean; callUuid: string; targetName: string }>(
+      `${this._baseUrl}/supervisor/divert-call`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ callUuid, targetUserId }),
+      }
+    );
+    if (!res) throw new Error('Failed to divert call');
+    return res;
+  }
+
+  async hangupCallServer(callUuid: string): Promise<{ success: boolean; terminatedAll: boolean; alreadyEnded?: boolean }> {
+    const res = await apiFetch<{ success: boolean; terminatedAll: boolean; alreadyEnded?: boolean }>(
+      `${this._baseUrl}/calls/${encodeURIComponent(callUuid)}/hangup`,
+      { method: 'POST' }
+    );
+    if (!res) throw new Error('Failed to hang up call on server');
+    return res;
+  }
+
+  async getCallLiveStatus(callUuid: string): Promise<{
+    callUuid: string;
+    status: string;
+    participants: Array<{
+      userId: string;
+      name?: string;
+      email?: string;
+      role: 'call_agent' | 'supervisor';
+      joinType: string;
+      legCallUuid?: string;
+      participantUuid?: string;
+      joinedAt?: string;
+      leftAt?: string;
+      status: 'ringing' | 'joined' | 'left' | 'failed';
+      failureReason?: string;
+    }>;
+    pendingAction?: {
+      type: 'forward' | 'divert' | 'add_supervisor' | 'barge_in' | 'add_agent';
+      targetUserId: string;
+      targetName?: string;
+      targetRole: 'call_agent' | 'supervisor';
+      fromUserId?: string;
+      fromName?: string;
+      initiatedByUserId?: string;
+      initiatedByName?: string;
+    } | null;
+    currentAgent?: any;
+  } | null> {
+    return apiFetch(`${this._baseUrl}/calls/${encodeURIComponent(callUuid)}/live-status`);
+  }
+
+  async routeCallToAgent(
+    callUuid: string,
+    payload: { agentUserId?: string; mode?: 'three_way' | 'forward' }
+  ): Promise<{ success: boolean; callUuid: string; targetName: string; mode: 'three_way' | 'forward' }> {
+    const res = await apiFetch<{ success: boolean; callUuid: string; targetName: string; mode: 'three_way' | 'forward' }>(
+      `${this._baseUrl}/calls/${encodeURIComponent(callUuid)}/route-agent`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!res) throw new Error('Failed to route call to agent');
+    return res;
+  }
+
+  async getSupervisorLiveFloor(): Promise<SupervisorLiveFloorResponse> {
+    const res = await apiFetch<SupervisorLiveFloorResponse>(`${this._baseUrl}/supervisor/live-floor`);
+    if (!res) throw new Error('Failed to load live floor');
+    return res;
+  }
+
+  async getSupervisorTeamAnalytics(params?: { startDate?: string; endDate?: string }): Promise<SupervisorTeamAnalyticsResponse> {
+    const query = new URLSearchParams();
+    if (params?.startDate) query.append('startDate', params.startDate);
+    if (params?.endDate) query.append('endDate', params.endDate);
+    const qs = query.toString();
+    const res = await apiFetch<SupervisorTeamAnalyticsResponse>(`${this._baseUrl}/supervisor/team-analytics${qs ? `?${qs}` : ''}`);
+    if (!res) throw new Error('Failed to load team analytics');
+    return res;
+  }
+
+  async getSupervisorAgentAnalytics(
+    agentId: string,
+    params?: { startDate?: string; endDate?: string }
+  ): Promise<SupervisorAgentDetailedAnalyticsResponse> {
+    const query = new URLSearchParams();
+    if (params?.startDate) query.append('startDate', params.startDate);
+    if (params?.endDate) query.append('endDate', params.endDate);
+    const qs = query.toString();
+    const res = await apiFetch<SupervisorAgentDetailedAnalyticsResponse>(
+      `${this._baseUrl}/supervisor/agent-analytics/${encodeURIComponent(agentId)}${qs ? `?${qs}` : ''}`
+    );
+    if (!res) throw new Error('Failed to load agent analytics');
+    return res;
   }
 }
 
