@@ -62,7 +62,7 @@ interface QueryCategoryQuestionsModalProps {
   closedWithInTwohours?: boolean;
   notificationType?: string;
   period?: string;
-  source?: "both" | "annam" | "whatsapp";
+  source?: string;
   // source? : string;
   userType?: string;
   isQueryCategory?: boolean;
