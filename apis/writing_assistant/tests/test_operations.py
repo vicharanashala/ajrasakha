@@ -87,7 +87,7 @@ def test_polish_draft_rejects_an_over_length_rewrite(monkeypatch):
 
 
 def test_polish_draft_changes_is_empty_when_the_rewrite_needed_no_fix(monkeypatch):
-    # Gemini returns a section byte-for-byte unchanged when it has no
+    # MiniMax returns a section byte-for-byte unchanged when it has no
     # genuine grammar/spelling/clarity issue - changes must stay an
     # empty list here, not fabricate a before/after pair for identical
     # text.

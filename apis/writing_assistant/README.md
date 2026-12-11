@@ -164,7 +164,7 @@ earlier step's, only when both positions were confidently located.
 ### `GET /health`
 
 Always `200` - this service has no external data dependency to load at
-startup; the Gemini and chemical-DB dependencies it calls per-request
+startup; the MiniMax and chemical-DB dependencies it calls per-request
 already fail closed on their own, per request.
 
 ```json
@@ -180,18 +180,30 @@ already fail closed on their own, per request.
   and the meaning-preservation second opinion checks every changed
   section in one batched call (not one per section). Falls back to the
   slower per-section polish path only if the whole-document rewrite call
-  fails outright or returns a mismatched section count. Structured
-  output (`responseSchema`) is used for every JSON-returning call, which
-  live-confirmed eliminates the markdown-fence-wrapping failure mode
-  entirely for those calls. The timeout budgets and concurrency cap below
-  were originally carried over unchanged from the self-hosted MiniMax
-  model this service used before; `_HEDGE_DELAY_SECONDS` has since been
-  re-tuned (to 18s) for the new, heavier-per-call shape, but the timeout/
-  concurrency-cap *values* themselves are still MiniMax-derived starting
-  points, not yet re-validated against sustained real Gemini traffic. A
-  rare single call taking the full configured timeout before failing
-  (hedged after `_HEDGE_DELAY_SECONDS`) is treated as expected,
-  occasional model variance, not a hang to debug.
+  fails outright or returns a mismatched section count. The timeout
+  budgets and concurrency cap below are carried over from Gemini's own
+  tuning as a starting point, not evidence about MiniMax's own latency -
+  re-tune once real-traffic numbers exist.
+- **Every model call is streamed**: the proxy's non-streaming path
+  live-returned a body cut off inside `reasoning_content` on 7 of 8
+  checklist calls (its own `Content-Length` matching the cut, so the
+  proxy builds the body that way); the same request streamed came back
+  complete 8 of 8. `llm_client._post` streams and reassembles the reply.
+- **Strict JSON comes from a forced tool call**: the two JSON call sites
+  (checklist scoring, meaning check) force one tool whose parameters are
+  the schema - step names and coverage values pinned to exact enums.
+  `response_format` with a JSON schema doesn't work on this proxy (ignored
+  without `strict`, HTTP 500 with it). Live, the forced tool held its
+  schema even when the prompt told the model to break it; the model
+  skipped the tool about 1 call in 12, answering in plain content
+  instead, which the prompts still shape as the same JSON and each call
+  site still validates.
+- **Thinking depth is set per call type**: M3.1-Flash always thinks and
+  defaults to `reasoning_effort: "max"`, its slowest level. The rewrite
+  sends `high` (live: 4.9s mean vs 28.5s at the default, typo fixed 6/6)
+  and the checklist and meaning check send `medium` (6.5s vs 12.4s, same
+  verdicts; meaning check 24/24 on real-vs-harmless changes) - the
+  equivalent of Gemini's per-call `thinkingConfig.thinkingLevel`.
 - **A hedge/retry shares one deadline with the primary attempt, not a
   fresh budget of its own**: a hedge fired at `_HEDGE_DELAY_SECONDS` gets
   only what's left of the call's own configured timeout. Previously a
@@ -199,9 +211,9 @@ already fail closed on their own, per request.
   stretch to roughly double its configured budget (and, stacked with the
   structural vote's sequential 3rd call, a single request could approach
   two minutes on a slow host). A 4xx response (bad key, a malformed
-  request, a 429 quota-exhausted response) is never retried or hedged -
-  an immediate second attempt would fail identically, and retrying a 429
-  specifically would only add load to a quota that's already exhausted.
+  request) is never retried or hedged - an immediate second attempt
+  would fail identically. A stream that ends without `[DONE]` or sends a
+  malformed chunk is retried like any other stall.
 - **The structural-coverage timeout scales with the draft's own length**:
   `classify_all_steps_coverage` scores the whole 10-step checklist
   against the whole draft in one call, so a longer draft means more for
@@ -210,15 +222,17 @@ already fail closed on their own, per request.
   one - every one of the (up to 3) majority-vote calls sends the same
   oversized input and hits the identical wall, so a long, otherwise-
   complete draft would come back `not_assessed` on every step regardless
-  of how many votes ran (live-confirmed: a 7-section draft returned
-  `not_assessed` on all 10 steps after 62.6s under the old fixed budget).
-  The timeout now stays at `GEMINI_COVERAGE_TIMEOUT_SECONDS` for a draft
-  under 1,500 characters (today's typical case, unchanged), scales
-  linearly up to `GEMINI_COVERAGE_MAX_TIMEOUT_SECONDS` for a draft of
-  4,000+ characters, and the hedge delay scales with it (same 60% ratio
-  the flat default already used) so a call already expected to run long
-  doesn't also fire an early duplicate hedge. Live-verified: a 4,446-char
-  draft of this same shape now completes in 26s under its scaled budget.
+  of how many votes ran (live-confirmed against Gemini: a 7-section
+  draft returned `not_assessed` on all 10 steps after 62.6s under the
+  old fixed budget). The timeout stays at `MINIMAX_COVERAGE_TIMEOUT_
+  SECONDS` for a draft under 1,500 characters (today's typical case),
+  scales linearly up to `MINIMAX_COVERAGE_MAX_TIMEOUT_SECONDS` for a
+  draft of 4,000+ characters, and the hedge delay scales with it (same
+  60% ratio the flat default already used) so a call already expected
+  to run long doesn't also fire an early duplicate hedge. The scaling
+  *logic* is provider-agnostic and carried over unchanged; the two
+  threshold/budget numbers it scales between are Gemini-era values,
+  unverified against MiniMax.
 - **Determinism is per-process, not global**: the result cache lives in
   memory on the running instance. It resets on a redeploy/restart, and (if
   ever scaled beyond one instance) is not shared across instances.
@@ -254,6 +268,11 @@ already fail closed on their own, per request.
   check. The accepted cost: a genuine typo that happens to create a
   negation word (e.g. "Avid" -> "Avoid") is also rejected, where it would
   previously have passed.
+- **Step names are enum-pinned only on the tool path**: when the model
+  skips the forced tool and answers in plain content, nothing at the API
+  level pins step names - an entry naming anything other than one of the
+  requested steps is dropped (logged, not guessed at), the same safe
+  degradation as a step the response omits outright.
 - **No per-topic reference content**: the 10-step checklist is fixed and
   domain-neutral by explicit team decision - it does not check for a
   specific pest/disease/scheme's own technical details, only whether the
@@ -271,16 +290,15 @@ Copy `.env.example` to `.env` and fill in:
 
 | Var | Default | Description |
 |---|---|---|
-| `GEMINI_API_KEY` | — | Required. Team-provided key for the public Gemini API. |
-| `GEMINI_MODEL` | `gemini-3.8-flash` | The model this endpoint calls. |
-| `GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | Gemini's public REST endpoint - no tailnet/proxy needed, unlike the self-hosted MiniMax model this replaced. |
-| `GEMINI_SEED` | `0` | Fixed seed on every call - reduces, doesn't eliminate, run-to-run model variance. Not yet verified live that Gemini's own seed support has the same effect the old MiniMax client showed. |
-| `GEMINI_TIMEOUT_SECONDS` | `20` | Per-call budget - carried over unchanged from the self-hosted-MiniMax tuning at the team's request. Re-validate against real Gemini traffic. |
-| `GEMINI_COVERAGE_TIMEOUT_SECONDS` | `30` | Floor budget for `classify_all_steps_coverage` (one call scores the whole 10-step checklist, run up to 3x as a call-level majority vote - ~2-3 calls per request, not 30). Used as-is for a draft under 1,500 characters; scales up toward `GEMINI_COVERAGE_MAX_TIMEOUT_SECONDS` for a longer one. Starting value carried over from the MiniMax tuning. |
-| `GEMINI_COVERAGE_MAX_TIMEOUT_SECONDS` | `70` | Cap the coverage budget scales up to for a draft of 4,000+ characters - see "Known behavior and limitations" above. |
-| `GEMINI_POLISH_TIMEOUT_SECONDS` | `30` | Budget for `generate_polish` (whole-document, with a per-section fallback) and `check_meaning_preserved_batch` (one call per request in the common case). Starting value carried over from the MiniMax tuning. |
-| `GEMINI_MAX_CONCURRENT_CALLS` | `5` | Process-wide cap on real concurrent calls (primary + hedge). Carried over from the MiniMax tuning (derived from that model's own vLLM `/metrics` under load) - has no equivalent evidence behind it for Gemini's own rate limits yet. |
-| `CHEMICAL_DB_URL` / `CHEMICAL_DB_NAME` / `CHEMICAL_COLLECTION_NAME` | — / `agriai` / `crop_master` | Same read-only staging Mongo cluster `apis/chemical_detector` uses - same connection string as that service's `.env`. Unaffected by the Gemini switch. |
+| `MINIMAX_API_KEY` | — | Required. Key for the public MiniMax API. |
+| `MINIMAX_MODEL` | `MiniMax-M3.1-Flash` | The model this endpoint calls. |
+| `MINIMAX_BASE_URL` / `MINIMAX_CHAT_PATH` | `https://api.minimax.io` / `/v1/text/chatcompletion_v2` | MiniMax's own official docs for this model - unverified against a real key; `apis/answer-check`'s older MiniMax-M3 setup uses `/v1/chat/completions` instead, which may also work. Confirm once a key exists. |
+| `MINIMAX_TIMEOUT_SECONDS` | `20` | Per-call budget - carried over unchanged from Gemini's own tuning, itself carried over from the self-hosted-MiniMax tuning before that. **Not evidence about MiniMax-M3.1-Flash's own latency** - see "Known behavior and limitations" above. |
+| `MINIMAX_COVERAGE_TIMEOUT_SECONDS` | `30` | Floor budget for `classify_all_steps_coverage` (one call scores the whole 10-step checklist, run up to 3x as a call-level majority vote - ~2-3 calls per request, not 30). Used as-is for a draft under 1,500 characters; scales up toward `MINIMAX_COVERAGE_MAX_TIMEOUT_SECONDS` for a longer one. |
+| `MINIMAX_COVERAGE_MAX_TIMEOUT_SECONDS` | `70` | Cap the coverage budget scales up to for a draft of 4,000+ characters - see "Known behavior and limitations" above. |
+| `MINIMAX_POLISH_TIMEOUT_SECONDS` | `30` | Budget for `generate_polish` (whole-document, with a per-section fallback) and `check_meaning_preserved_batch` (one call per request in the common case). |
+| `MINIMAX_MAX_CONCURRENT_CALLS` | `5` | Process-wide cap on real concurrent calls (primary + hedge). Carried over from Gemini's own cap - has no fresh evidence behind it for MiniMax's own rate limits. |
+| `CHEMICAL_DB_URL` / `CHEMICAL_DB_NAME` / `CHEMICAL_COLLECTION_NAME` | — / `agriai` / `crop_master` | Same read-only staging Mongo cluster `apis/chemical_detector` uses - same connection string as that service's `.env`. Unaffected by the model swap. |
 | `WRITING_ASSISTANT_API_KEY` | — (unset = auth off) | Shared secret the caller must send as `X-API-Key` on `/polish-draft` - same opt-in scheme `ai/ajrasakha/tools/answer_shortener` uses for its own `ANSWER_SHORTENER_API_KEY`. `/health` never requires it. |
 
 ## Deployment
@@ -289,10 +307,10 @@ The container respects `$PORT` (defaults to `8004` if unset) - required for
 Cloud Run, which injects its own `$PORT` and expects the container to listen
 on it.
 
-No Tailscale/tailnet setup is needed - Gemini's public API is directly
+No Tailscale/tailnet setup is needed - MiniMax's public API is directly
 reachable over HTTPS, so `scripts/start.sh` just starts Uvicorn directly.
-(The previous self-hosted MiniMax model needed a tailnet to reach its
-100.x address; that setup has been removed along with the client.)
+(The self-hosted MiniMax-M2.7 model this service used before Gemini
+needed a tailnet to reach its 100.x address; that setup is gone.)
 
 No reference data needs to be mounted or provisioned - structural
 validation uses one fixed, built-in checklist (`structural_validator.
