@@ -413,8 +413,8 @@ export function CustomerNotificationsCard({
           source={source}
           userType={userType}
           notificationType={notificationType}
-          startDate={dateRange?.from}
-          endDate={dateRange?.to}
+          startDate={normalizedRange.startTime}
+          endDate={normalizedRange.endTime}
           onClose={() => setNotificationType(null)}
           tag="notify"
           userId={userId}
