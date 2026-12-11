@@ -1,4 +1,5 @@
 import { useGetAllDetailedQuestions } from "@/hooks/api/question/useGetAllDetailedQuestions";
+import { useQueryClient } from "@tanstack/react-query";
 import { QuestionsTable } from "../features/question-table-page/questions-table";
 import { QuestionsFilters } from "../features/question-table-page/QuestionsFilters";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -24,6 +25,10 @@ import { ReviewLevelsTable } from "@/features/questions/components/review-level/
 import { useGetQuestionsAndLevel } from "@/features/questions/hooks/useGetQuestionsAndLevel";
 import { mapReviewQuestionToRow } from "@/features/questions/utils/mapReviewLevel";
 import { useSelectedQuestion } from "@/hooks/api/question/useSelectedQuestion";
+import type { DedicatedSubTab } from "@/features/question-table-page/AnswerModeSwitcher";
+import { ScrollToTopButton } from "@/components/atoms/ScrollToTopButton";
+import { CropManagementModal } from "@/features/question-table-page/CropManagementModal";
+import { useKeyboardShortcuts } from "@/hooks/ui/useKeyboardShortcuts";
 
 export const QuestionsPage = ({
   currentUser,
@@ -39,6 +44,7 @@ export const QuestionsPage = ({
     setSelectedCommentId: setRouteCommentId,
     setSelectedQuestionType,
   } = useSelectedQuestion();
+  const queryClient = useQueryClient();
 
   const getInitialSource = (): QuestionSourceFilter => {
     const sourceFromUrl = new URLSearchParams(window.location.search).get(
@@ -58,6 +64,23 @@ export const QuestionsPage = ({
 
   //grid or table
   const [view, setView] = useState<"table" | "grid">("table");
+  // AgriTech Management replaces the filters and questions table while open.
+  const [isAgriTechOpen, setIsAgriTechOpen] = useState(false);
+  const openAgriTech = () => {
+    setIsAgriTechOpen(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  // "A" opens AgriTech Management from the questions list, for admins only;
+  // paused while any dialog or drawer is open.
+  useKeyboardShortcuts([{ key: "a", handler: openAgriTech }], () => {
+    const role = currentUser?.role;
+    return (
+      !isAgriTechOpen &&
+      !selectedQuestionId &&
+      role === "admin" &&
+      !document.querySelector('[role="dialog"], [role="alertdialog"]')
+    );
+  });
   const [search, setSearch] = useState("");
   const [searchTabMode, setSearchTabMode] = useState<string>("search");
   const [status, setStatus] = useState<QuestionFilterStatus>("all");
@@ -79,12 +102,14 @@ export const QuestionsPage = ({
   const [consecutiveApprovals, setConsecutiveApprovals] = useState("all");
   const [autoAllocateFilter, setAutoAllocateFilter] = useState("all");
   const [autoAllocateModeratorFilter, setAutoAllocateModeratorFilter] = useState("all");
+  const [feedbackFilter, setFeedbackFilter] = useState<"all" | "open" | "closed">("all");
   const [hiddenQuestions, setHiddenQuestions] = useState(false);
   const [isOnHold, setIsOnHold] = useState(false);
   const [unallocatedQuestions, setUnallocatedQuestions] = useState(false);
   const [duplicateQuestions, setDuplicateQuestions] = useState(false);
   const [paeReview, setPaeReview] = useState<boolean | undefined>(undefined);
   const [isNonAgri, setIsNonAgri] = useState<boolean | undefined>(undefined);
+  const [isDynamic, setIsDynamic] = useState<boolean | undefined>(undefined);
   const [isTesting, setIsTesting] = useState<boolean | undefined>(undefined);
   const [isTrainingQuestion, setIsTrainingQuestion] = useState<boolean | undefined>(undefined);
   const [closedAtEnd, setClosedAtEnd] = useState<Date | undefined>(undefined);
@@ -110,6 +135,16 @@ export const QuestionsPage = ({
   const [limit, setLimit] = useState(12);
   const [pendingNav, setPendingNav] = useState<"prev" | "next" | null>(null);
   const suppressAutoOpenRef = useRef(false);
+  const refetchTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const [dedicatedSubTab, setDedicatedSubTab] = useState<DedicatedSubTab>("questions");
+
+  useEffect(() => {
+    return () => {
+      if (refetchTimerRef.current) {
+        clearTimeout(refetchTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -159,7 +194,7 @@ export const QuestionsPage = ({
     };
   }, [source]);
 
-  const filter = useMemo(
+  const filter: AdvanceFilterValues = useMemo(
     () => {
       const isDedicated = viewMode === "dedicated";
       return {
@@ -185,6 +220,7 @@ export const QuestionsPage = ({
         consecutiveApprovals,
         autoAllocateFilter,
         autoAllocateModeratorFilter,
+        feedbackFilter,
         closedInTwoHrs,
         hiddenQuestions,
         duplicateQuestions,
@@ -192,6 +228,7 @@ export const QuestionsPage = ({
         unallocatedQuestions,
         pae_review: paeReview,
         is_non_agri: isNonAgri,
+        is_dynamic: isDynamic,
         is_testing: isTesting,
         isTrainingQuestion,
         // Dedicated tab: filter to questions assigned to the current moderator
@@ -233,6 +270,7 @@ export const QuestionsPage = ({
       consecutiveApprovals,
       autoAllocateFilter,
       autoAllocateModeratorFilter,
+      feedbackFilter,
       closedInTwoHrs,
       hiddenQuestions,
       duplicateQuestions,
@@ -240,6 +278,7 @@ export const QuestionsPage = ({
       unallocatedQuestions,
       paeReview,
       isNonAgri,
+      isDynamic,
       isTesting,
       isTrainingQuestion,
       viewMode,
@@ -331,6 +370,12 @@ export const QuestionsPage = ({
 
   const filteredQuestions = useMemo(() => {
     const questions = questionData?.questions || [];
+    
+    // In dedicated view with feedbacks tab, show feedback questions
+    if (viewMode === "dedicated" && dedicatedSubTab === "feedbacks") {
+      return questionData?.feedbackQuestions || [];
+    }
+    
     if (!debouncedSearch || searchTabMode === "search") return questions;
     const srcFilter = sourceByMode[searchTabMode];
     if (srcFilter) return questions.filter((q) => q.source === srcFilter);
@@ -340,7 +385,7 @@ export const QuestionsPage = ({
     if (searchTabMode === "dynamic") return questions.filter((q) => q.status === "dynamic");
     if (searchTabMode === "training") return questions.filter((q) => q.isTrainingQuestion === true);
     return questions;
-  }, [questionData, debouncedSearch, searchTabMode]);
+  }, [questionData, debouncedSearch, searchTabMode, viewMode, dedicatedSubTab]);
 
   const currentItems = useMemo(() => {
     if (viewMode === "review-level") return reviewData?.data || [];
@@ -364,10 +409,14 @@ export const QuestionsPage = ({
   // question's details to a view (like My Assignments) that has fewer pages — snap
   // back to the last valid page so the list isn't stuck on an empty out-of-range page.
   useEffect(() => {
-    if (viewMode !== "review-level" && totalPages > 0 && currentPage > totalPages) {
-      setCurrentPage(totalPages);
+    if (viewMode !== "review-level" && !isLoading && questionData !== undefined) {
+      if (totalPages > 0 && currentPage > totalPages) {
+        setCurrentPage(totalPages);
+      } else if (totalPages === 0 && currentPage > 1) {
+        setCurrentPage(1);
+      }
     }
-  }, [viewMode, totalPages, currentPage]);
+  }, [viewMode, totalPages, currentPage, isLoading, questionData]);
 
   const hasNext = currentIndex < currentItems.length - 1 || currentPageVal < totalPages;
   const hasPrev = currentIndex > 0 || currentPageVal > 1;
@@ -415,37 +464,7 @@ export const QuestionsPage = ({
     }
   }, [pendingNav, isLoading, isReviewLoading, currentItems]);
 
-  const onChangeFilters = (next: {
-    status?: QuestionFilterStatus;
-    source?: QuestionSourceFilter;
-    priority?: QuestionPriorityFilter;
-    state?: string;
-    states?: string[];
-    crop?: string;
-    normalised_crop?: string;
-    normalisedCrops?: string[];
-    domain?: string;
-    user?: string;
-    assignedUser?: string;
-    answersCount?: [number, number];
-    dateRange?: QuestionDateRangeFilter;
-    startTime?: Date | undefined;
-    endTime?: Date | undefined;
-    review_level?: ReviewLevel;
-    closedAtEnd?: Date | undefined;
-    closedAtStart?: Date | undefined;
-    consecutiveApprovals?: string;
-    autoAllocateFilter?: string;
-    autoAllocateModeratorFilter?: string;
-    closedInTwoHrs?: boolean;
-    hiddenQuestions?: boolean;
-    duplicateQuestions?: boolean;
-    isOnHold?: boolean;
-    unallocatedQuestions?: boolean;
-    pae_review?: boolean;
-    is_non_agri?: boolean;
-    is_testing?: boolean;
-  }) => {
+  const onChangeFilters = (next: AdvanceFilterValues) => {
     if (next.status !== undefined) setStatus(next.status);
     if (next.source !== undefined) setSource(next.source);
     if (next.state !== undefined) setState(next.state);
@@ -459,17 +478,19 @@ export const QuestionsPage = ({
     if (next.domain !== undefined) setDomain(next.domain);
     if (next.user !== undefined) setUser(next.user);
     if (next.assignedUser !== undefined) setAssignedUser(next.assignedUser);
-    if (next.startTime !== undefined) setStartTime(next.startTime);
-    if (next.endTime !== undefined) setEndTime(next.endTime);
+    if (next.startTime !== undefined) setStartTime(next.startTime ?? undefined);
+    if (next.endTime !== undefined) setEndTime(next.endTime ?? undefined);
     if (next.review_level !== undefined) setReviewLevel(next.review_level);
-    if (next.closedAtStart !== undefined) setClosedAtStart(next.closedAtStart);
-    if (next.closedAtEnd !== undefined) setClosedAtEnd(next.closedAtEnd);
+    if (next.closedAtStart !== undefined) setClosedAtStart(next.closedAtStart ?? undefined);
+    if (next.closedAtEnd !== undefined) setClosedAtEnd(next.closedAtEnd ?? undefined);
     if (next.consecutiveApprovals !== undefined)
       setConsecutiveApprovals(next.consecutiveApprovals);
     if (next.autoAllocateFilter !== undefined)
       setAutoAllocateFilter(next.autoAllocateFilter);
     if (next.autoAllocateModeratorFilter !== undefined)
       setAutoAllocateModeratorFilter(next.autoAllocateModeratorFilter);
+    if (next.feedbackFilter !== undefined)
+      setFeedbackFilter(next.feedbackFilter);
     if (next.closedInTwoHrs !== undefined)
       setClosedInTwoHrs(next.closedInTwoHrs);    
     if (next.hiddenQuestions !== undefined)
@@ -484,6 +505,8 @@ export const QuestionsPage = ({
       setPaeReview(next.pae_review);
     if ("is_non_agri" in next)
       setIsNonAgri(next.is_non_agri);
+    if ("is_dynamic" in next)
+      setIsDynamic(next.is_dynamic);
     if ("is_testing" in next)
       setIsTesting(next.is_testing);
     if ("isTrainingQuestion" in next)
@@ -523,12 +546,14 @@ export const QuestionsPage = ({
     setConsecutiveApprovals("all");
     setAutoAllocateFilter("all");
     setAutoAllocateModeratorFilter("all");
+    setFeedbackFilter("all");
     setClosedInTwoHrs(false);
     setHiddenQuestions(false);
     setDuplicateQuestions(false);
     setIsOnHold(false);
     setPaeReview(undefined);
     setIsNonAgri(undefined);
+    setIsDynamic(undefined);
     setIsTesting(undefined);
     setIsTrainingQuestion(undefined);
   };
@@ -536,6 +561,15 @@ export const QuestionsPage = ({
   const handleViewMore = (questoinId: string) => {
     setSelectedQuestionId(questoinId);
   };
+  const scheduleDedicatedRefetch = () => {
+    if (viewMode === "dedicated") {
+      if (refetchTimerRef.current) clearTimeout(refetchTimerRef.current);
+      refetchTimerRef.current = setTimeout(() => {
+        refetch();
+      }, 800);
+    }
+  };
+
   const goBack = () => {
     if (routeCommentId || routeQuestionId) {
       suppressAutoOpenRef.current = true;
@@ -548,6 +582,14 @@ export const QuestionsPage = ({
       setSelectedQuestionType(null);
     }
     setSelectedQuestionId("");
+    queryClient.invalidateQueries({ queryKey: ["detailed_questions"] });
+    scheduleDedicatedRefetch();
+  };
+
+  const navigateToQuestionPage = () => {
+    setSelectedQuestionId("");
+    queryClient.invalidateQueries({ queryKey: ["detailed_questions"] });
+    scheduleDedicatedRefetch();
   };
 
   const handleBulkDelete = async () => {
@@ -588,7 +630,12 @@ export const QuestionsPage = ({
   };
 
   return (
-    <main className={"mx-auto w-full p-4 md:p-6 space-y-6"}>
+    <main
+      className={`mx-auto w-full p-4 md:p-6 space-y-6 ${
+        // The questions list and AgriTech Management sit close to the navbar.
+        !selectedQuestionId ? "!pt-0.5 md:!pt-1 !space-y-4" : ""
+      }`}
+    >
       {selectedQuestionId ? (
         isLoadingSelectedQuestion ? (
           <div className="flex items-center justify-center min-h-[60vh]">
@@ -602,9 +649,7 @@ export const QuestionsPage = ({
               refetchAnswers={refechSelectedQuestion}
               isRefetching={isLoadingSelectedQuestion}
               goBack={goBack}
-              navigateToQuestionPage={() => {
-                setSelectedQuestionId("");
-              }}
+              navigateToQuestionPage={navigateToQuestionPage}
               currentUser={currentUser!}
               onNext={handleNext}
               onPrev={handlePrev}
@@ -616,7 +661,16 @@ export const QuestionsPage = ({
         )
       ) : (
         <>
+          {isAgriTechOpen && currentUser?.role === "admin" ? (
+            <CropManagementModal
+              variant="page"
+              open
+              onOpenChange={(value) => !value && setIsAgriTechOpen(false)}
+            />
+          ) : (
+          <>
           <QuestionsFilters
+            onOpenAgriTech={openAgriTech}
             search={search}
             setSearch={setSearch}
             appliedFilters={filter}
@@ -648,6 +702,9 @@ export const QuestionsPage = ({
             view={view}
             setView={setView}
             onAnswerModeChange={setSearchTabMode}
+            dedicatedSubTab={dedicatedSubTab}
+            onDedicatedSubTabChange={setDedicatedSubTab}
+            isFetching={isFetching}
           />
 
           {viewMode === "all" || viewMode === "dedicated" ? (
@@ -689,8 +746,11 @@ export const QuestionsPage = ({
               onRefresh={refetchReviewLevels}
             />
           )}
+          </>
+          )}
         </>
       )}
+      <ScrollToTopButton />
     </main>
   );
 };

@@ -1,0 +1,22 @@
+{
+  "30.98,76.54": {
+    "lat": 30.9764,
+    "lon": 76.5387,
+    "data": {
+      "liveTemperature": 25.0,
+      "humidity": 55.0,
+      "rainfall": 0.0,
+      "windSpeed": 0.6,
+      "weatherCondition": "Clear Sky",
+      "feelsLikeTemperature": 26.7,
+      "source": "aws+imd",
+      "station_name": "Rup Nagar tehsil (Annam AWS: #20)",
+      "station_distance_km": 0.48,
+      "recorded_at": "19 Nov 2026, 04:40 PM IST",
+      "_station_lat": 30.980386,
+      "_station_lon": 76.536797
+    },
+    "timestamp_iso": "2026-11-19T11:14:11.844278+00:00",
+    "timestamp_epoch": 1795086851.8442783
+  }
+}

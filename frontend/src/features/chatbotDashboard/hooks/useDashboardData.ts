@@ -261,19 +261,30 @@ function transformApiResponse(
   const monthQueryTrend = result.monthlyQueries ?? [];
   const queryMonthlyDelta = calcMonthlyDelta(monthQueryTrend.map(q => ({ month: q.period, count: q.queryCount })));
   // Sparkline: use all-time weekly totals as data points
+  // The API returns these series newest-first, but a chart reads left → right,
+  // so plot them oldest → newest. Tables keep using the original (newest-first) arrays.
+  const byPeriodAsc = <T extends { period: string }>(rows: T[]): T[] =>
+    [...rows].sort((a, b) => a.period.localeCompare(b.period));
+  const queryTrendChartData = byPeriodAsc(queryTrend);
+
   const weeklyQueryData = result.weeklyQueries ?? [];
+  const weeklyQueryChartData = byPeriodAsc(weeklyQueryData);
   const querySparkPoints =
     weeklyQueryData.length > 0
-      ? weeklyQueryData.map((w) => w.queryCount)
+      ? weeklyQueryChartData.map((w) => w.queryCount)
       : (DASHBOARD_DATA.kpiRow1.find((c) => c.id === "queries")?.sparkPoints ??
         []);
 
   const monthlyQueryData = result.monthlyQueries ?? [];
 
-  const monthlyQuerySparkPoints =
-    monthlyQueryData.length > 0 ? monthlyQueryData.map((m) => m.queryCount) : [];
+  const monthlyQueryChartData = byPeriodAsc(monthlyQueryData);
 
-  const monthlyQueryLabels = monthlyQueryData.map((m) =>
+  const monthlyQuerySparkPoints =
+    monthlyQueryData.length > 0
+      ? monthlyQueryChartData.map((m) => m.queryCount)
+      : [];
+
+  const monthlyQueryLabels = monthlyQueryChartData.map((m) =>
     fmtMonthLabel(m.period),
   );
 
@@ -339,9 +350,9 @@ function transformApiResponse(
         monthlyDelta: queryMonthlyDelta.text,
         monthlyDeltaDir: queryMonthlyDelta.dir,
         sparkPoints: querySparkPoints,
-        sparkLabels: weeklyQueryData.map((w) => fmtWeekLabel(w.period)),
-        dailySparkPoints: queryTrend.map((d) => d.queryCount),
-        dailySparkLabels: queryTrend.map((d) => {
+        sparkLabels: weeklyQueryChartData.map((w) => fmtWeekLabel(w.period)),
+        dailySparkPoints: queryTrendChartData.map((d) => d.queryCount),
+        dailySparkLabels: queryTrendChartData.map((d) => {
           const date = parseDay(d.period);
           return date.toLocaleString("en-IN", {
             month: "short",
@@ -572,10 +583,142 @@ export const useUserMertices = (
         `${API_BASE_URL}/analytics/users-metrices?${params.toString()}`
       );
       return result as UsermetricsResponse;
-    }, 
+    },
     enabled: true,
   });
 }
+
+export type DatasetTotals = {
+  totalQuestions: number;
+  totalFeedbacks: number;
+  totalUsers: number;
+};
+
+/**
+ * Total number of questions, feedbacks, and users in the dataset
+ * application. Fetched from the external data release service via the
+ * `/analytics/dataset/total-*` endpoints on ChatbotController (NOT the
+ * internal review system).
+ */
+export const useDatasetTotals = () => {
+  return useQuery<DatasetTotals>({
+    queryKey: ["dataset-totals"],
+    queryFn: async () => {
+      const API_BASE_URL = env.apiBaseUrl();
+      const [totalQuestionsRes, totalFeedbacksRes, totalUsersRes] = await Promise.all([
+        apiFetch<{ total: number }>(`${API_BASE_URL}/analytics/dataset/total-questions`),
+        apiFetch<{ total: number }>(`${API_BASE_URL}/analytics/dataset/total-feedbacks`),
+        apiFetch<{ total: number }>(`${API_BASE_URL}/analytics/dataset/total-users`),
+      ]);
+      return {
+        totalQuestions: totalQuestionsRes?.total ?? 0,
+        totalFeedbacks: totalFeedbacksRes?.total ?? 0,
+        totalUsers: totalUsersRes?.total ?? 0,
+      };
+    },
+    enabled: true,
+  });
+};
+
+
+export type DatasetQuestionListItem = {
+  questionId: string;
+  question: string;
+  createdAt: string;
+};
+
+export type DatasetFeedbackListItem = {
+  email: string;
+  questionId: string;
+  tag: string;
+  type: string;
+  predefinedOption: string;
+  comment: string;
+  reviewNote: string;
+  status: string;
+  createdAt: string;
+};
+
+export type DatasetUserListItem = {
+  name: string;
+  email: string;
+  phone: string;
+  age: number | null;
+  createdAt: string;
+};
+
+export type DatasetListResponse<T> = {
+  data: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
+const EMPTY_DATASET_LIST = {
+  data: [],
+  total: 0,
+  page: 1,
+  pageSize: 10,
+  totalPages: 1,
+};
+
+export const useDatasetQuestionsList = (
+  page: number = 1,
+  pageSize: number = 10,
+  enabled: boolean = true,
+) => {
+  return useQuery<DatasetListResponse<DatasetQuestionListItem>>({
+    queryKey: ["dataset-questions-list", page, pageSize],
+    queryFn: async () => {
+      const API_BASE_URL = env.apiBaseUrl();
+      const result = await apiFetch<DatasetListResponse<DatasetQuestionListItem>>(
+        `${API_BASE_URL}/analytics/dataset/questions?page=${page}&pageSize=${pageSize}`,
+      );
+      return result ?? EMPTY_DATASET_LIST;
+    },
+    enabled,
+    placeholderData: (prev) => prev,
+  });
+};
+
+export const useDatasetFeedbacksList = (
+  page: number = 1,
+  pageSize: number = 10,
+  enabled: boolean = true,
+) => {
+  return useQuery<DatasetListResponse<DatasetFeedbackListItem>>({
+    queryKey: ["dataset-feedbacks-list", page, pageSize],
+    queryFn: async () => {
+      const API_BASE_URL = env.apiBaseUrl();
+      const result = await apiFetch<DatasetListResponse<DatasetFeedbackListItem>>(
+        `${API_BASE_URL}/analytics/dataset/feedbacks?page=${page}&pageSize=${pageSize}`,
+      );
+      return result ?? EMPTY_DATASET_LIST;
+    },
+    enabled,
+    placeholderData: (prev) => prev,
+  });
+};
+
+export const useDatasetUsersList = (
+  page: number = 1,
+  pageSize: number = 10,
+  enabled: boolean = true,
+) => {
+  return useQuery<DatasetListResponse<DatasetUserListItem>>({
+    queryKey: ["dataset-users-list", page, pageSize],
+    queryFn: async () => {
+      const API_BASE_URL = env.apiBaseUrl();
+      const result = await apiFetch<DatasetListResponse<DatasetUserListItem>>(
+        `${API_BASE_URL}/analytics/dataset/users?page=${page}&pageSize=${pageSize}`,
+      );
+      return result ?? EMPTY_DATASET_LIST;
+    },
+    enabled,
+    placeholderData: (prev) => prev,
+  });
+};
 
 export const useResponseAdherenceTable = (source?: string, userType?: string, startTime?: Date, endTime?: Date, shouldLoad?: boolean) => {
   const params = new URLSearchParams();

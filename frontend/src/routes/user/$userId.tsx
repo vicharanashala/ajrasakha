@@ -68,6 +68,7 @@ import {
   UserNotificationHistorySheet,
 } from "@/features/chatbotDashboard/components/CoordinatorNotificationComponents";
 import { CoordinatorDuplicateQuestionHeatMap } from "@/features/chatbotDashboard/components/CoordinatorDuplicateQuestionHeatMap";
+import { ScrollToTopButton } from "@/components/atoms/ScrollToTopButton";
 
 export const Route = createFileRoute("/user/$userId")({
   component: RouteComponent,
@@ -155,7 +156,7 @@ function RouteComponent() {
       return;
     }
 
-    void initializeNotifications();
+    void initializeNotifications(currentUser._id);
   }, [currentUser?._id, currentUser?.role]);
 
   const verifyUserMutation = useVerifyUserAnalytics();
@@ -818,6 +819,7 @@ function RouteComponent() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <ScrollToTopButton />
     </div>
   );
 }

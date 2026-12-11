@@ -38,7 +38,8 @@ export const buildQuestionFilter = async (
     review_level,
     consecutiveApprovals,
     autoAllocateFilter,
-    autoAllocateModeratorFilter
+    autoAllocateModeratorFilter,
+    feedbackFilter,
   } = query;
   // --- Auto Allocate Filter ---
 if (autoAllocateFilter && autoAllocateFilter !== 'all') {
@@ -58,8 +59,46 @@ if (autoAllocateModeratorFilter && autoAllocateModeratorFilter !== 'all') {
   }
 }
 
+// --- Feedback Status Filter ---
+if (feedbackFilter && feedbackFilter !== 'all') {
+  const normFeedback = feedbackFilter.toLowerCase();
+  if (!filter.$and) filter.$and = [];
 
-  caseInsensitive("status", status);
+  if (normFeedback === 'open') {
+    filter.$and.push({
+      $or: [
+        { feedbacks: { $elemMatch: { status: { $regex: '^open$', $options: 'i' } } } },
+        { feedback: { $elemMatch: { status: { $regex: '^open$', $options: 'i' } } } },
+      ],
+    });
+  } else if (normFeedback === 'closed') {
+    filter.$and.push({
+      $or: [
+        {
+          feedbacks: {
+            $elemMatch: { status: { $regex: '^closed$', $options: 'i' } },
+            $not: { $elemMatch: { status: { $regex: '^open$', $options: 'i' } } },
+          },
+        },
+        {
+          feedback: {
+            $elemMatch: { status: { $regex: '^closed$', $options: 'i' } },
+            $not: { $elemMatch: { status: { $regex: '^open$', $options: 'i' } } },
+          },
+        },
+      ],
+    });
+  }
+}
+
+
+  // --- Status filter with special handling for static_dynamic ---
+  // When status is 'static_dynamic', filter by tag field instead of status field
+  if (status && status.toLowerCase() === 'static_dynamic') {
+    filter.tag = { $regex: '^static_dynamic$', $options: 'i' };
+  } else {
+    caseInsensitive("status", status);
+  }
   caseInsensitive("source", source);
   caseInsensitive("priority", priority);
 

@@ -1,29 +1,36 @@
 import { IQuestionRepository } from '#root/shared/database/interfaces/IQuestionRepository.js';
+import { IQuestionReportService } from '../interfaces/IQuestionReportService.js';
+import { IPaeValidationService } from '../interfaces/IPaeValidationService.js';
+import { IFeedbackService } from '../interfaces/IFeedbackService.js';
+import { IQuestionAiService } from '../interfaces/IQuestionAiService.js';
+import { IDuplicateService } from '../interfaces/IDuplicateService.js';
+import { IQueueService } from '../interfaces/IQueueService.js';
+import { IRoleAssigneeService } from '../interfaces/IRoleAssigneeService.js';
+import { IAllocationService } from '../interfaces/IAllocationService.js';
+import { IModeratorQueueService } from '../interfaces/IModeratorQueueService.js';
+import { IQuestionMaintenanceService } from '../interfaces/IQuestionMaintenanceService.js';
+import { resolveExpertMeta } from './helpers/reportHelpers.js';
 import { BaseService, MongoDatabase } from '#root/shared/index.js';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { inject, injectable } from 'inversify';
 import { ClientSession, ObjectId } from 'mongodb';
-import { startBalanceWorkloadWorkers } from '#root/workers/balanceWorkload.manager.js';
-import { startPaeAllocationWorker } from '#root/workers/paeAllocation.manager.js';
 import { startBulkDeleteWorker } from '#root/workers/bulkDelete.manager.js';
+import { startQuestionCollectionProcessing } from '#root/workers/questionCollection.workerManager.js'; 
 import {
   IQuestion,
   IUser,
   IQuestionSubmission,
-  ISubmissionHistory,
   IAnswer,
   INotificationType,
   IQuestionPriority,
   ISimilarQuestion,
   AddQuestionResult,
   ICheckStatusResponse,
-  IPreviousAllocations,
-  IAuthorsHistory,
   QuestionStatus,
   QuestionSource,
-  UserRole,
   TIME_BOUND_SOURCES,
   MANUAL_SOURCES,
+  IFeedback,
 } from '#root/shared/interfaces/models.js';
 import {
   BadRequestError,
@@ -37,7 +44,6 @@ import { IQuestionSubmissionRepository } from '#root/shared/database/interfaces/
 import { IUserRepository } from '#root/shared/database/interfaces/IUserRepository.js';
 import { IRequestRepository } from '#root/shared/database/interfaces/IRequestRepository.js';
 import { IContextRepository } from '#root/shared/database/interfaces/IContextRepository.js';
-import { INotificationRepository } from '#root/shared/database/interfaces/INotificationRepository.js';
 import { notifyUser } from '#root/utils/pushNotification.js';
 import { normalizeKeysToLower } from '#root/utils/normalizeKeysToLower.js';
 import { appConfig } from '#root/config/app.js';
@@ -50,28 +56,22 @@ import {
   GetDetailedQuestionsQuery,
   QuestionResponse,
 } from '../classes/validators/QuestionVaidators.js';
-import { PreferenceDto } from '#root/modules/user/validators/UserValidators.js';
 import { QuestionLevelResponse } from '#root/modules/question/classes/transformers/QuestionLevel.js';
 import { NotificationService } from '#root/modules/notification/services/NotificationService.js';
 import { CORE_TYPES } from '#root/modules/core/types.js';
 import {
   IQuestionService,
-  QueueDetailsResponse,
-  QueueQuestionItem,
-  QueueExpertItem,
   QueueSectionName,
-  QueueSectionResult,
-  RawQueueQuestionRow,
+  PaeAnalyticsRow,
 } from '../interfaces/IQuestionService.js';
-import { isToday } from '#root/utils/date.utils.js';
 import { UserService } from '#root/modules/user/services/UserService.js';
 import { IReRouteRepository } from '#root/shared/database/interfaces/IReRouteRepository.js';
 import { sendEmailWithAttachment } from '#root/utils/mailer.js';
 import ExcelJS from 'exceljs';
 import { cosineSimilarity } from '../../../utils/cosine-similarity.js';
 import { IDuplicateQuestionRepository } from '#root/shared/database/interfaces/IDuplicateQuestionRepository.js';
+import { IFeedbackRepository } from '#root/shared/database/interfaces/IFeedbackRepository.js';
 import { chatbotSimilarityLogger } from '../logger/chatbot-similarity.logger.js';
-import { checkConceptDuplicate } from '#root/modules/question/aiservice/checkConceptDuplicate.js';
 import { ICropRepository } from '#root/shared/database/interfaces/ICropRepository.js';
 import { CHATBOT_TYPES } from '#root/modules/chatbot/types.js';
 import { AUDIT_TRAILS_TYPES } from '#root/modules/auditTrails/types.js';
@@ -84,11 +84,7 @@ import {
 } from '#root/modules/auditTrails/interfaces/IAuditTrails.js';
 import { IChatbotRepository } from '#root/shared/database/interfaces/IChatbotRepository.js';
 import { toObjectIdArray } from '#root/utils/normalizeToObjectIdArray.js';
-import { checkDuplicateQuestionHelper } from '../helpers/duplicateQuestionHelper.js';
-import {
-  DEFAULT_AUTO_ALLOCATE_EXPERTS_COUNT,
-  TOTAL_EXPERTS_LIMIT,
-} from '#root/shared/constants/general.js';
+import { runDuplicateCheckPipeline } from './helpers/duplicatePipeline.js';
 import { toTitleCase } from '#root/utils/ToTitlecase.js';
 import axios from 'axios';
 import { AccAgentService } from '#root/modules/acc-agent/services/AccAgentService.js';
@@ -112,9 +108,6 @@ export class QuestionService extends BaseService implements IQuestionService {
     @inject(CORE_TYPES.AIService)
     private readonly aiService: AiService,
 
-    @inject(GLOBAL_TYPES.AccAgentService)
-    private readonly accAgentService: AccAgentService,
-
     @inject(GLOBAL_TYPES.ContextRepository)
     private readonly contextRepo: IContextRepository,
 
@@ -132,9 +125,6 @@ export class QuestionService extends BaseService implements IQuestionService {
 
     @inject(GLOBAL_TYPES.AnswerRepository)
     private readonly answerRepo: IAnswerRepository,
-
-    @inject(GLOBAL_TYPES.NotificationRepository)
-    private readonly notificationRepository: INotificationRepository,
 
     @inject(GLOBAL_TYPES.NotificationService)
     private readonly notificationService: NotificationService,
@@ -157,35 +147,48 @@ export class QuestionService extends BaseService implements IQuestionService {
     @inject(GLOBAL_TYPES.UserService)
     private readonly userService: UserService,
 
-    @inject(Symbol.for('CallDetailsRepository'))
-    private readonly callDetailsRepository: ICallDetailsRepository,
     @inject(AUDIT_TRAILS_TYPES.AuditTrailsService)
     private readonly auditTrailsService: IAuditTrailsService,
 
     @inject(CORE_TYPES.AssignmentEngineService)
     private readonly assignmentEngine: AssignmentEngineService,
+    @inject(CORE_TYPES.FeedbackRepository)
+    private readonly feedbackRepo: IFeedbackRepository,
+
+    @inject(GLOBAL_TYPES.QuestionReportService)
+    private readonly questionReportService: IQuestionReportService,
+
+    @inject(GLOBAL_TYPES.PaeValidationService)
+    private readonly paeValidationService: IPaeValidationService,
+
+    @inject(GLOBAL_TYPES.FeedbackService)
+    private readonly feedbackService: IFeedbackService,
+
+    @inject(GLOBAL_TYPES.QuestionAiService)
+    private readonly questionAiService: IQuestionAiService,
+
+    @inject(GLOBAL_TYPES.DuplicateService)
+    private readonly duplicateService: IDuplicateService,
+
+    @inject(GLOBAL_TYPES.QueueService)
+    private readonly queueService: IQueueService,
+
+    @inject(GLOBAL_TYPES.RoleAssigneeService)
+    private readonly roleAssigneeService: IRoleAssigneeService,
+
+    @inject(GLOBAL_TYPES.AllocationService)
+    private readonly allocationService: IAllocationService,
+
+    @inject(GLOBAL_TYPES.ModeratorQueueService)
+    private readonly moderatorQueueService: IModeratorQueueService,
+
+    @inject(GLOBAL_TYPES.QuestionMaintenanceService)
+    private readonly maintenanceService: IQuestionMaintenanceService,
   ) {
     super(mongoDatabase);
   }
 
-  /**
-   * Helper function to truncate question text for notifications
-   */
-  private truncateQuestionText(
-    questionText: string,
-    maxLength: number = 50,
-  ): string {
-    if (!questionText) return 'Question';
-    if (questionText.length <= maxLength) return questionText;
-    return questionText.substring(0, maxLength) + '...';
-  }
 
-  private isQuestionUserTrainingTypeMatch(
-    user: IUser,
-    question: IQuestion,
-  ): boolean {
-    return (question.isTrainingQuestion === true) === (user.isTrainingUser === true);
-  }
 
   async createBulkQuestions(
     userId: string,
@@ -374,43 +377,159 @@ export class QuestionService extends BaseService implements IQuestionService {
   /** Standardise a state name across all questions: any question whose details.state matches
    *  one of `currentValues` (e.g. "punjab", "PUNJAB", "पंजाब") is set to `standardizedTo`
    *  (e.g. "Punjab"). Returns how many matched/were modified. */
-  async normalizeQuestionState(
-    currentValues: string[],
-    standardizedTo: string,
-  ): Promise<{ matched: number; modified: number }> {
-    const cleaned = (currentValues ?? [])
-      .map(v => (typeof v === 'string' ? v.trim() : ''))
-      .filter(Boolean);
-    const target = (standardizedTo ?? '').trim();
-    if (cleaned.length === 0) {
-      throw new BadRequestError('current values must be a non-empty array of strings');
-    }
-    if (!target) {
-      throw new BadRequestError('standardizedTo is required');
-    }
-    return this._withTransaction(async (session: ClientSession) => {
-      return this.questionRepo.normalizeQuestionState(cleaned, target, session);
-    });
+  // ── Admin / maintenance / normalization delegates to QuestionMaintenanceService ──
+  async normalizeQuestionState(currentValues: string[], standardizedTo: string) {
+    return this.maintenanceService.normalizeQuestionState(currentValues, standardizedTo);
   }
 
-  /** Standardise question district names, validating each `standardiseTo` against the
-   *  `districts` collection (districtNameEnglish). Matching ones update questions whose
-   *  details.district === existingName; non-matching names are returned untouched. */
-  async normalizeQuestionDistricts(
-    mappings: { existingName: string; standardiseTo: string }[],
-  ) {
-    const cleaned = (mappings ?? [])
-      .map(m => ({
-        existingName: typeof m?.existingName === 'string' ? m.existingName.trim() : '',
-        standardiseTo: typeof m?.standardiseTo === 'string' ? m.standardiseTo.trim() : '',
-      }))
-      .filter(m => m.existingName && m.standardiseTo);
-    if (cleaned.length === 0) {
-      throw new BadRequestError(
-        'mappings must be a non-empty array of { existingName, standardiseTo }',
-      );
+  async normalizeQuestionDistricts(mappings: {existingName: string; standardiseTo: string}[]) {
+    return this.maintenanceService.normalizeQuestionDistricts(mappings);
+  }
+
+  async findUnknownQuestionGeo() {
+    return this.maintenanceService.findUnknownQuestionGeo();
+  }
+
+  /**
+   * Bulk insert Question Collection questions with full validation.
+   * - Validates all questions before inserting any
+   * - Sets source to 'QUESTION_COLLECTION' (ignores any client-provided source)
+   * - Sets all auto-allocation flags to false
+   * - Creates QuestionSubmission records with empty queue (no allocation)
+   * - No duplicate checking, no expert allocation, no notifications
+   * - Triggers background processing for embeddings and crop normalization
+   */
+  async addQuestionCollection(
+    userId: string,
+    questions: any[],
+  ): Promise<{
+    success: boolean;
+    count: number;
+    questionIds: string[];
+  }> {
+    return this._addQuestionCollectionCore(userId, questions);
+  }
+
+  /**
+   * Core implementation - extracted to keep method small.
+   * Does not check auth or permissions (those are controller-layer concerns).
+   */
+  async _addQuestionCollectionCore(
+    userId: string,
+    questions: any[],
+  ): Promise<{
+    success: boolean;
+    count: number;
+    questionIds: string[];
+  }> {
+    if (!Array.isArray(questions) || questions.length === 0) {
+      throw new BadRequestError('Question Collection must contain at least one question');
     }
-    return this.questionRepo.normalizeQuestionDistricts(cleaned);
+
+    const validationErrors: Array<{index: number; field: string; message: string}> = [];
+
+    for (let i = 0; i < questions.length; i++) {
+      const q = questions[i];
+      if (!q.question || typeof q.question !== 'string' || !q.question.trim()) {
+        validationErrors.push({ index: i, field: 'question', message: 'Question text is required' });
+      }
+      if (!q.details || typeof q.details !== 'object') {
+        validationErrors.push({ index: i, field: 'details', message: 'Details object is required' });
+      } else {
+        const d = q.details;
+        if (!d.state || !d.state.trim()) validationErrors.push({ index: i, field: 'details.state', message: 'State is required' });
+        if (!d.district || !d.district.trim()) validationErrors.push({ index: i, field: 'details.district', message: 'District is required' });
+        if (!d.crop || !d.crop.trim()) validationErrors.push({ index: i, field: 'details.crop', message: 'Crop is required' });
+        if (!d.season || !d.season.trim()) validationErrors.push({ index: i, field: 'details.season', message: 'Season is required' });
+        if (!Array.isArray(d.domain) || d.domain.length === 0) {
+          validationErrors.push({ index: i, field: 'details.domain', message: 'Domain must be a non-empty array' });
+        }
+      }
+    }
+
+    if (validationErrors.length > 0) {
+      throw new BadRequestError(JSON.stringify({ success: false, message: 'Validation failed', errors: validationErrors }));
+    }
+
+    // Format and insert
+    const cropCache = new Map<string, string>();
+    const formatted: IQuestion[] = [];
+
+    for (let i = 0; i < questions.length; i++) {
+      const q = questions[i];
+      const d = q.details;
+
+      const priorityRaw = ((q.priority as string) || 'medium').toLowerCase() as IQuestionPriority;
+      const validPriorities: IQuestionPriority[] = ['low', 'medium', 'high', 'critical'];
+      const priority = validPriorities.includes(priorityRaw) ? priorityRaw : 'medium';
+
+      const rawCropName = (d.crop || '').toString().trim();
+      let normalised_crop: string | undefined;
+      if (rawCropName) {
+        const key = rawCropName.toLowerCase();
+        if (cropCache.has(key)) {
+          normalised_crop = cropCache.get(key);
+        } else {
+          try {
+            const existingCrop = await this.cropRepository.findByNameOrAlias(rawCropName);
+            if (existingCrop) {
+              normalised_crop = existingCrop.name;
+              cropCache.set(key, normalised_crop);
+            }
+          } catch (_) { /* ignore crop normalization failures */ }
+        }
+      }
+      const base: IQuestion = {
+        userId: userId?.trim() ? new ObjectId(userId) : null,
+        question: q.question.trim(),
+        priority,
+        source: 'QUESTION_COLLECTION',
+        status: 'open',
+        totalAnswersCount: 0,
+        contextId: null,
+        details: {
+          state: d.state.trim(),
+          district: d.district.trim(),
+          crop: rawCropName,
+          season: d.season.trim(),
+          domain: d.domain,
+          ...(normalised_crop !== undefined ? {normalised_crop} : {}),
+        },
+        isAutoAllocate: false,
+        autoAllocateModerator: false,
+        autoAllocateGateKeeper: false,
+        autoAllocateAuditor: false,
+        autoAllocatePaeValidationExpert: false,
+        autoAllocateFeedback: false,
+        embedding: [],
+        metrics: null,
+        text: `Question: ${q.question.trim()}`,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      formatted.push(base);
+    }
+    const insertedIds = await this._withTransaction(async (session: ClientSession) => {
+      const questionIds = await this.questionRepo.insertMany(formatted, session);
+      const submissions: IQuestionSubmission[] = questionIds.map((qId: string) => ({
+        questionId: new ObjectId(qId),
+        lastRespondedBy: null,
+        history: [],
+        queue: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+      await this.questionSubmissionRepo.addSubmissions(submissions, session);
+      return questionIds;
+    });
+
+    // Fire-and-forget background processing
+    startQuestionCollectionProcessing({ questionIds: insertedIds }).catch(err => {
+      console.error('[addQuestionCollection] Background processing error:', err);
+    });
+
+    return { success: true, count: insertedIds.length, questionIds: insertedIds };
   }
 
   async getAllocatedQuestions(
@@ -437,7 +556,11 @@ export class QuestionService extends BaseService implements IQuestionService {
   async getDetailedQuestions(
     query: GetDetailedQuestionsQuery,
     body: DetailedQuestionsBodyDto,
-  ): Promise<{ questions: IQuestion[]; totalPages: number }> {
+  ): Promise<{
+    questions: IQuestion[];
+    totalPages: number;
+    feedbackQuestions?: IQuestion[];
+  }> {
     let searchEmbedding: number[] | null = null;
 
     if (query?.search) {
@@ -455,630 +578,168 @@ export class QuestionService extends BaseService implements IQuestionService {
       }
     }
 
-    return this.questionRepo.findDetailedQuestions(
+    const result = await this.questionRepo.findDetailedQuestions(
       {
         ...query,
         searchEmbedding,
       },
       body,
     );
+
+    // Check if this is a dedicated view (moderator/gatekeeper/auditor assigned questions)
+    const {moderatorId, gateKeeperId, auditorId} = query;
+    const assignedUserId = moderatorId || gateKeeperId || auditorId;
+    if (assignedUserId) {
+      try {
+        const user = await this.userRepo.findById(assignedUserId);
+        const feedbacksAssigned = user?.feedbacksAssigned;
+        if (feedbacksAssigned && feedbacksAssigned.length > 0) {
+          // Fetch the feedback questions
+          const feedbackQuestionIds = feedbacksAssigned.map(id => {
+            if (typeof id === 'string') return new ObjectId(id);
+            return id;
+          });
+
+          const feedbackQuestions =
+            await this.questionRepo.findByIds(feedbackQuestionIds);
+          const feedbackQuestionsWithFlag = feedbackQuestions.map(q => ({
+            ...q,
+            isFeedbackQuestion: true,
+          }));
+
+          return {
+            ...result,
+            feedbackQuestions: feedbackQuestionsWithFlag,
+          };
+        }
+      } catch (err) {
+        console.error('Error fetching feedback questions:', err);
+      }
+    }
+
+    return result;
   }
 
-  async getQuestionFromRawContext(
-    // While text to speech
-    context: string,
-  ): Promise<GeneratedQuestionResponse[]> {
-    const questions = await this.aiService.getQuestionByContext(context);
-    // SAMPLE RESPONSE (mocked because API doesn't work locally)
-    /* const questions: any = {
-       reviewer: [
-         {
-           id: "697dbfb7622aa3a183070682",
-           question: "How to control stem borer grubs in paddy crop?",
-           answer: "Stem borer is one of the most destructive pests of paddy (rice) crop...",
-           source: "AGRI_EXPERT",
-           details: {
-             state: "Haryana",
-             district: "HISSAR",
-             crop: "Paddy",
-             season: "KHARIF",
-             domain: "Pest",
-           },
-           score: 0.9331517815589905,
-         },
-         {
-           id: "695b446528ae67127339da95",
-           question: "How to control Stem Borer infestation in Paddy?",
-           answer: "Stem borer is one of the most destructive pests affecting paddy crops in India...",
-           source: "AGRI_EXPERT",
-           details: {
-             state: "UTTAR PRADESH",
-             district: "CHANDAULI",
-             crop: "Paddy",
-             season: "Kharif",
-             domain: "Plant Protection",
-           },
-           score: 0.932569146156311,
-         },
-       ],
-   
-       golden: [
-         {
-           question: "How to prevent stem borer in paddy?",
-           answer: "Stem borer in paddy is a major pest and shows distinct symptoms...",
-           metadata: {
-             "Agri Specialist": "Gonnabathula Girishma",
-             Crop: "Paddy Dhan",
-             District: "YADADRI BHUVANAGIRI",
-             Season: "Kharif",
-             State: "TELANGANA",
-           },
-           score: 0.9287769794464111,
-         },
-       ],
-   
-       pop: [
-         {
-           text: "Rice stem borers: The larvae of these insects bore into the stem and cause damage from July to October...",
-           metadata: {
-             page_no: 24,
-             headings: ["A. Insect Pests"],
-             source:
-               "https://storage.googleapis.com/annam-dataset/pops/Punjab_Kharif_2025.pdf",
-           },
-           score: 0.9020636677742004,
-         },
-       ],
-     };*/
-    const merged = [
-      ...(questions.reviewer || []).map((item: any) => ({
-        question: item.question,
-        answer: item.answer,
-        agri_specialist: item.source || 'AGRI_EXPERT',
-        referenceSource: 'reviewer',
-      })),
-
-      ...(questions.golden || []).map((item: any) => ({
-        question: item.question,
-        answer: item.answer,
-        agri_specialist: item.metadata?.['Agri Specialist'] || 'Unknown',
-        referenceSource: 'golden',
-      })),
-
-      ...(questions.pop || []).map((item: any) => ({
-        question: 'Reference Information',
-        answer: item.text,
-        agri_specialist: 'POP_DOCUMENT',
-        referenceSource: 'pop',
-      })),
-    ];
-    const uniqueQuestions = Array.from(
-      new Map(merged.map(q => [q.question, q])).values(),
-    ).map(q => ({
-      ...q,
-      id: new ObjectId().toString(),
-    }));
-    return uniqueQuestions;
+  // ── AI / ACC-agent helpers delegate to QuestionAiService ──
+  async getQuestionFromRawContext(context: string) {
+    return this.questionAiService.getQuestionFromRawContext(context);
   }
 
-  /**
-   * Generate questions from call context (audio transcription)
-   */
   async getQuestionFromCallContext(
     context: string,
     state?: string,
     crop?: string,
-  ): Promise<GeneratedQuestionResponse[]> {
-    try {
-      const payload: any = { query: context };
-      if (state) payload.state = state;
-      if (crop) payload.crop = crop;
-
-      const agentSearchResponse = await axios.post(
-        'http://100.100.108.44:6002/search',
-        payload,
-        { timeout: 100000 },
-      );
-      console.log(
-        'Agent Search Output:',
-        JSON.stringify(agentSearchResponse.data, null, 2),
-      );
-
-      const data = agentSearchResponse.data || {};
-
-      // Send this in the appropriate format expected by the frontend
-      let formattedResponse: any[] = [];
-
-      if (
-        data &&
-        (Array.isArray(data.reviewer) ||
-          Array.isArray(data.golden) ||
-          Array.isArray(data.pop))
-      ) {
-        formattedResponse = [
-          ...(data.reviewer || []).map((item: any) => ({
-            question: item.question,
-            answer: item.answer || item.text,
-            agri_specialist:
-              item.agri_expert ||
-              item.agri_specialist ||
-              item.source ||
-              'AGRI_EXPERT',
-            referenceSource: 'reviewer',
-            id: item.id || new ObjectId().toString(),
-          })),
-          ...(data.golden || []).map((item: any) => ({
-            question: item.question,
-            answer: item.answer || item.text,
-            agri_specialist:
-              item.agri_expert ||
-              item.agri_specialist ||
-              item.metadata?.['Agri Specialist'] ||
-              'Unknown',
-            referenceSource: 'golden',
-            id: item.id || new ObjectId().toString(),
-          })),
-          ...(data.pop || []).map((item: any) => ({
-            question: 'Reference Information',
-            answer: item.text,
-            agri_specialist: 'POP_DOCUMENT',
-            referenceSource: 'pop',
-            id: item.id || new ObjectId().toString(),
-          })),
-        ];
-      } else if (data && Array.isArray(data.results)) {
-        // Map the results array from the agent_search response
-        formattedResponse = data.results.map((item: any) => ({
-          question: item.question || data.extracted_question || context,
-          answer: item.answer || item.text || 'Answer not available',
-          agri_specialist: item.source || 'AGRI_EXPERT',
-          referenceSource: 'agent_search',
-          id: item.id || new ObjectId().toString(),
-        }));
-      } else if (Array.isArray(data)) {
-        formattedResponse = data.map((item: any) => ({
-          question: item.question || context,
-          answer: item.answer || item.response || JSON.stringify(item),
-          agri_specialist: item.agri_specialist || item.source || 'AGRI_EXPERT',
-          referenceSource: item.referenceSource || 'agent_search',
-          id: item.id || new ObjectId().toString(),
-        }));
-      } else if (data && typeof data === 'object') {
-        formattedResponse = [
-          {
-            question: data.extracted_question || data.question || context,
-            answer: data.answer || data.response || JSON.stringify(data),
-            agri_specialist:
-              data.agri_specialist || data.source || 'AGRI_EXPERT',
-            referenceSource: data.referenceSource || 'agent_search',
-            id: data.id || new ObjectId().toString(),
-          },
-        ];
-      }
-
-      // Deduplicate by question text
-      const uniqueQuestions = Array.from(
-        new Map(formattedResponse.map(q => [q.question, q])).values(),
-      ).map(q => ({
-        ...q,
-        id: q.id || new ObjectId().toString(),
-      }));
-
-      return uniqueQuestions;
-    } catch (error) {
-      console.error('Failed to generate questions from call context:', error);
-      throw new InternalServerError(
-        'Failed to generate questions from call context',
-      );
-    }
+  ) {
+    return this.questionAiService.getQuestionFromCallContext(
+      context,
+      state,
+      crop,
+    );
   }
 
-  async getCallSummary(query: string): Promise<any> {
-    try {
-      const extractResponse = await axios.post(
-        'http://100.100.108.44:6002/extract',
-        { query },
-        { timeout: 100000 },
-      );
-      return extractResponse.data;
-    } catch (error) {
-      console.error('Failed to generate call summary:', error);
-      throw new InternalServerError('Failed to generate call summary');
-    }
+  async getCallSummary(query: string) {
+    return this.questionAiService.getCallSummary(query);
   }
 
-  /**
-   * HIL Flow: Create thread for ACC Agent
-   */
-  async createAccAgentThread(): Promise<{ thread_id: string }> {
-    try {
-      const result = await this.accAgentService.createThread();
-      return result;
-    } catch (error) {
-      console.error('[QuestionService] createAccAgentThread: Error', error);
-      throw new InternalServerError('Failed to create ACC Agent thread');
-    }
+  async createAccAgentThread() {
+    return this.questionAiService.createAccAgentThread();
   }
 
-  /**
-   * HIL Flow: Extract data from transcript
-   */
-  async extractAccAgentData(
-    threadId: string,
-    transcript: string,
-  ): Promise<{
-    extracted_query: string;
-    extracted_crop: string;
-    extracted_state: string;
-    extracted_district: string;
-    extracted_domain?: string | string[];
-    extracted_name?: string;
-    extracted_phone?: string;
-    extracted_age?: number;
-    extracted_gender?: string;
-    extracted_village?: string;
-    extracted_block?: string;
-    extracted_primary_crop?: string;
-  }> {
-    try {
-      const result = await this.accAgentService.extractData(threadId, transcript);
-
-      return result;
-    } catch (error) {
-      console.error('[QuestionService] extractAccAgentData: Error', error);
-      throw new InternalServerError('Failed to extract data using ACC Agent');
-    }
+  async extractAccAgentData(threadId: string, transcript: string) {
+    return this.questionAiService.extractAccAgentData(threadId, transcript);
   }
 
-  /**
-   * HIL Flow: Update state with human corrections
-   */
   async updateAccAgentState(
     threadId: string,
-    correctedData: {
-      query: string;
-      crop: string;
-      state: string;
-      district: string;
-      domain: string | string[];
-      season: string;
-      farmerName?: string;
-      farmerPhone?: string;
-      farmerAge?: number;
-      farmerGender?: string;
-      farmerVillage?: string;
-      farmerBlock?: string;
-      farmerPrimaryCrop?: string;
-    }
-  ): Promise<void> {
-    try {
-      await this.accAgentService.updateState(threadId, correctedData);
-    } catch (error) {
-      console.error('[QuestionService] updateAccAgentState: Error', error);
-      throw new InternalServerError('Failed to update ACC Agent state');
-    }
+    correctedData: Parameters<
+      IQuestionAiService['updateAccAgentState']
+    >[1],
+  ) {
+    return this.questionAiService.updateAccAgentState(threadId, correctedData);
   }
 
-  /**
-   * HIL Flow: Resume and get final answer
-   */
   async resumeAccAgentAndGetAnswer(
     threadId: string,
     callUuid?: string,
-    metadata?: QAMetadata
-  ): Promise<{ final_answer: string }> {
-    try {
-      const result = await this.accAgentService.resumeAndGetAnswer(threadId);
-
-      // If callUuid and metadata are provided, store Q/A pairs in call_details
-      if (callUuid && metadata) {
-        const qaPairs: QAPairs = {
-          metadata,
-          QnA: [
-            {
-              question: metadata.extracted_query,
-              answer: result.final_answer,
-              agri_specialist: 'ACC_AGENT',
-              referenceSource: 'acc_agent_hitl',
-              id: new ObjectId().toString()
-            }
-          ]
-        };
-
-        // Check if call_details document exists
-        const existingCallDetails = await this.callDetailsRepository.getByCallUuid(callUuid);
-
-        if (existingCallDetails) {
-          // Update existing document
-          await this.callDetailsRepository.updateQA_Pairs(callUuid, qaPairs);
-        } else {
-          console.warn(`[QuestionService] Call details document not found for callUuid: ${callUuid}. Creating new document.`);
-          // Create a new call_details document with the Q/A pairs
-          await this.callDetailsRepository.create({
-            callUuid,
-            QA_pairs: qaPairs,
-            status: 'completed',
-            direction: 'inbound',
-            caller: { transcript: '', translation: '', detectedLanguage: 'unknown' },
-            agent: { transcript: '', translation: '', detectedLanguage: 'unknown' }
-          });
-        }
-      }
-
-      return result;
-    } catch (error) {
-      console.error(
-        '[QuestionService] resumeAccAgentAndGetAnswer: Error',
-        error,
-      );
-      throw new InternalServerError(
-        'Failed to get final answer from ACC Agent',
-      );
-    }
+    metadata?: Parameters<
+      IQuestionAiService['resumeAccAgentAndGetAnswer']
+    >[2],
+  ) {
+    return this.questionAiService.resumeAccAgentAndGetAnswer(
+      threadId,
+      callUuid,
+      metadata,
+    );
   }
 
   async getAccAgentState(
     threadId: string,
     callUuid?: string,
-    metadata?: QAMetadata
-  ): Promise<any> {
-    try {
-      // 1. Resume the agent
-      await this.accAgentService.resumeAndGetAnswer(threadId);
-
-      // 2. Fetch the full thread state (with parsed final_answer, weather, and similar pairs)
-      const threadState = await this.accAgentService.getThreadState(threadId);
-
-      // 3. If callUuid and metadata are provided, store Q/A pairs in call_details
-      if (callUuid && metadata) {
-        const finalAnswerObj = threadState?.values?.final_answer;
-        const finalAnswerMarkdown = typeof finalAnswerObj === 'string' ? finalAnswerObj : finalAnswerObj?.final_answer || '';
-
-        const weather = finalAnswerObj?.weather || null;
-        const similarPair = finalAnswerObj?.gdb?.similar_pair1 || null;
-        const authorName = similarPair?.details?.[0]?.author_name || "";
-        const sourceName = similarPair?.details?.[0]?.source_name || "";
-        const sourceLink = similarPair?.details?.[0]?.source_link || "";
-
-        const qaPairs: QAPairs = {
-          metadata,
-          QnA: [
-            {
-              question: metadata.extracted_query,
-              answer: finalAnswerMarkdown,
-              agri_specialist: 'ACC_AGENT',
-              referenceSource: 'acc_agent_hitl',
-              id: new ObjectId().toString(),
-              ...(weather ? { weather } : {}),
-              ...(authorName ? { authorName } : {}),
-              ...(sourceName ? { sourceName } : {}),
-              ...(sourceLink ? { sourceLink } : {})
-            } as any
-          ]
-        };
-
-        // Check if call_details document exists
-        const existingCallDetails = await this.callDetailsRepository.getByCallUuid(callUuid);
-
-        if (existingCallDetails) {
-          // Update existing document
-          await this.callDetailsRepository.updateQA_Pairs(callUuid, qaPairs);
-        } else {
-          console.warn(`[QuestionService] Call details document not found for callUuid: ${callUuid}. Creating new document.`);
-          // Create a new call_details document with the Q/A pairs
-          await this.callDetailsRepository.create({
-            callUuid,
-            QA_pairs: qaPairs,
-            status: 'completed',
-            direction: 'inbound',
-            caller: { transcript: '', translation: '', detectedLanguage: 'unknown' },
-            agent: { transcript: '', translation: '', detectedLanguage: 'unknown' }
-          });
-        }
-      }
-
-      // 4. Return the full thread state
-      return threadState;
-    } catch (error) {
-      console.error('[QuestionService] getAccAgentState: Error resuming or fetching state', error);
-      throw new InternalServerError('Failed to resume or fetch ACC Agent state');
-    }
+    metadata?: Parameters<IQuestionAiService['getAccAgentState']>[2],
+  ) {
+    return this.questionAiService.getAccAgentState(threadId, callUuid, metadata);
   }
 
+  // ── Duplicate detection delegates to DuplicateService ──
+  async checkDuplicateQuestion(
+    baseQuestion: IQuestion,
+    details: IQuestion['details'],
+    logData: Record<string, any>,
+    session?: ClientSession,
+  ) {
+    return this.duplicateService.checkDuplicateQuestion(
+      baseQuestion,
+      details,
+      logData,
+      session,
+    );
+  }
 
-  /*async addQuestion(
-    userId: string,
-    body: AddQuestionBodyDto,
-  ): Promise<Partial<IQuestion>> {
-    try {
-      return this._withTransaction(async (session: ClientSession) => {
-        body = normalizeKeysToLower(body);
-        let {
-          question,
-          priority,
-          source = 'AGRI_EXPERT',
-          details,
-          context,
-        } = body;
+  async manualCheckDuplicate(questionId: string) {
+    return this.duplicateService.manualCheckDuplicate(questionId);
+  }
 
-        if (!details) {
-          const b: any = body;
-
-          details = {
-            state: b?.state || '',
-            district: b?.district || '',
-            crop: b?.crop || '',
-            season: b?.season || '',
-            domain: b?.domain || '',
-          };
-        }
-
-        let priorities = ['low', 'high', 'medium,'];
-        priority = priority.toLowerCase() as IQuestion['priority'];
-        if (!priorities.includes(priority)) {
-          priority = 'medium';
-        }
-        if (!question || question.trim() == '') {
-          throw new BadRequestError(`Question is required`);
-        }
-        if (
-          !details.crop ||
-          !details.district ||
-          !details.domain ||
-          !details.season ||
-          !details.state
-        ) {
-          throw new BadRequestError(`All fields are required`);
-        }
-        // Prevent duplicate questoin entry
-        const isQuestionExisit =
-          await this.questionRepo.getQuestionByQuestionText(
-            body?.question || '',
-            session,
-          );
-
-        // if (isQuestionExisit)
-        //   throw new BadRequestError(
-        //     `This question already exsist in database, try adding new one!`,
-        //   );
-
-        // 1. If context is provided, create context first and get contextId
-        let contextId: ObjectId | null = null;
-
-        if (context) {
-          //i) Create Context entry
-          const {insertedId} = await this.contextRepo.addContext(
-            context,
-            session,
-          );
-          //ii) convert insertedId to ObjectId
-          contextId = new ObjectId(insertedId);
-        }
-
-        // 2. Create Embedding for the question based on text
-        const text = `Question: ${question}`;
-
-        let textEmbedding = [];
-        const ENABLE_AI_SERVER = appConfig.ENABLE_AI_SERVER;
-
-        if (ENABLE_AI_SERVER) {
-          const {embedding} = await this.aiService.getEmbedding(text);
-          textEmbedding = embedding;
-        }
-
-        // 3. Create Question entry
-        const newQuestion: IQuestion = {
-          userId: userId && userId.trim() !== '' ? new ObjectId(userId) : null,
-          question,
-          priority,
-          source,
-          status: 'open',
-          totalAnswersCount: 0,
-          contextId,
-          details,
-          isAutoAllocate: true,
-          embedding: textEmbedding,
-          metrics: null,
-          aiInitialAnswer: body.aiInitialAnswer || '',
-          text,
-          createdAt: new Date(),
-
-          // createdAt: body.createdAt ? new Date(body.createdAt) : new Date(),
-          updatedAt: new Date(),
-        };
-        // 4. Save Question to DB
-        const savedQuestion = await this.questionRepo.addQuestion(
-          newQuestion,
-          session,
-        );
-
-        // 5. Fetch userId based on provided preference and create queue
-        // i) Find users matching the preference
-        const users = await this.userRepo.findExpertsByPreference(
-          details as PreferenceDto,
-          session,
-        );
-
-        // ii) Create queue from the users found
-        const intialUsersToAllocate = users.slice(0, 3);
-
-        const queue = intialUsersToAllocate // Limit to first 3 experts
-          .map(user => new ObjectId(user._id.toString()));
-
-        // for (const user of intialUsersToAllocate) {
-        //   const IS_INCREMENT = true;
-        //   const userId = user._id.toString();
-        //   await this.userRepo.updateReputationScore(
-        //     userId,
-        //     IS_INCREMENT,
-        //     session,
-        //   );
-        // }
-        if (intialUsersToAllocate) {
-          const IS_INCREMENT = true;
-          const userId = intialUsersToAllocate[0]._id.toString();
-          await this.userRepo.updateReputationScore(
-            userId,
-            IS_INCREMENT,
-            session,
-          );
-        }
-        // 6. Create an empty QuestionSubmission entry for the newly created question
-        const submissionData: IQuestionSubmission = {
-          questionId: new ObjectId(savedQuestion._id.toString()),
-          lastRespondedBy: null,
-          history: [],
-          queue,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        };
-
-        // 6. Save QuestionSubmission to DB
-        await this.questionSubmissionRepo.addSubmission(
-          submissionData,
-          session,
-        );
-
-        //send notification to the first assigned expert
-        if (intialUsersToAllocate[0]) {
-          let message = `A Question has been assigned for answering`;
-          let title = 'Answer Creation Assigned';
-          let entityId = savedQuestion._id.toString();
-          const user = intialUsersToAllocate[0]._id.toString();
-          const type: INotificationType = 'answer_creation';
-          await this.notificationService.saveTheNotifications(
-            message,
-            title,
-            entityId,
-            user,
-            type,
-          );
-        }
-        // 7. Return the saved question
-        return newQuestion;
-      });
-    } catch (error) {
-      console.error(error);
-      throw new InternalServerError(`Failed to add question: ${error}`);
-    }
-  }*/
-
-  /*async addQuestion(
+  async addQuestion(
     userId: string,
     body: AddQuestionBodyDto,
   ): Promise<AddQuestionResult> {
     const logData: Record<string, any> = {};
     try {
+      // Extract fields before normalizing keys to lowercase
+      const aiInitialAnswer = body.aiInitialAnswer || '';
+      const messageIdFromBody = body.messageId;
+      const threadIdFromBody = body.threadId;
+      const userIdFromBody = body.userId;
+      const referenceQuestionDetailsFromBody = body.referenceQuestionDetails;
+      const popContextFromBody = body.popContext;
+      const toolsUsed = body.tools_used || [];
+      const isTrainingQuestion = body.isTrainingQuestion === true;
+
       body = normalizeKeysToLower(body);
-  
       let {
         question,
         priority,
         source = 'AGRI_EXPERT',
         details,
         context,
+        originalquestion = '',
       } = body;
-  
+      if (body.details) {
+        body.details.state = toTitleCase(body.details.state);
+        body.details.district = toTitleCase(body.details.district as string);
+        body.details.crop = toTitleCase(body.details.crop as string);
+        body.details.domain = Array.isArray(body.details.domain)
+          ? body.details.domain
+          : body.details.domain
+            ? [body.details.domain]
+            : [];
+      }
+      const messageId = messageIdFromBody;
+      const threadId = threadIdFromBody;
+      const bodyUserId = userIdFromBody;
+      const referenceQuestionDetails = referenceQuestionDetailsFromBody;
+      const popContext = popContextFromBody;
+
       if (!details) {
         const b: any = body;
         details = {
@@ -1086,22 +747,31 @@ export class QuestionService extends BaseService implements IQuestionService {
           district: b?.district || '',
           crop: b?.crop || '',
           season: b?.season || '',
-          domain: b?.domain || '',
+          domain: Array.isArray(b?.domain)
+            ? b.domain
+            : b?.domain
+              ? [b.domain]
+              : [],
         };
       }
-  
-      const validPriorities = ['low', 'medium', 'high'];
+
+      const validPriorities = ['low', 'medium', 'high', 'critical'];
       priority = priority?.toLowerCase() as IQuestion['priority'];
       if (!validPriorities.includes(priority)) {
         priority = 'medium';
       }
-  
+      if (source === 'AJRASAKHA' || source === 'WHATSAPP') {
+        priority = 'high';
+      }
+
       if (!question?.trim()) {
         throw new BadRequestError(`Question is required`);
       }
-  
+
       if (
-        !details.crop ||
+        !(typeof details.crop === 'string'
+          ? details.crop.trim()
+          : details.crop?.name?.trim()) ||
         !details.district ||
         !details.domain ||
         !details.season ||
@@ -1115,162 +785,136 @@ export class QuestionService extends BaseService implements IQuestionService {
       logData.details = details;
       logData.source = source;
 
-      // 🔹 Create Embedding — OUTSIDE transaction
+      // ─── Extract raw crop name for background processing ───────────────────
+      // Crop normalization (DB lookup) is deferred to processQuestionInBackground
+      // to avoid blocking the response. This significantly improves response time.
+      const rawCropName =
+        typeof details.crop === 'string'
+          ? details.crop
+          : details.crop?.name || '';
+
+      // Store state/district/crop in Title Case (e.g. "andhra pradesh" -> "Andhra Pradesh").
+      details.crop = toTitleCase(rawCropName);
+      details.state = toTitleCase(details.state);
+      if (typeof details.district === 'string')
+        details.district = toTitleCase(details.district);
+      // NOTE: normalised_crop will be set in processQuestionInBackground after DB lookup
+
+      // 🔹 Embedding is generated in the background (see processQuestionInBackground),
+      // NOT here. The AI/chatbot upload has a short client timeout and was 504'ing on the
+      // synchronous embedding call, so the question id never made it back to LangGraph.
+      // Deferring it lets this endpoint return the id in well under a second.
       const text = `Question: ${question}`;
-      let textEmbedding: number[] = [];
+      const textEmbedding: number[] = [];
+      logData.embeddingGenerated = false;
+      logData.vectorLength = 0;
 
-
-      if (appConfig.ENABLE_AI_SERVER) {
-        const { embedding } = await this.aiService.getEmbedding(text);
-        textEmbedding = embedding;
-      }
-
-      logData.embeddingGenerated = textEmbedding.length > 0;
-      logData.vectorLength = textEmbedding.length;
-
-      // 🔥 Similarity Check — OUTSIDE transaction ($vectorSearch cannot run inside one)
-      let highestScore = 0;
-      let referenceQuestionId: ObjectId | null = null;
-      let referenceQuestion=''
-      
-      if (textEmbedding.length && source === 'AJRASAKHA') {
-        // No session passed here intentionally
-        const topSimilar = await this.questionRepo.findTopSimilarQuestions(
-          textEmbedding,
-          5,
-          { state: details.state, district: details.district, crop: typeof details.crop === 'string' ? details.crop : details.crop.name, domain: details.domain, season: details.season },
-        );
-
-        logData.totalMatches = topSimilar.length;
-        logData.matches = topSimilar.map((q) => ({
-          questionId: q._id,
-          question: q.question,
-          similarityScore: ((q._vectorSearchScore ?? 0) * 100).toFixed(2),
-        }));
-
-        if (topSimilar.length > 0) {
-          const best = topSimilar[0];
-          highestScore = (best._vectorSearchScore ?? 0) * 100;
-          referenceQuestionId = best._id as ObjectId;
-          referenceQuestion=best.question
-          logData.vectorLength = textEmbedding.length;
-          logData.referenceQuestionId = referenceQuestionId;
-        }
-
-      }
-
-      logData.highestScore = highestScore.toFixed(2);
-      logData.threshold = 85;      
-
-      // ✅ Everything that needs atomicity goes inside the transaction
       return this._withTransaction(async (session: ClientSession) => {
         // 🔹 Create Context
         let contextId: ObjectId | null = null;
 
         if (context) {
-          const { insertedId } = await this.contextRepo.addContext(context, session);
+          const {insertedId} = await this.contextRepo.addContext(
+            context,
+            session,
+          );
           contextId = new ObjectId(insertedId);
         }
-
         // 🔹 Create Base Question Object
         const baseQuestion: IQuestion = {
-          userId: userId?.trim() !== '' ? new ObjectId(userId) : null,
+          userId:
+            bodyUserId?.trim() || userId?.trim()
+              ? new ObjectId(bodyUserId?.trim() || userId)
+              : null,
           question,
           priority,
           source,
-          status: 'open',
+          status:
+            source === 'AJRASAKHA' || source === 'WHATSAPP'
+              ? 'pending'
+              : 'open',
           totalAnswersCount: 0,
           contextId,
           details,
-          isAutoAllocate: true,
+          isAutoAllocate: !(source === 'AJRASAKHA' || source === 'WHATSAPP'),
+          // New questions are eligible for gate-keeper / auditor auto-allocation by
+          // default; the cron only picks them up once they reach a matching status.
+          autoAllocateGateKeeper: true,
+          autoAllocateAuditor: true,
           embedding: textEmbedding,
           metrics: null,
-          aiInitialAnswer: body.aiInitialAnswer || '',
+          aiInitialAnswer,
           text,
+          toolsUsed,
           createdAt: new Date(),
           updatedAt: new Date(),
+          isTrainingQuestion,
+          ...(source !== 'AGRI_EXPERT' && {originalQuestion: originalquestion}),
+          ...(messageId && {messageId}),
+          ...(threadId && {threadId}),
+          ...(referenceQuestionDetails?.length && {referenceQuestionDetails}),
+          ...(popContext && {popContext}),
         };
-  
-        // =====================================================
-        // 🔥 IF SIMILAR → STORE AS DUPLICATE
-        // =====================================================
-        if (highestScore >= 85 && referenceQuestionId && referenceQuestion) {
-          const duplicateQuestion = {
-            ...baseQuestion,
-            similarityScore: Number(highestScore.toFixed(2)),
-            referenceQuestionId,
-            referenceQuestion
-          };
-          await this.duplicateQuestionRepository.addDuplicate(
-            duplicateQuestion,
-            session,
-          );
-  
-          logData.outcome = 'DUPLICATE_DETECTED';
-          logData.matchedQuestion = referenceQuestion;
-          logData.similarityScore = highestScore.toFixed(2);
-          chatbotSimilarityLogger.warn('ADD_QUESTION_LOG', logData);
 
-          return { isDuplicate: true, data: duplicateQuestion };
-        }
-  
-        // =====================================================
-        // 🔥 IF NOT SIMILAR → NORMAL FLOW
-        // =====================================================
-    
+        // 🔹 Save question
         logData.outcome = 'NEW_QUESTION_ADDED';
         chatbotSimilarityLogger.info('ADD_QUESTION_LOG', logData);
-
         const savedQuestion = await this.questionRepo.addQuestion(
           baseQuestion,
           session,
         );
-  
+
         if (!savedQuestion?._id) {
           throw new InternalServerError(`Failed to save question to database`);
         }
-  
-        const users = await this.userRepo.findExpertsByPreference(
-          details as PreferenceDto,
-          session,
-        );
-  
-        const initialUsersToAllocate = users.slice(0, 3);
-  
-        const queue = initialUsersToAllocate.map(
-          (user) => new ObjectId(user._id.toString()),
-        );
-  
-        if (initialUsersToAllocate[0]) {
-          await this.userRepo.updateReputationScore(
-            initialUsersToAllocate[0]._id.toString(),
-            true,
-            session,
-          );
-        }
-  
+        /* if(!body.threadId)
+        {
+           await this.questionRepo.updateQuestion(savedQuestion._id.toString(), {
+              isTesting: true,
+            });
+          return
+        }*/
+
+        // 🔹 Create bare submission record (expert queue populated in background)
         const submissionData: IQuestionSubmission = {
           questionId: new ObjectId(savedQuestion._id.toString()),
           lastRespondedBy: null,
           history: [],
-          queue,
+          queue: [],
           createdAt: new Date(),
           updatedAt: new Date(),
         };
-  
-        await this.questionSubmissionRepo.addSubmission(submissionData, session);
-  
-        if (initialUsersToAllocate[0]) {
-          await this.notificationService.saveTheNotifications(
-            `A Question has been assigned for answering`,
-            'Answer Creation Assigned',
-            savedQuestion._id.toString(),
-            initialUsersToAllocate[0]._id.toString(),
-            'answer_creation',
+        await this.questionSubmissionRepo.addSubmission(
+          submissionData,
+          session,
+        );
+
+        // 🔹 Kick off background processing (duplicate check, expert allocation, crop normalization, notifications)
+        const questionId = savedQuestion._id.toString();
+        const originalCropName = body.details?.crop;
+        setImmediate(() => {
+          this.processQuestionInBackground({
+            questionId,
+            source,
+            details,
+            baseQuestion: {...baseQuestion, _id: savedQuestion._id},
+            logData,
+            rawCropName: typeof originalCropName === 'string' ? originalCropName : originalCropName?.name || '',
+          }).catch((err: any) =>
+            console.error(
+              `[addQuestion] Background processing failed for questionId=${questionId}:`,
+              err?.message,
+            ),
           );
-        }
-  
-        return { isDuplicate: false, data: baseQuestion };
+        });
+
+        return {
+          data: {
+            ...baseQuestion,
+            _id: questionId,
+            userId: baseQuestion.userId?.toString?.(),
+          },
+        };
       });
     } catch (error) {
       console.error(error);
@@ -1279,128 +923,80 @@ export class QuestionService extends BaseService implements IQuestionService {
       logData.errorMessage = error.message;
       logData.stack = error.stack;
       chatbotSimilarityLogger.error('ADD_QUESTION_LOG', logData);
-            
+
       throw new InternalServerError(`Failed to add question: ${error}`);
     }
-  }*/
-
-  // Reusable duplicate detection helper.
-
-  async checkDuplicateQuestion(
-    baseQuestion: IQuestion,
-    details: IQuestion['details'],
-    logData: Record<string, any>,
-    session?: ClientSession,
-  ): Promise<{
-    isDuplicate: boolean;
-    duplicateData?: any;
-    isNonAgri?: boolean;
-    nonAgriData?: any;
-  }> {
-    return checkDuplicateQuestionHelper(
-      baseQuestion,
-      details,
-      logData,
-      this.aiService,
-      this.duplicateQuestionRepository,
-      session,
-    );
   }
 
-  async manualCheckDuplicate(questionId: string): Promise<{
-    message: string;
-    isDuplicate: boolean;
-    referenceQuestionId?: string;
-  }> {
-    const question = await this.questionRepo.getById(questionId);
+  private async processQuestionInBackground(params: {
+    questionId: string;
+    source: IQuestion['source'];
+    details: IQuestion['details'];
+    baseQuestion: IQuestion;
+    logData: Record<string, any>;
+    rawCropName?: string;
+  }): Promise<void> {
+    const {questionId, source, details, baseQuestion, logData, rawCropName} = params;
+    try {
+      // ─── Crop normalization ─────────────────────────────────────────────────
+      // This was moved from addQuestion to avoid blocking the response.
+      // Normalize crop against crop_master DB and update only the normalised_crop field.
+      if (rawCropName?.trim()) {
+        try {
+          const existingCrop = await this.cropRepository.findByNameOrAlias(rawCropName);
+          if (existingCrop) {
+            const normalisedCrop = existingCrop.name;
+            logData.cropNormalization = {
+              original: rawCropName,
+              resolved: existingCrop.name,
+              action:
+                rawCropName.trim().toLowerCase() === existingCrop.name
+                  ? 'EXACT_MATCH'
+                  : 'ALIAS_RESOLVED',
+            };
+            // Use updateNormalisedCrop to update only the normalised_crop field
+            // without replacing the entire details object
+            await this.questionRepo.updateNormalisedCrop(questionId, normalisedCrop);
+          } else {
+            // Crop not found — omit normalised_crop; moderator must add it via Agri Tech Management.
+            logData.cropNormalization = {
+              original: rawCropName,
+              action: 'NOT_FOUND',
+            };
+          }
+        } catch (cropError: any) {
+          console.error(
+            `[processQuestionInBackground] crop normalization failed for questionId=${questionId}:`,
+            cropError.message,
+          );
+          logData.cropNormalizationError = cropError.message;
+        }
+      }
 
-    if (question.referenceQuestionId) {
-      return {
-        message: 'Question already has a reference question assigned.',
-        isDuplicate: true,
-      };
-    }
-
-    const logData: Record<string, any> = { questionId, manual: true };
-    const result = await this.runDuplicateCheckPipeline(
-      question,
-      question.details,
-      logData,
-    );
-
-    if (result.isDuplicate) {
-      const refId =
-        result.referenceQuestionId instanceof ObjectId
-          ? result.referenceQuestionId
-          : result.referenceQuestionId
-            ? new ObjectId(String(result.referenceQuestionId))
-            : null;
-      
-      // Get submission to check queue length
-      const questionSubmission = await this.questionSubmissionRepo.getByQuestionId(questionId);
-      const queueLength = questionSubmission?.queue?.length || 0;
-      
-      // Only flip the status to 'duplicate' when the question is still open/delayed.
-      // For any other status (in-review, closed, etc.) the workflow is already past
-      // that point, so the status must not change — we just record the reference.
-      const canMarkDuplicate =
-        (question.status === 'open' || question.status === 'delayed') && queueLength === 0;
-      await this.questionRepo.updateQuestion(questionId, {
-        ...(canMarkDuplicate ? { status: 'duplicate' } : {}),
-        similarityScore: result.similarityScore,
-        referenceQuestionId: refId,
-        referenceQuestion: result.referenceQuestion,
-        referenceSource: result.referenceSource,
-        isDuplicateChecked: true,
-        ...(result.isExact !== undefined ? { isExact: result.isExact } : {}),
-      });
-      return {
-        message: canMarkDuplicate
-          ? 'Duplicate detected and question updated.'
-          : `Duplicate detected; status left unchanged (question is '${question.status}').`,
-        isDuplicate: true,
-        referenceQuestionId: refId?.toString(),
-      };
-    }
-
-    if (result.isQueueDuplicate) {
-      const refId = result.referenceQuestionId instanceof ObjectId
-        ? result.referenceQuestionId
-        : result.referenceQuestionId
-          ? new ObjectId(String(result.referenceQuestionId))
-          : null;
-      const canMarkQueue =
-        question.status === 'open' || question.status === 'delayed';
-      await this.questionRepo.updateQuestion(questionId, {
-        ...(canMarkQueue ? { status: 'queue_duplicate', isAutoAllocate: false } : {}),
-        similarityScore: result.similarityScore,
-        referenceQuestionId: refId,
-        referenceQuestion: result.referenceQuestion,
-        referenceSource: result.referenceSource,
-        isDuplicateChecked: true,
-      });
-      return {
-        message: canMarkQueue
-          ? 'Found in the GDB pending-duplicate queue.'
-          : `In GDB queue; status left unchanged (question is '${question.status}').`,
-        isDuplicate: false,
-        referenceQuestionId: refId?.toString(),
-      };
-    }
-
-    if (result.isNonAgri) {
-      await this.questionRepo.updateQuestion(questionId, {
-        status: 'non_agri',
-        isDuplicateChecked: true,
-      });
-      return { message: 'Question marked as non-agri.', isDuplicate: false };
-    }
-
-    await this.questionRepo.updateQuestion(questionId, {
-      isDuplicateChecked: true,
-    });
-    return { message: 'No duplicate found.', isDuplicate: false };
-  }
+      // ─── Embedding generation ───────────────────────────────────────────────
+      // Embedding was deferred out of the request path (so the id returns fast) — generate
+      // it here, before the duplicate pipeline that needs it, and persist it on the question.
+      if (
+        appConfig.ENABLE_AI_SERVER &&
+        (!baseQuestion.embedding || baseQuestion.embedding.length === 0)
+      ) {
+        try {
+          const {embedding} = await this.aiService.getEmbedding(
+            baseQuestion.text || `Question: ${baseQuestion.question}`,
+          );
+          if (embedding?.length) {
+            baseQuestion.embedding = embedding;
+            await this.questionRepo.updateQuestion(questionId, {embedding});
+            logData.embeddingGenerated = true;
+            logData.vectorLength = embedding.length;
+          }
+        } catch (err: any) {
+          console.error(
+            `[processQuestionInBackground] embedding generation failed for questionId=${questionId}:`,
+            err?.message,
+          );
+        }
+      }
 
   private async runDuplicateCheckPipeline(
     baseQuestion: IQuestion,
@@ -4598,707 +4194,1138 @@ export class QuestionService extends BaseService implements IQuestionService {
       // Only attempt re-allocation when the question still has isAutoAllocate: true.
       if (!question.isAutoAllocate) {
         console.log(
-          `[AbsentExpert] Skipping auto-reallocation for question ${questionId} — isAutoAllocate is false (moderator override).`,
+          `[ManualSingle] Question ${questionId} left for single-allocation cron (source=AGRI_EXPERT)`,
         );
-        continue;
+      } else {
+        const isTimeBoundedQuestion =
+          source === 'AJRASAKHA' || source === 'WHATSAPP';
+        let threadValidation;
+        if (isTimeBoundedQuestion) {
+          threadValidation = await this.validateTimeBoundQuestionThread(
+            questionId,
+            baseQuestion.threadId,
+          );
+          console.log('threadValidation ', threadValidation);
+          if (!threadValidation.isValid) {
+            console.log('Npt valid');
+            logData.outcome = 'TESTING_THREAD_ID';
+            logData.threadValidationReason = threadValidation.reason;
+            chatbotSimilarityLogger.warn('ADD_QUESTION_LOG', logData);
+
+            await this.questionRepo.updateQuestion(questionId, {
+              isTesting: true,
+            });
+            return;
+          }
+          const toolsUsed = baseQuestion?.details?.tools_used ?? [];
+          const hasKnowledgeBase = toolsUsed.includes('knowledge_base');
+          const hasDynamicTool = toolsUsed.some(
+            tool => tool !== 'knowledge_base',
+          );
+          const isDisclaimer = threadValidation?.data.content.some(
+            (item: any) =>
+              item?.type === 'ai' &&
+              item?.text?.includes('You will get the answer within 2 hours'),
+          );
+          const isDynamic =
+            !hasKnowledgeBase && hasDynamicTool && !isDisclaimer;
+          const isStaticAndDynamic =
+            (hasKnowledgeBase && hasDynamicTool) ||
+            (!hasKnowledgeBase && hasDynamicTool && isDisclaimer);
+          if (isDynamic) {
+            await this.questionRepo.updateQuestion(questionId, {
+              tag: 'dynamic',
+              status: 'dynamic',
+            });
+            // Entered a gate-keeper status → fill the gate-keeper queue now.
+            this.triggerRoleQueueAllocation('processQuestionInBackground');
+            return;
+          }
+
+          if (isStaticAndDynamic) {
+            await this.questionRepo.updateQuestion(questionId, {
+              status: 'dynamic',
+              tag: 'static_dynamic',
+              isAutoAllocate: true,
+            });
+            return;
+          }
+          // AJRASAKHA / WHATSAPP — GDB → embedding → LLM duplicate/non-agri pipeline
+          try {
+            const result = await runDuplicateCheckPipeline(
+              this.aiService,
+              baseQuestion,
+              details,
+              logData,
+            );
+
+            const refId =
+              result.referenceQuestionId instanceof ObjectId
+                ? result.referenceQuestionId
+                : result.referenceQuestionId
+                  ? new ObjectId(String(result.referenceQuestionId))
+                  : null;
+
+            // 1. Duplicate
+            if (result.isDuplicate) {
+              const refId =
+                result.referenceQuestionId instanceof ObjectId
+                  ? result.referenceQuestionId
+                  : result.referenceQuestionId
+                    ? new ObjectId(String(result.referenceQuestionId))
+                    : null;
+              await this.questionRepo.updateQuestion(questionId, {
+                status: 'duplicate',
+                similarityScore: result.similarityScore,
+                referenceQuestionId: refId,
+                referenceQuestion: result.referenceQuestion,
+                referenceSource: result.referenceSource,
+                ...(result.isExact !== undefined
+                  ? {isExact: result.isExact}
+                  : {}),
+              });
+              // Entered a gate-keeper status → fill the gate-keeper queue now.
+              this.triggerRoleQueueAllocation('processQuestionInBackground');
+              return;
+            }
+
+            // 2. Found in the GDB pending-duplicate queue → carry the matched reference
+            //    details and turn auto-allocate off.
+            if (result.isQueueDuplicate) {
+              await this.questionRepo.updateQuestion(questionId, {
+                status: 'queue_duplicate',
+                isAutoAllocate: false,
+                similarityScore: result.similarityScore,
+                referenceQuestionId: refId,
+                referenceQuestion: result.referenceQuestion,
+                referenceSource: result.referenceSource,
+              });
+              // Entered a gate-keeper status → fill the gate-keeper queue now.
+              this.triggerRoleQueueAllocation('processQuestionInBackground');
+              return;
+            }
+
+            // 3. Non-agri (LLM) → non_agri, else → open.
+            if (result.isNonAgri) {
+              await this.questionRepo.updateQuestion(questionId, {
+                status: 'non_agri',
+              });
+              return;
+            }
+
+            await this.questionRepo.updateQuestion(questionId, {
+              status: 'open',
+              isAutoAllocate: true,
+            });
+          } catch (pipelineError: any) {
+            console.error(
+              '[processQuestionInBackground] duplicate/queue pipeline failed, proceeding as open:',
+              pipelineError?.message,
+            );
+            await this.questionRepo.updateQuestion(questionId, {
+              status: 'open',
+              isAutoAllocate: true,
+            });
+          }
+        }
+
+        const [allModerators, taskForceModerators] = await Promise.all([
+          this.userRepo.findModerators(),
+          this.userRepo.getSpecialTaskForceModerators(),
+        ]);
+        const sourceLabel = source === 'AJRASAKHA' ? 'Ajrasakha' : 'WhatsApp';
+        const message = `A new question has been received from ${sourceLabel} and needs your attention.`;
+        const notificationType =
+          source === 'AJRASAKHA'
+            ? 'question_from_ajrasakha'
+            : 'question_from_whatsapp';
+
+        const moderators = [...allModerators, ...taskForceModerators].filter(
+          moderator => moderator.isTrainingUser !== true,
+        );
+
+        await Promise.all(
+          moderators.map((moderator: any) =>
+            this.notificationService.saveTheNotifications(
+              message,
+              'New Question Received',
+              questionId,
+              moderator._id.toString(),
+              notificationType,
+            ),
+          ),
+        );
+
+        // Time-bound expert allocation is handled exclusively by the
+        // reallocateTimeBoundQuestions cron to avoid double-allocation races.
+      }
+    } catch (error: any) {
+      console.error(
+        `[processQuestionInBackground] Failed for questionId=${questionId}:`,
+        error?.message,
+      );
+    }
+  }
+
+  /**
+   * Event-driven gate-keeper / auditor queue allocation (replaces the periodic cron).
+   * Call this right after a question enters a gate-keeper/auditor status (or a role
+   * assignee is freed). Fire-and-forget and best-effort: `runGateKeeperAuditorQueueCron`
+   * is idempotent (self-heals leaked assignees + fills both role queues), and any failure
+   * is swallowed so it can never roll back or disrupt the caller's own write.
+   */
+  private triggerRoleQueueAllocation(context: string): void {
+    void this.roleAssigneeService
+      .runGateKeeperAuditorQueueCron()
+      .catch(err =>
+        console.error(
+          `[${context}] event-driven gate-keeper/auditor allocation failed:`,
+          err?.message,
+        ),
+      );
+  }
+
+  /**
+   * Event-driven moderator-queue allocation (replaces the periodic moderator cron).
+   * Call this right after a question enters a moderator status (status → in-review /
+   * pae_submitted) OR a moderator is freed (finalizes an answer, submits feedback).
+   * Public so callers in other services (answer review, feedback) can trigger it after
+   * their own transaction commits. Fire-and-forget and best-effort: runModeratorQueueCron
+   * is idempotent, and any failure is swallowed so it can't disrupt the caller's write.
+   */
+  triggerModeratorQueueAllocation(context: string): void {
+    void this.moderatorQueueService
+      .runModeratorQueueCron()
+      .catch(err =>
+        console.error(
+          `[${context}] event-driven moderator-queue allocation failed:`,
+          err?.message,
+        ),
+      );
+  }
+
+  /**
+   * Event-driven PAE-validation queue allocation. Call after a PAE expert may have been
+   * freed (e.g. a question they held for validation was deleted) so a free PAE expert
+   * immediately picks up their next question. Fire-and-forget and best-effort:
+   * runPaeValidationQueueCron is idempotent and any failure is swallowed.
+   */
+  triggerPaeValidationQueueAllocation(context: string): void {
+    void this.paeValidationService
+      .runPaeValidationQueueCron()
+      .catch(err =>
+        console.error(
+          `[${context}] event-driven PAE-validation queue allocation failed:`,
+          err?.message,
+        ),
+      );
+  }
+
+  private async validateTimeBoundQuestionThread(
+    questionId: string,
+    threadId?: string,
+  ): Promise<{isValid: boolean; reason?: string; data?: any}> {
+    if (!threadId?.trim()) {
+      return {isValid: false, reason: 'THREAD_ID_MISSING'};
+    }
+
+    // Retry with backoff — the external thread system may not have the data
+    // ready immediately after question creation (race between add and processing).
+    const retryDelaysMs = [3000, 6000, 12000];
+    let lastError: any;
+    let hadSuccessfulApiCall = false;
+
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+      if (attempt > 0) {
+        const delay = retryDelaysMs[attempt - 1];
+        console.log(
+          `[validateTimeBoundQuestionThread] Retry ${attempt}/${retryDelaysMs.length} for questionId=${questionId} after ${delay}ms`,
+        );
+        await new Promise<void>(resolve => setTimeout(resolve, delay));
       }
 
-      const latestSubmission =
-        await this.questionSubmissionRepo.getByQuestionId(
-          questionId.toString(),
-          session,
+      try {
+        const matchedQuestion = await this.getMatchedQuestion(questionId);
+        hadSuccessfulApiCall = true; // API responded (even if no match returned)
+        if (matchedQuestion) {
+          return {isValid: true, data: matchedQuestion};
+        }
+      } catch (error: any) {
+        const notFoundMessages = [
+          'No matching WhatsApp message found',
+          'Question not found',
+          'Thread id not found',
+        ];
+        const isNotFound = notFoundMessages.some(msg =>
+          error?.message?.includes(msg),
         );
-
-      const UPDATED_QUEUE_LENGTH = latestSubmission.queue.length || 0;
-      const UPDATED_HISTORY_LENGTH = latestSubmission.history.length || 0;
-      if (UPDATED_QUEUE_LENGTH === 0) {
-        // if (question?.isAutoAllocate) {
-        await this.autoAllocateExperts(
-          questionId.toString(),
-          session,
-          // 3
-        );
-        // }
-        continue;
-      }
-
-      // let BATCH_EXPECTED_TO_ADD = 6;
-      // if (UPDATED_QUEUE_LENGTH < 3) {
-      //   BATCH_EXPECTED_TO_ADD = 3 - UPDATED_QUEUE_LENGTH;
-      // }
-      if (
-        UPDATED_QUEUE_LENGTH < DEFAULT_AUTO_ALLOCATE_EXPERTS_COUNT ||
-        (UPDATED_QUEUE_LENGTH === UPDATED_HISTORY_LENGTH &&
-          UPDATED_QUEUE_LENGTH < 10)
-      ) {
-        await this.autoAllocateExperts(
-          questionId.toString(),
-          session,
-          // BATCH_EXPECTED_TO_ADD,
+        if (isNotFound) {
+          hadSuccessfulApiCall = true; // API reachable — question simply not present yet
+        }
+        lastError = error;
+        console.warn(
+          `[validateTimeBoundQuestionThread] Attempt ${attempt + 1}/${retryDelaysMs.length + 1} failed for questionId=${questionId}: ${error?.message}`,
         );
       }
     }
-    console.log('Completed!');
+
+    console.error(
+      `[validateTimeBoundQuestionThread] All attempts exhausted for questionId=${questionId}:`,
+      lastError?.message,
+    );
+
+    // API responded but found no match → question is a test, mark isTesting
+    if (hadSuccessfulApiCall) {
+      return {isValid: false, reason: 'Thread_id_not_found'};
+    }
+
+    // All attempts threw errors (API failure) → don't mark isTesting, proceed normally
+    return {isValid: true, reason: lastError?.message || 'API_FAILED'};
+  }
+
+  async getQuestionDataById(questionId: string): Promise<IQuestion | null> {
+    try {
+      const question = await this.questionRepo.getById(questionId);
+      if (!question) return null;
+      return question;
+    } catch (error) {
+      console.error(error);
+      return null;
+    }
+  }
+
+  /**
+   * Resolve a question's normalised crop. If it's already set, return it. Otherwise
+   * try to resolve it from the crop master using the raw crop (same lookup used at
+   * question creation) and persist it on the question, so a crop registered in Agri
+   * Tech Management after the question was created (or missed by the backfill, which
+   * skips empty-string values and non-matching spellings) doesn't block approval.
+   * Returns the normalised crop name, or null if the raw crop isn't registered.
+   */
+  async ensureNormalisedCrop(
+    questionId: string,
+    session?: ClientSession,
+  ): Promise<string | null> {
+    const question = await this.questionRepo.getById(questionId, session);
+    const existing = question.details?.normalised_crop?.trim();
+    if (existing) return existing;
+
+    const rawCrop =
+      typeof question.details?.crop === 'string'
+        ? question.details.crop
+        : (question.details?.crop as any)?.name;
+    if (!rawCrop?.trim()) return null;
+
+    const resolved = await this.cropRepository.findByNameOrAlias(rawCrop);
+    if (!resolved?.name) return null;
+
+    await this.questionRepo.updateQuestion(
+      questionId,
+      {'details.normalised_crop': resolved.name} as any,
+      session,
+    );
+    return resolved.name;
+  }
+
+  async ensureNormalisedLocation(
+    questionId: string,
+    session?: ClientSession,
+  ): Promise<{valid: true}> {
+    const question = await this.questionRepo.getById(questionId, session);
+    const rawState = question.details?.state?.trim() ?? '';
+    const rawDistrict = question.details?.district?.trim() ?? '';
+
+    // ── State validation ──────────────────────────────────────────────────────
+    if (rawState) {
+      const statesCollection = await this.mongoDatabase.getCollection<{
+        stateNameEnglish: string;
+        aliases?: string[];
+      }>('states');
+
+      // Build a map: lowercase alias → canonical stateNameEnglish
+      const allStates = await statesCollection.find({}).toArray();
+      const aliasToState = new Map<string, string>();
+      for (const s of allStates) {
+        const canonical = s.stateNameEnglish;
+        // Map the canonical name itself (case-insensitive)
+        aliasToState.set(canonical.toLowerCase(), canonical);
+        // Map each alias
+        for (const alias of s.aliases ?? []) {
+          aliasToState.set(alias.toLowerCase(), canonical);
+        }
+      }
+
+      const stateKey = rawState.toLowerCase();
+      const normalisedState = aliasToState.get(stateKey);
+
+      if (!normalisedState) {
+        throw new BadRequestError(
+          `This question's state "${rawState}" is not registered in the system. Please add the correct state from the LGD Management section before approving this answer.`,
+        );
+      }
+
+      // Update if the canonical name differs from the raw value
+      if (normalisedState !== rawState) {
+        await this.questionRepo.updateQuestion(
+          questionId,
+          {'details.state': normalisedState} as any,
+          session,
+        );
+      }
+    }
+
+    // ── District validation ───────────────────────────────────────────────────
+    if (rawDistrict) {
+      const districtsCollection = await this.mongoDatabase.getCollection<{
+        districtNameEnglish: string;
+        aliases?: string[];
+      }>('districts');
+
+      // Build a map: lowercase alias → canonical districtNameEnglish
+      const allDistricts = await districtsCollection.find({}).toArray();
+      const aliasToDistrict = new Map<string, string>();
+      for (const d of allDistricts) {
+        const canonical = d.districtNameEnglish;
+        // Map the canonical name itself (case-insensitive)
+        aliasToDistrict.set(canonical.toLowerCase(), canonical);
+        // Map each alias
+        for (const alias of d.aliases ?? []) {
+          aliasToDistrict.set(alias.toLowerCase(), canonical);
+        }
+      }
+
+      const districtKey = rawDistrict.toLowerCase();
+      const normalisedDistrict = aliasToDistrict.get(districtKey);
+
+      if (!normalisedDistrict) {
+        throw new BadRequestError(
+          `This question's district "${rawDistrict}" is not registered in the system. Please add the correct district from the LGD Management section before approving this answer.`,
+        );
+      }
+
+      // Update if the canonical name differs from the raw value
+      if (normalisedDistrict !== rawDistrict) {
+        await this.questionRepo.updateQuestion(
+          questionId,
+          {'details.district': normalisedDistrict} as any,
+          session,
+        );
+      }
+    }
+
+    return {valid: true};
+  }
+
+  async getQuestionById(questionId: string): Promise<QuestionResponse> {
+    try {
+      return this._withTransaction(async (session: ClientSession) => {
+        const currentQuestion = await this.questionRepo.getById(questionId);
+
+        if (!currentQuestion)
+          throw new NotFoundError(
+            `Failed to find question with id: ${questionId}`,
+          );
+
+        // const currentAnswers = await this.answerRepo.getByQuestionId(
+        //   questionId,
+        //   session,
+        // );
+
+        const questionSubmissions =
+          await this.questionSubmissionRepo.getByQuestionId(
+            questionId,
+            session,
+          );
+
+        if (!questionSubmissions)
+          throw new NotFoundError(
+            `Failed to find question submission document of questionId: ${questionId}`,
+          );
+
+        const submissionHistory =
+          await this.questionSubmissionRepo.getDetailedSubmissionHistory(
+            questionId,
+            session,
+          );
+
+        // Only author needs to see ai initial answer
+        let aiInitialAnswer = currentQuestion.aiInitialAnswer;
+
+        const answers = await this.answerRepo.getByQuestionId(
+          questionId,
+          session,
+        );
+
+        if (answers && answers.length == 0)
+          aiInitialAnswer = currentQuestion.aiInitialAnswer;
+
+        let aiApprovedSources = currentQuestion.aiApprovedSources;
+
+        // Backward compatibility: old DB still has aiApprovedAnswer
+        if (!aiInitialAnswer && currentQuestion.aiApprovedAnswer) {
+          aiInitialAnswer = currentQuestion.aiApprovedAnswer;
+        }
+
+        // Existing fallback (keep this)
+        if (
+          currentQuestion.source === 'AJRASAKHA' &&
+          !aiInitialAnswer &&
+          answers &&
+          answers.length > 0
+        ) {
+          aiInitialAnswer = answers[0].answer;
+          aiApprovedSources = answers[0].sources;
+        }
+
+        return {
+          id: currentQuestion._id.toString(),
+          text: currentQuestion.question,
+          source: currentQuestion.source,
+          details: currentQuestion.details,
+          status: currentQuestion.status,
+          priority: currentQuestion.priority,
+          aiInitialAnswer,
+          aiApprovedSources,
+          isAutoAllocate: currentQuestion.isAutoAllocate,
+          createdAt: new Date(currentQuestion.createdAt).toLocaleString(),
+          updatedAt: new Date(currentQuestion.updatedAt).toLocaleString(),
+          totalAnswersCount: currentQuestion.totalAnswersCount,
+          history: submissionHistory,
+        };
+      });
+    } catch (error) {
+      throw new InternalServerError(
+        `Failed to get unanswered questions: ${error}`,
+      );
+    }
+  }
+
+  async updateQuestion(
+    questionId: string,
+    updates: Partial<IQuestion>,
+    threadUpdate?: boolean,
+  ): Promise<{modifiedCount: number}> {
+    try {
+      // ─── Normalize crop against crop_master DB (mirrors addQuestion logic) ───
+      // Lifted OUTSIDE the transaction: cropRepository calls don't use the session,
+      // so they shouldn't inflate the transaction scope.
+      if (updates.details) {
+        if (updates.details.state) {
+          updates.details.state = toTitleCase(updates.details.state);
+        }
+        if (updates.details.district) {
+          updates.details.district = toTitleCase(updates.details.district);
+        }
+        if (updates.details?.crop) {
+          const rawCropName =
+            typeof updates.details.crop === 'string'
+              ? updates.details.crop
+              : (updates.details.crop as any)?.name || '';
+          const cleanCropName = toTitleCase(rawCropName);
+          let normalised_crop = cleanCropName.toLowerCase();
+          if (rawCropName.trim()) {
+            try {
+              const existingCrop =
+                await this.cropRepository.findByNameOrAlias(rawCropName);
+              if (existingCrop) {
+                normalised_crop = existingCrop.name;
+              } else {
+                // Crop not found — auto-create it
+                // const normalizedName = rawCropName.trim().toLowerCase();
+                await this.cropRepository.createCrop(cleanCropName, '', []);
+                normalised_crop = cleanCropName;
+              }
+            } catch (cropError: any) {
+              console.error(
+                'Crop normalization warning (updateQuestion):',
+                cropError.message,
+              );
+            }
+          }
+          updates.details.crop = cleanCropName;
+          updates.details.normalised_crop = normalised_crop;
+        }
+      }
+      const result = await this._withTransaction(
+        async (session: ClientSession) => {
+          const existingQuestion = await this.questionRepo.getById(
+            questionId,
+            session,
+          );
+
+          if (!existingQuestion) {
+            throw new BadRequestError(
+              `Question with ID ${questionId} not found`,
+            );
+          }
+
+          // if (existingQuestion.status == 'closed')
+          //   throw new BadRequestError(
+          //     'You cannot modify a question that has already been closed.',
+          //   );
+
+          const answers = await this.answerRepo.getByQuestionId(
+            questionId,
+            session,
+          );
+          if (
+            updates.status === 'closed' &&
+            answers.every(answer => answer.isFinalAnswer === false)
+          ) {
+            throw new BadRequestError(
+              `Cannot close this question as it has non-final answer`,
+            );
+          }
+          if (threadUpdate) {
+            return await this.questionRepo.updateThreadId(
+              questionId,
+              updates.threadId!,
+              session,
+            );
+          }
+          // When a question is passed, remove it from any moderator's assignedQuestionIds
+          // so the cron sees them as available again. Keyed by questionId so a
+          // malformed/missing moderatorId can't leave an orphan entry behind.
+          if (updates.status === 'pass') {
+            await this.ensureNormalisedLocation(questionId, session);
+            // Check for pending allocations before allowing pass
+            const questionSubmission =
+              await this.questionSubmissionRepo.getByQuestionId(
+                questionId,
+                session,
+              );
+
+            if (questionSubmission) {
+              const queueLength = questionSubmission.queue.length;
+              const historyLength = questionSubmission.history.length;
+
+              // Condition 1: queue.length > 0 and history.length == 0
+              // This means it is assigned but not completed
+              if (queueLength > 0 && historyLength === 0) {
+                throw new BadRequestError(
+                  'Cannot pass the question. There is a pending reviewer allocation. Please remove the pending reviewer before passing the question.',
+                );
+              }
+
+              // Condition 2: queue.length > 0 and history.length > 0
+              // Check if the last history item status is 'in-review' AND question status is NOT 'in-review'
+              if (queueLength > 0 && historyLength > 0) {
+                const lastHistoryItem =
+                  questionSubmission.history[historyLength - 1];
+                if (
+                  lastHistoryItem.status === 'in-review' &&
+                  existingQuestion.status !== 'in-review'
+                ) {
+                  throw new BadRequestError(
+                    'Cannot pass the question. There is a pending reviewer allocation. Please remove the pending reviewer before passing the question.',
+                  );
+                }
+              }
+            }
+
+            try {
+              await this.userRepo.removeAssignedQuestionFromAllModerators(
+                questionId,
+                session,
+              );
+            } catch (err: any) {
+              console.error(
+                '[ModeratorQueue] Failed to clear passed question from moderators:',
+                err?.message,
+              );
+            }
+          }
+          // Auditor "Notify User" flow closes dynamic questions as `dynamic_closed` and
+          // duplicate questions as `duplicate_closed`. Stamp closedAt/isClosed just like the
+          // regular `closed` transition so analytics and closed-question filters treat them
+          // consistently.
+          if (
+            updates.status === 'dynamic_closed' ||
+            updates.status === 'duplicate_closed'
+          ) {
+            updates.isClosed = true;
+            updates.paeValidation = 'pending';
+            updates.autoAllocatePaeValidationExpert = true;
+            if (!updates.closedAt) updates.closedAt = new Date();
+          }
+          const updateResult = await this.questionRepo.updateQuestion(
+            questionId,
+            updates,
+            session,
+          );
+
+          // In-transaction: if the status changed, free any gate keeper / auditor whose
+          // handling scope the question has now left (pass / push-to-auditor / close, etc.)
+          // so the status change and the release commit atomically — a failure here rolls
+          // back the whole update, preventing a stuck assignee. (The queue cron still
+          // reconciles as a backstop for any release missed by other paths.)
+          if (!threadUpdate && updates.status) {
+            await this.freeRoleAssigneeOnStatusChange(
+              questionId,
+              updates.status,
+              session,
+            );
+          }
+
+          return updateResult;
+        },
+      );
+
+      // Event-driven gate-keeper / auditor allocation (replaces the periodic cron):
+      // fill the role queues now when this update made a question newly available to a
+      // role — it entered a gate-keeper/auditor status, its auto-allocate toggle was
+      // turned ON, OR it freed a role assignee (left their scope, via
+      // freeRoleAssigneeOnStatusChange above). Runs AFTER the transaction commits,
+      // best-effort and fire-and-forget, so it can never roll back the update.
+      if (
+        !threadUpdate &&
+        (updates.status ||
+          updates.autoAllocateGateKeeper === true ||
+          updates.autoAllocateAuditor === true)
+      ) {
+        this.triggerRoleQueueAllocation('updateQuestion');
+      }
+
+      // Event-driven moderator-queue allocation (replaces the periodic moderator cron):
+      // fill the moderator queue now when this update made a question newly available to a
+      // moderator — a status change (freed the moderator via finalize → 'closed'/pass, or
+      // made it a candidate → in-review / pae_submitted), OR its moderator auto-allocate
+      // toggle was turned ON (an in-review/pae_submitted question that was excluded now
+      // qualifies). Fire-and-forget, so it can never roll back the update.
+      if (
+        !threadUpdate &&
+        (updates.status || updates.autoAllocateModerator === true)
+      ) {
+        this.triggerModeratorQueueAllocation('updateQuestion');
+      }
+
+      return result;
+    } catch (error) {
+      throw new InternalServerError(`Failed to update question: ${error}`);
+    }
+  }
+
+  // ── Expert allocation & workload balancing delegates to AllocationService ──
+  async autoAllocateExperts(questionId: string, session?: ClientSession, BATCH_EXPECTED_TO_ADD?: number) {
+    const result = await this.allocationService.autoAllocateExperts(questionId, session, BATCH_EXPECTED_TO_ADD);
+    // When we own the transaction (no external session) it's committed now, so a question
+    // handed off to a moderator (→ in-review) is visible — fill the moderator queue. When a
+    // session is passed, the caller owns the commit and triggers after it (e.g. reviewAnswer).
+    if (!session) this.triggerModeratorQueueAllocation('autoAllocateExperts');
+    return result;
+  }
+
+  async toggleAutoAllocate(questionId: string) {
+    return this.allocationService.toggleAutoAllocate(questionId);
+  }
+
+  async allocateExperts(userId: string, questionId: string, experts: string[]) {
+    const result = await this.allocationService.allocateExperts(userId, questionId, experts);
+    // May have exhausted experts and handed the question to a moderator (→ in-review).
+    this.triggerModeratorQueueAllocation('allocateExperts');
+    return result;
+  }
+
+  async bulkAllocatePaeExperts(userId: string, questionIds: string[], paeExpertId: string) {
+    return this.allocationService.bulkAllocatePaeExperts(userId, questionIds, paeExpertId);
+  }
+
+  async removeExpertFromQueue(userId: string, questionId: string, index: number, options?: {skipAutoAllocate?: boolean}, session?: ClientSession) {
+    return this.allocationService.removeExpertFromQueue(userId, questionId, index, options, session);
+  }
+
+  async _removeExpertFromQueue(userId: string, questionId: string, index: number, options?: {skipAutoAllocate?: boolean}, session?: ClientSession) {
+    return this.allocationService._removeExpertFromQueue(userId, questionId, index, options, session);
+  }
+
+  async replaceQueueExpert(userId: string, questionId: string, levelIndex: number, newExpertId: string, isAuthor?: boolean, reasonForChange?: string) {
+    const result = await this.allocationService.replaceQueueExpert(userId, questionId, levelIndex, newExpertId, isAuthor, reasonForChange);
+    // May have exhausted experts and handed the question to a moderator (→ in-review).
+    this.triggerModeratorQueueAllocation('replaceQueueExpert');
+    return result;
+  }
+  async deleteQuestion(
+    questionId: string,
+    session?: ClientSession,
+  ): Promise<{deletedCount: number}> {
+    const execute = async (activeSession: ClientSession) => {
+      const question = await this.questionRepo.getById(
+        questionId,
+        activeSession,
+      );
+      if (!question) {
+        throw new BadRequestError(`Question with ID ${questionId} not found`);
+      }
+
+      // Delete all answers for this question
+      await this.answerRepo.deleteByQuestionId(questionId, activeSession);
+
+      // Fetch the submission to check history/queue
+      const questionSubmission =
+        await this.questionSubmissionRepo.getByQuestionId(
+          questionId,
+          activeSession,
+        );
+
+      const history = questionSubmission?.history || [];
+      if (history.length > 0) {
+        const lastHistoryEntry = history[history.length - 1];
+        if (!lastHistoryEntry) {
+          throw new BadRequestError(
+            `Invalid submission history for question ID: ${questionId}`,
+          );
+        }
+
+        const isUnderReviewWithoutAnswer =
+          lastHistoryEntry.status === 'in-review' && !lastHistoryEntry.answer;
+
+        if (isUnderReviewWithoutAnswer) {
+          const IS_INCREMENT = false;
+          const expertId = lastHistoryEntry.updatedBy?.toString();
+          if (!expertId) {
+            throw new BadRequestError(
+              `Expert ID missing in the last history entry for question ID: ${questionId}`,
+            );
+          }
+
+          await this.userRepo.updateReputationScore(
+            expertId,
+            IS_INCREMENT,
+            activeSession,
+          );
+        }
+      } else {
+        const IS_INCREMENT = false;
+        const expertId = questionSubmission?.queue?.[0]?.toString();
+        if (expertId) {
+          await this.userRepo.updateReputationScore(
+            expertId,
+            IS_INCREMENT,
+            activeSession,
+          );
+        }
+      }
+      // handle re-routed expert's reputation_score deduction when expert hasn't answered/reviewed yet (pending state)
+      const existingReRoute = await this.reRouteRepository.findByQuestionId(
+        questionId,
+        activeSession,
+      );
+
+      if (existingReRoute?.reroutes?.length) {
+        const lastReroute = existingReRoute.reroutes.at(-1);
+
+        if (lastReroute?.status === 'pending') {
+          const reroutedExpertId = lastReroute.reroutedTo?.toString();
+          if (reroutedExpertId) {
+            await this.userRepo.updateReputationScore(
+              reroutedExpertId,
+              false,
+              activeSession,
+            );
+          }
+        }
+      }
+
+      // Delete submissions and requests related to this question
+      await this.questionSubmissionRepo.deleteByQuestionId(
+        questionId,
+        activeSession,
+      );
+      await this.requestRepository.deleteByEntityId(questionId, activeSession);
+
+      // Delete duplicate question records referencing this question
+      await this.duplicateQuestionRepository.deleteByReferenceQuestionId(
+        questionId,
+        activeSession,
+      );
+
+      // Pull this question from every user's assignment arrays (moderator
+      // assignedQuestionIds, PAE paeValidationAssigned, feedback feedbacksAssigned) so no
+      // orphan reference is left behind after the question is gone.
+      await this.userRepo.removeQuestionFromAllUsers(questionId, activeSession);
+
+      // Finally, delete the question itself
+      return this.questionRepo.deleteQuestion(questionId, activeSession);
+    };
+
+    if (session) {
+      // Caller owns the transaction and its commit — it triggers the queue afterwards.
+      return execute(session);
+    }
+
+    const result = await this._withTransaction(
+      async (transactionSession: ClientSession) => execute(transactionSession),
+    );
+    // Deleting a question frees any moderator that held it — run the moderator queue so
+    // that freed moderator immediately picks up another in-review/pae_submitted question.
+    this.triggerModeratorQueueAllocation('deleteQuestion');
+    // It may also have freed a PAE expert (if the question was assigned for PAE validation)
+    // — run the PAE-validation queue so the freed expert picks up their next question.
+    this.triggerPaeValidationQueueAllocation('deleteQuestion');
+    return result;
+  }
+
+  async bulkDeleteQuestions(userId: string, questionIds: string[]) {
+    if (!questionIds || questionIds.length === 0) {
+      throw new BadRequestError('No question IDs found to delete!');
+    }
+
+    const jobId = startBulkDeleteWorker(questionIds, userId);
+    return {
+      jobId,
+      message: `Your bulk delete request for ${questionIds.length} question(s) is being processed in the background. Estimated time: ~ ${Math.ceil(questionIds.length * 0.6)} sec.`,
+    };
+  }
+
+  async getQuestionFullData(
+    questionId: string,
+    userId: string,
+  ): Promise<{
+    question: IQuestion | null;
+    approved_moderator: {name: string; email: string};
+    assigned_moderator: {name: string; email: string} | null;
+    assigned_gate_keeper: {name: string; email: string} | null;
+    assigned_auditor: {name: string; email: string} | null;
+    isAssignedModerator: boolean;
+    isAssignedGateKeeper: boolean;
+    isAssignedAuditor: boolean;
+  }> {
+    try {
+      const user = await this.userRepo.findById(userId);
+      const isExpert = user.role == 'expert';
+      const question = await this.questionRepo.getQuestionWithFullData(
+        questionId,
+        userId,
+        isExpert,
+      );
+      if (!question) {
+        return null;
+      }
+
+      let approved_moderator = {
+        name: '',
+        email: '',
+      };
+      if (question.status === 'closed') {
+        const answers = await this.answerRepo.getByQuestionId(questionId);
+        const finalizedAnswer = answers.find(answer => answer.isFinalAnswer);
+
+        if (
+          finalizedAnswer?.approvedBy &&
+          ObjectId.isValid(finalizedAnswer.approvedBy)
+        ) {
+          const moderator = await this.userRepo.findById(
+            finalizedAnswer.approvedBy,
+          );
+
+          if (moderator) {
+            approved_moderator = {
+              name: `${moderator.firstName} ${moderator.lastName}`,
+              email: moderator.email,
+            };
+          }
+        }
+      }
+
+      // Resolve the currently assigned moderator (if any). Guard against a malformed
+      // moderatorId (e.g. a serialized-Buffer object that stringifies to a non-hex
+      // value) so a bad value can't blow up the whole question fetch with a BSONError.
+      let assigned_moderator: {name: string; email: string} | null = null;
+      const assignedModeratorId = (question as any).moderatorId?.toString();
+      if (assignedModeratorId && ObjectId.isValid(assignedModeratorId)) {
+        const mod = await this.userRepo.findById(assignedModeratorId);
+        if (mod) {
+          assigned_moderator = {
+            name: `${mod.firstName} ${mod.lastName ?? ''}`.trim(),
+            email: mod.email,
+          };
+        }
+      }
+
+      // Resolve the currently assigned gate keeper / auditor (role queue), same as
+      // the moderator resolution above.
+      let assigned_gate_keeper: {name: string; email: string} | null = null;
+      const assignedGateKeeperId = (question as any).gateKeeperId?.toString();
+      if (assignedGateKeeperId && ObjectId.isValid(assignedGateKeeperId)) {
+        const u = await this.userRepo.findById(assignedGateKeeperId);
+        if (u) {
+          assigned_gate_keeper = {
+            name: `${u.firstName} ${u.lastName ?? ''}`.trim(),
+            email: u.email,
+          };
+        }
+      }
+      let assigned_auditor: {name: string; email: string} | null = null;
+      const assignedAuditorId = (question as any).auditorId?.toString();
+      if (assignedAuditorId && ObjectId.isValid(assignedAuditorId)) {
+        const u = await this.userRepo.findById(assignedAuditorId);
+        if (u) {
+          assigned_auditor = {
+            name: `${u.firstName} ${u.lastName ?? ''}`.trim(),
+            email: u.email,
+          };
+        }
+      }
+
+      // Whether the requesting user is the moderator this question is assigned to.
+      // Used by the UI to gate the Pass / Accept / Push to GDB actions.
+      const isAssignedModerator =
+        !!assignedModeratorId && assignedModeratorId === userId;
+      // Same, for the gate keeper / auditor role queues — computed server-side to
+      // avoid ObjectId serialization mismatches when comparing ids on the client.
+      const isAssignedGateKeeper =
+        !!assignedGateKeeperId && assignedGateKeeperId === userId;
+      const isAssignedAuditor =
+        !!assignedAuditorId && assignedAuditorId === userId;
+
+      // Resolve user email from conversation collection using threadId
+      let threadUserEmail: string | null = null;
+      if (question.threadId) {
+        threadUserEmail =
+          await this.chatbotRepository.getUserEmailByConversationId(
+            question.threadId,
+          );
+      }
+
+      return {
+        question: {
+          ...question,
+          threadUserEmail,
+        },
+        approved_moderator,
+        assigned_moderator,
+        assigned_gate_keeper,
+        assigned_auditor,
+        isAssignedModerator,
+        isAssignedGateKeeper,
+        isAssignedAuditor,
+      };
+    } catch (error) {
+      throw new InternalServerError(`Failed to fetch question data: ${error}`);
+    }
+  }
+
+  // ── Role-assignee management delegates to RoleAssigneeService ──
+  async changeQuestionModerator(questionId: string, moderatorId: string) {
+    return this.roleAssigneeService.changeQuestionModerator(questionId, moderatorId);
+  }
+
+  async removeQuestionModerator(questionId: string) {
+    const result =
+      await this.roleAssigneeService.removeQuestionModerator(questionId);
+    // Removing the moderator frees them AND re-queues the question (back to an
+    // unassigned in-review/pae_submitted candidate) — run the moderator queue so both
+    // the question and the freed moderator are immediately re-matched.
+    this.triggerModeratorQueueAllocation('removeQuestionModerator');
+    return result;
+  }
+
+  async getRoleAssigneeDashboard(
+    userId: string,
+    role: 'gate_keeper' | 'auditor' | 'moderator',
+    page: number,
+    limit: number,
+    search?: string,
+    startDate?: Date,
+    endDate?: Date,
+    dateFilterType?: 'assigned' | 'completed' | 'both',
+  ) {
+    return this.roleAssigneeService.getRoleAssigneeDashboard(userId, role, page, limit, search, startDate, endDate, dateFilterType);
+  }
+
+  async changeQuestionRoleAssignee(
+    questionId: string,
+    role: 'gate_keeper' | 'auditor',
+    userId: string,
+    actorName?: string,
+  ) {
+    return this.roleAssigneeService.changeQuestionRoleAssignee(questionId, role, userId, actorName);
+  }
+
+  async removeQuestionRoleAssignee(
+    questionId: string,
+    role: 'gate_keeper' | 'auditor',
+    actorName?: string,
+  ) {
+    const result = await this.roleAssigneeService.removeQuestionRoleAssignee(
+      questionId,
+      role,
+      actorName,
+    );
+    // Removing an assignee frees BOTH the question (back to the unassigned queue) and
+    // the person — fill the role queues now so the question is re-matched and the freed
+    // gate keeper / auditor can immediately receive another question.
+    this.triggerRoleQueueAllocation('removeQuestionRoleAssignee');
+    return result;
+  }
+
+  async getAllocatedQuestionPage(userId: string, questionId: string) {
+    return this._withTransaction(async session => {
+      return this.questionRepo.getAllocatedQuestionPage(
+        userId,
+        questionId,
+        session,
+      );
+    });
+  }
+
+  async getQuestionAndReviewLevel(
+    query: GetDetailedQuestionsQuery,
+  ): Promise<QuestionLevelResponse> {
+    return this._withTransaction(async session => {
+      let searchEmbedding: number[] | null = null;
+
+      if (query?.search) {
+        try {
+          // const embedding=[]
+          const {embedding} = await this.aiService.getEmbedding(query.search);
+          searchEmbedding = embedding;
+        } catch (err) {
+          console.error(
+            'Embedding generation failed, falling back to normal search:',
+            err,
+          );
+          searchEmbedding = null;
+        }
+      }
+
+      return this.questionRepo.getQuestionsAndReviewLevel({
+        ...query,
+        searchEmbedding,
+      });
+    });
+  }
+
+  async runAbsentScript() {
+    const result = await this.allocationService.runAbsentScript();
+    // The absent-expert cleanup reclaims questions from blocked experts and pushes them
+    // back to in-review — run the moderator queue so free moderators pick them up.
+    this.triggerModeratorQueueAllocation('runAbsentScript');
+    return result;
+  }
+
+  async findAbsentExperts(session: ClientSession) {
+    return this.allocationService.findAbsentExperts(session);
+  }
+
+  async cleanupQuestionSubmissions(absentExpertIds: string[], session: ClientSession) {
+    return this.allocationService.cleanupQuestionSubmissions(absentExpertIds, session);
   }
 
   async balanceWorkload_copy() {
-    return await this._withTransaction(async session => {
-      try {
-        const lessWorkloadExperts =
-          await this.userRepo.findActiveLowReputationExpertsToday(session);
-        const MAX_PER_EXPERT = 5;
-        const maxAssignments = lessWorkloadExperts.length * MAX_PER_EXPERT;
-        if (!lessWorkloadExperts.length) {
-          return {
-            message: 'No Expert present to Reallocate question ',
-            expertsInvolved: 0,
-            submissionsProcessed: 0,
-          };
-        }
-
-        const delayedSubmissions =
-          await this.questionSubmissionRepo.findQuestionsNeedingEscalation(
-            maxAssignments,
-            session,
-          );
-        if (!delayedSubmissions.length) {
-          return {
-            message: 'No delayed questions present to Reallocate',
-            expertsInvolved: 0,
-            submissionsProcessed: 0,
-          };
-        }
-
-        //  const submissionsToProcess = delayedSubmissions.slice(0, maxAssignments);
-
-        // -----------------------------
-        // 🎯 Round Robin Distribution
-        // -----------------------------
-        /* const assignments: Record<string, any[]> = {};
-        lessWorkloadExperts.forEach(e => (assignments[e._id.toString()] = []));
-  
-        let expertIndex = 0;
-        for (const submission of submissionsToProcess) {
-          const expert = lessWorkloadExperts[expertIndex];
-          assignments[expert._id.toString()].push(submission);
-          expertIndex = (expertIndex + 1) % lessWorkloadExperts.length;
-        }*/
-        // -----------------------------
-        // 🎯 Smart Round Robin Distribution
-        // -----------------------------
-        const assignments: Record<string, any[]> = {};
-        const expertLoad: Record<string, number> = {};
-
-        lessWorkloadExperts.forEach(e => {
-          const id = e._id.toString();
-          assignments[id] = [];
-          expertLoad[id] = 0;
-        });
-
-        let expertIndex = 0;
-        console.log(
-          'the assignments coming=====',
-          delayedSubmissions.length,
-          assignments,
-        );
-        console.log('the delayed questions====', expertLoad);
-
-        for (const submission of delayedSubmissions) {
-          let attempts = 0;
-          let assigned = false;
-
-          // Build a set of experts who already handled this submission
-          const historyExpertIds = new Set(
-            (submission.history || []).map(h => h.updatedBy?.toString()),
-          );
-
-          /*const queueExpertIds = new Set(
-    (submission.queue || []).map(q => q.toString()),
-  );*/
-          const firstExpertId = submission.queue?.[0]?.toString();
-          const queueExpertIds = new Set(firstExpertId ? [firstExpertId] : []);
-
-          while (attempts < lessWorkloadExperts.length && !assigned) {
-            const expert = lessWorkloadExperts[expertIndex];
-            const expertId = expert._id.toString();
-
-            const alreadyInHistory = historyExpertIds.has(expertId);
-            const alreadyInQueue = queueExpertIds.has(expertId);
-            const overloaded = expertLoad[expertId] >= MAX_PER_EXPERT;
-
-            if (!alreadyInHistory && !alreadyInQueue && !overloaded) {
-              assignments[expertId].push(submission);
-              expertLoad[expertId]++;
-              assigned = true;
-            }
-
-            expertIndex = (expertIndex + 1) % lessWorkloadExperts.length;
-            attempts++;
-          }
-
-          if (!assigned) {
-            console.warn(
-              `No eligible expert found for submission ${submission._id}`,
-            );
-            // Optional: push to fallback/manual bucket
-          }
-        }
-        const totalAssigned = Object.values(assignments).reduce(
-          (sum, arr) => sum + arr.length,
-          0,
-        );
-
-        // -----------------------------
-        // 🔄 Process Each Assignment
-        // -----------------------------
-        for (const expertId in assignments) {
-          const expertSubmissions = assignments[expertId];
-
-          for (const submission of expertSubmissions) {
-            const submissionId = submission._id;
-            const queue = submission.queue || [];
-            const history = submission.history || [];
-            const now = new Date();
-
-            // =========================
-            // 🟢 TYPE A — No History
-            // =========================
-            if (history.length === 0) {
-              const firstExpert = queue[0]?.toString();
-
-              // Penalize only first queued expert
-              if (firstExpert) {
-                await this.userRepo.updateReputationScore(
-                  firstExpert,
-                  false,
-                  session,
-                );
-              }
-
-              await this.questionSubmissionRepo.updateById(
-                submissionId,
-                {
-                  $set: {
-                    queue: [new ObjectId(expertId)],
-                    createdAt: now,
-                    updatedAt: now,
-                  },
-                },
-                session,
-              );
-
-              await this.userRepo.updateReputationScore(
-                expertId,
-                true,
-                session,
-              );
-
-              await this.notificationService.saveTheNotifications(
-                'A Question has been assigned for answering',
-                'Answer Creation Assigned',
-                submission.questionId.toString(),
-                expertId,
-                'answer_creation',
-              );
-
-              continue;
-            }
-
-            // =========================
-            // 🔵 TYPE B — Has History
-            // =========================
-            const lastHistory = history[history.length - 1];
-
-            if (lastHistory?.status === 'in-review') {
-              const stuckExpertId = lastHistory.updatedBy?.toString();
-
-              // Find stuck expert index
-              const stuckIndex = queue.findIndex(
-                q => q.toString() === stuckExpertId,
-              );
-
-              // Keep only experts before stuck one
-              const newQueue =
-                stuckIndex > -1 ? queue.slice(0, stuckIndex) : [];
-
-              // Add new expert
-              newQueue.push(new ObjectId(expertId));
-              // rebuild history safely
-              const updatedHistory = history.slice(0, -1);
-              updatedHistory.push({
-                updatedBy: new ObjectId(expertId),
-                status: 'in-review',
-                createdAt: now,
-                updatedAt: now,
-              });
-
-              await this.questionSubmissionRepo.updateById(
-                submissionId,
-                {
-                  $set: {
-                    queue: newQueue,
-                    history: updatedHistory,
-                    updatedAt: now,
-                  },
-                },
-                session,
-              );
-
-              // Penalize stuck expert
-              if (stuckExpertId) {
-                await this.userRepo.updateReputationScore(
-                  stuckExpertId,
-                  false,
-                  session,
-                );
-              }
-
-              // Reward new expert
-              await this.userRepo.updateReputationScore(
-                expertId,
-                true,
-                session,
-              );
-              await this.notificationService.saveTheNotifications(
-                'A new Review has been assigned to you',
-                'New Review Assigned',
-                submission.questionId.toString(),
-                expertId,
-                'peer_review',
-              );
-            }
-          }
-        }
-        return {
-          message: 'Successfully ReAllocated delayed Questions',
-          expertsInvolved: lessWorkloadExperts.length,
-          submissionsProcessed: totalAssigned,
-        };
-      } catch (error) {
-        throw new InternalServerError(`Failed to balance workload: ${error}`);
-      }
-    });
+    return this.allocationService.balanceWorkload_copy();
   }
 
-  async balanceWorkload(
-    session?: ClientSession,
-    type?: string,
-  ): Promise<{
-    message: string;
-    expertsInvolved: number;
-    submissionsProcessed: number;
-    inactiveExpertsFound?: number;
-  }> {
-    console.log(`[QuestionService] balanceWorkload called with type: ${type}`);
-
-    // ==========================================
-    // 🚩 Path 1: Inactive to Active Reallocation
-    // ==========================================
-    if (type === 'inactive') {
-      const lessWorkloadExperts =
-        await this.userRepo.findActiveLowReputationExpertsToday(session);
-      console.log(
-        `[QuestionService] [Path 1] Found ${lessWorkloadExperts.length} active experts for replacement`,
-      );
-
-      if (!lessWorkloadExperts.length) {
-        return {
-          message:
-            'No active experts with low workload available for balancing',
-          expertsInvolved: 0,
-          submissionsProcessed: 0,
-        };
-      }
-
-      const inactiveExperts =
-        await this.userRepo.findInactiveOrBlockedExperts(session);
-      const inactiveExpertIds = inactiveExperts.map(u => u._id.toString());
-
-      console.log(
-        `[QuestionService] [Path 1] Found ${inactiveExpertIds.length} inactive/blocked experts to clean`,
-      );
-
-      if (inactiveExpertIds.length === 0) {
-        return {
-          message: 'No inactive or blocked experts found',
-          expertsInvolved: lessWorkloadExperts.length,
-          submissionsProcessed: 0,
-        };
-      }
-
-      const targetSubmissions =
-        await this.questionSubmissionRepo.findSubmissionsWithExpertsInQueue(
-          inactiveExpertIds,
-          session,
-        );
-      console.log(
-        `[QuestionService] [Path 1] Found ${targetSubmissions.length} active tasks owned by inactive experts`,
-      );
-
-      if (!targetSubmissions.length) {
-        return {
-          message: 'No active tasks found for inactive experts',
-          expertsInvolved: lessWorkloadExperts.length,
-          submissionsProcessed: 0,
-        };
-      }
-
-      const assignments: Record<string, any[]> = {};
-      const expertLoad: Record<string, number> = {};
-      const MAX_PER_EXPERT = 5;
-
-      lessWorkloadExperts.forEach(e => {
-        const id = e._id.toString();
-        assignments[id] = [];
-        expertLoad[id] = 0;
-      });
-
-      let expertIndex = 0;
-
-      for (const submission of targetSubmissions) {
-        let attempts = 0;
-        let assigned = false;
-
-        const historyExpertIds = new Set(
-          (submission.history || []).map(h => h.updatedBy?.toString()),
-        );
-        const currentQueueIds = new Set(
-          (submission.queue || []).map(id => id.toString()),
-        );
-
-        while (attempts < lessWorkloadExperts.length && !assigned) {
-          const expert = lessWorkloadExperts[expertIndex];
-          const expertId = expert._id.toString();
-
-          if (
-            !historyExpertIds.has(expertId) &&
-            !currentQueueIds.has(expertId) &&
-            expertLoad[expertId] < MAX_PER_EXPERT
-          ) {
-            assignments[expertId].push(submission);
-            expertLoad[expertId]++;
-            assigned = true;
-          }
-
-          expertIndex = (expertIndex + 1) % lessWorkloadExperts.length;
-          attempts++;
-        }
-      }
-
-      const flatAssignments: { submissionId: string; expertId: string }[] = [];
-      for (const expertId in assignments) {
-        for (const submission of assignments[expertId]) {
-          flatAssignments.push({
-            submissionId: submission._id.toString(),
-            expertId,
-          });
-        }
-      }
-
-      startBalanceWorkloadWorkers(flatAssignments, inactiveExpertIds);
-
-      return {
-        message: 'Inactive-to-Active reallocation started in background',
-        inactiveExpertsFound: inactiveExpertIds.length,
-        expertsInvolved: lessWorkloadExperts.length,
-        submissionsProcessed: flatAssignments.length,
-      };
-    }
-
-    // ==========================================
-    // 🚩 Path 2: Default ReAllocate (Escalation)
-    // ==========================================
-    else {
-      const lessWorkloadExperts =
-        await this.userRepo.findActiveLowReputationExpertsToday(session);
-
-      console.log(
-        `[QuestionService] Found ${lessWorkloadExperts.length} active experts with low workload`,
-      );
-
-      const MAX_PER_EXPERT = 5;
-      const maxAssignments = lessWorkloadExperts.length * MAX_PER_EXPERT;
-
-      if (!lessWorkloadExperts.length) {
-        return {
-          message:
-            'No Expert Present To Reallocate Questions .No action needed.',
-          expertsInvolved: 0,
-          submissionsProcessed: 0,
-        };
-      }
-
-      const delayedSubmissions =
-        await this.questionSubmissionRepo.findQuestionsNeedingEscalation(
-          maxAssignments,
-          session,
-        );
-
-      console.log(
-        `[QuestionService] Found ${delayedSubmissions.length} delayed submissions needing escalation`,
-      );
-
-      if (!delayedSubmissions.length) {
-        return {
-          message:
-            'No questions are pending allocation for more than one hour. No action needed.',
-          expertsInvolved: 0,
-          submissionsProcessed: 0,
-        };
-      }
-
-      await this._withTransaction(async session => {
-        for (const submission of delayedSubmissions as any[]) {
-          const question = submission.question;
-          if (question && question.isOnHold) {
-            const now = new Date();
-            const prevAccum = question.accumulatedHoldMs ?? 0;
-            let segmentMs = 0;
-            if (question.holdAt) {
-              segmentMs = Math.max(
-                0,
-                now.getTime() - new Date(question.holdAt).getTime(),
-              );
-            }
-            await this.questionRepo.updateQuestion(
-              question._id.toString(),
-              {
-                isOnHold: false,
-                status: 'open',
-                accumulatedHoldMs: prevAccum + segmentMs,
-                holdAt: null,
-              },
-              session,
-            );
-          }
-        }
-      });
-
-      const assignments: Record<string, any[]> = {};
-      const expertLoad: Record<string, number> = {};
-
-      lessWorkloadExperts.forEach(e => {
-        const id = e._id.toString();
-        assignments[id] = [];
-        expertLoad[id] = 0;
-      });
-
-      let expertIndex = 0;
-
-      for (const submission of delayedSubmissions) {
-        let attempts = 0;
-        let assigned = false;
-
-        const historyExpertIds = new Set(
-          (submission.history || []).map(h => h.updatedBy?.toString()),
-        );
-        const firstExpertId = submission.queue?.[0]?.toString();
-        const queueExpertIds = new Set(firstExpertId ? [firstExpertId] : []);
-
-        while (attempts < lessWorkloadExperts.length && !assigned) {
-          const expert = lessWorkloadExperts[expertIndex];
-          const expertId = expert._id.toString();
-
-          if (
-            !historyExpertIds.has(expertId) &&
-            !queueExpertIds.has(expertId) &&
-            expertLoad[expertId] < MAX_PER_EXPERT
-          ) {
-            assignments[expertId].push(submission);
-            expertLoad[expertId]++;
-            assigned = true;
-          } else {
-            console.log(
-              `[QuestionService] Skipping expert ${expertId} for submission ${submission._id}: alreadyInHistory=${historyExpertIds.has(expertId)}, alreadyInQueue=${queueExpertIds.has(expertId)}, load=${expertLoad[expertId]}`,
-            );
-          }
-
-          expertIndex = (expertIndex + 1) % lessWorkloadExperts.length;
-          attempts++;
-        }
-      }
-
-      const flatAssignments: { submissionId: string; expertId: string }[] = [];
-
-      for (const expertId in assignments) {
-        for (const submission of assignments[expertId]) {
-          flatAssignments.push({
-            submissionId: submission._id.toString(),
-            expertId,
-          });
-        }
-      }
-
-      console.log(
-        `[QuestionService] Created ${flatAssignments.length} reallocation assignments`,
-      );
-
-      if (flatAssignments.length > 0) {
-        startBalanceWorkloadWorkers(flatAssignments);
-      }
-      return {
-        message: 'Workload balancing started in background',
-        expertsInvolved: lessWorkloadExperts.length,
-        submissionsProcessed: flatAssignments.length,
-      };
-    }
+  async balanceWorkload(session?: ClientSession, type?: string) {
+    return this.allocationService.balanceWorkload(session, type);
   }
 
-  async getReallocationPreview(type: string): Promise<any> {
-    return this._withTransaction(async session => {
-      let questions: any[] = [];
-      let inactiveExpertIds: string[] = [];
-      const activeExperts =
-        await this.userRepo.findActiveLowReputationExpertsToday(session);
-
-      if (type === 'inactive') {
-        const inactiveExperts =
-          await this.userRepo.findInactiveOrBlockedExperts(session);
-        inactiveExpertIds = inactiveExperts.map(e => e._id.toString());
-
-        if (inactiveExpertIds.length > 0) {
-          const INACTIVE_PREVIEW_LIMIT = 50;
-          questions =
-            await this.questionSubmissionRepo.findSubmissionsWithExpertsInQueue(
-              inactiveExpertIds,
-              session,
-              INACTIVE_PREVIEW_LIMIT,
-            );
-        }
-      } else {
-        // escalation - show questions that are delayed (1+ hour)
-        // We fetch a generous amount for the manual preview
-        const ESCALATION_LIMIT = 50;
-        questions =
-          await this.questionSubmissionRepo.findQuestionsNeedingEscalation(
-            ESCALATION_LIMIT,
-            session,
-          );
-      }
-
-      // Identify experts name and status for display
-      const expertInfoMap = new Map<
-        string,
-        { name: string; status: string; isBlocked: boolean }
-      >();
-      if (questions.length > 0) {
-        // Collect all expert IDs in queues
-        const allExpertIdsInQueues = new Set<string>();
-        questions.forEach(q => {
-          q.queue?.forEach((id: any) =>
-            allExpertIdsInQueues.add(id.toString()),
-          );
-        });
-
-        const experts = await this.userRepo.getUsersByIds(
-          Array.from(allExpertIdsInQueues),
-          session,
-        );
-        experts.forEach(e =>
-          expertInfoMap.set(e._id.toString(), {
-            name: `${e.firstName || ''} ${e.lastName || ''}`.trim(),
-            status: e.status || 'unknown',
-            isBlocked: !!e.isBlocked,
-          }),
-        );
-      }
-
-      // Populate question text and identify current "responsible" expert
-      const populatedQuestions = (
-        await Promise.all(
-          questions.map(async submission => {
-            let questionText = '';
-            try {
-              const question = await this.questionRepo.getById(
-                submission.questionId.toString(),
-                session,
-              );
-              if (!question) return null; // Skip if question document is deleted
-              questionText = question.question;
-            } catch (err) {
-              console.error(
-                `[QuestionService] Failed to fetch question ${submission.questionId}:`,
-                err,
-              );
-              return null; // Skip on error to avoid invalid entries
-            }
-
-            let currentExpertId = null;
-            const targetExpertIdsSet = new Set(inactiveExpertIds);
-
-            if (type === 'inactive') {
-              // Identify which inactive expert is currently assigned
-              const historyLength = (submission.history || []).length;
-              const currentInQueue = submission.queue?.[historyLength];
-
-              if (
-                currentInQueue &&
-                targetExpertIdsSet.has(currentInQueue.toString())
-              ) {
-                currentExpertId = currentInQueue.toString();
-              } else {
-                // Fallback: search queue for any inactive/blocked expert
-                const targetInQueue = submission.queue?.find(id =>
-                  targetExpertIdsSet.has(id.toString()),
-                );
-                if (targetInQueue) {
-                  currentExpertId = targetInQueue.toString();
-                }
-              }
-            } else {
-              // Escalation - whoever is currently supposed to review
-              const historyLength = (submission.history || []).length;
-              currentExpertId = submission.queue?.[historyLength]?.toString();
-            }
-
-            const info = currentExpertId
-              ? expertInfoMap.get(currentExpertId)
-              : null;
-            const currentExpertName = info?.name || 'No Experts Assigned';
-            const currentExpertStatus = info?.status || 'unknown';
-            const isCurrentExpertBlocked = info?.isBlocked || false;
-
-            return {
-              submissionId: submission._id.toString(),
-              questionId: submission.questionId.toString(),
-              questionText: questionText,
-              currentExpertId,
-              currentExpertName,
-              currentExpertStatus,
-              isCurrentExpertBlocked,
-              queue: submission.queue?.map(id => id.toString()) || [],
-            };
-          }),
-        )
-      ).filter(q => q !== null);
-
-      // Get names for active experts
-      const populatedActiveExperts = activeExperts.map(e => ({
-        id: e._id.toString(),
-        name: `${e.firstName} ${e.lastName || ''}`.trim(),
-        reputation_score: e.reputation_score || 0,
-      }));
-
-      return {
-        questions: populatedQuestions,
-        activeExperts: populatedActiveExperts,
-        inactiveExpertIds: type === 'inactive' ? inactiveExpertIds : [],
-      };
-    });
+  async getReallocationPreview(type: string) {
+    return this.allocationService.getReallocationPreview(type);
   }
 
-  async manualReallocate(
-    assignments: { submissionId: string; expertId: string }[],
-    inactiveExpertIds?: string[],
-  ): Promise<{ message: string; submissionsProcessed: number }> {
-    if (assignments.length > 0) {
-      startBalanceWorkloadWorkers(assignments, inactiveExpertIds);
-    }
-
-    return {
-      message: 'Manual reallocation started in background',
-      submissionsProcessed: assignments.length,
-    };
+  async manualReallocate(assignments: {submissionId: string; expertId: string}[], inactiveExpertIds?: string[]) {
+    return this.allocationService.manualReallocate(assignments, inactiveExpertIds);
   }
 
   // async getQuestionsByDateRange(
@@ -5322,246 +5349,17 @@ export class QuestionService extends BaseService implements IQuestionService {
   //     );
   //   }
 
+  // ── Report generation delegates to QuestionReportService ──
   async sendOutReachQuestionsMail(
     startDate: string,
     endDate: string,
     emails: string | string[],
-  ): Promise<{ success: boolean; message: string }> {
-    try {
-      if (!startDate || !endDate) {
-        throw new Error('startDate and endDate are required');
-      }
-
-      const start = new Date(startDate + 'T00:00:00.000Z');
-      const end = new Date(endDate + 'T23:59:59.999Z');
-      const questions = await this.questionRepo.findByDateRangeAndSource(
-        start,
-        end,
-        'AJRASAKHA',
-      );
-
-      // const duplicateQuestions = await this.duplicateQuestionRepository.findDuplicatesByDateRange(start, end, 'AJRASAKHA');
-      const duplicateQuestions =
-        await this.duplicateQuestionRepository.findDuplicatesByDateRange(
-          start,
-          end,
-        );
-      const combineQuestions = [...questions, ...duplicateQuestions];
-      const allQuestions = [
-        ...combineQuestions.sort(
-          (a, b) =>
-            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-        ),
-      ];
-
-      if (allQuestions.length === 0) {
-        return {
-          success: true,
-          message: 'There are no Outreach questions in the selected time',
-        };
-      }
-
-      // OLD CSV IMPLEMENTATION
-      // const csv = this.convertQuestionsToCSV(allQuestions, startDate, endDate);
-      // await sendEmailWithAttachment(
-      //   emails,
-      //   'Ajrasakha Outreach Questions Report',
-      //   `
-      //     <p>Hello,</p>
-      //     <p>Please find attached the <b>Ajrasakha Outreach Questions</b> report.</p>
-      //     <p>Date Range: <b>${startDate}</b> to <b>${endDate}</b></p>
-      //     <br />
-      //     <p>Regards,<br/>Ajrasakha System</p>
-      //   `,
-      //   csv,
-      //   'out_reach_questions.csv',
-      // );
-
-      // NEW EXCEL IMPLEMENTATION
-      const excelBuffer = await this.convertQuestionsToExcel(
-        allQuestions,
-        startDate,
-        endDate,
-      );
-
-      await sendEmailWithAttachment(
-        emails,
-        'Ajrasakha Outreach Questions Report',
-        `
-          <p>Hello,</p>
-          <p>Please find attached the <b>Ajrasakha Outreach Questions</b> report.</p>
-          <p>Date Range: <b>${startDate}</b> to <b>${endDate}</b></p>
-          <br />
-          <p>Regards,<br/>Ajrasakha System</p>
-        `,
-        excelBuffer,
-        'out_reach_questions.xlsx',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      );
-
-      return {
-        success: true,
-        message: 'Outreach questions report sent via email',
-      };
-    } catch (error) {
-      console.error('Error in sendOutReachQuestionsMail:', error);
-      throw error;
-    }
-  }
-
-  // OLD CSV IMPLEMENTATION
-  // private convertQuestionsToCSV(
-  //   data: IQuestion[],
-  //   startDate?: string,
-  //   endDate?: string,
-  // ): string {
-  //   if (!data.length) return '';
-
-  //   const reportHeader = [
-  //     'Out Reach Data Report',
-  //     `Date Range: ${this.formatDate(startDate)} - ${this.formatDate(endDate)}`,
-  //     '', // empty line
-  //   ].join('\n');
-
-  //   const headers = [
-  //     'Question',
-  //     'Status',
-  //     'Priority',
-  //     // 'Is Auto Allocate',
-  //     'Source',
-  //     'State',
-  //     'District',
-  //     'Crop',
-  //     'Season',
-  //     'Domain',
-  //     // 'Total Answers',
-  //     // 'AI Initial Answer',
-  //     'Text',
-  //     // 'Closed At',
-  //     'Created At',
-  //     // 'Updated At',
-  //   ];
-
-  //   const rows = data.map(q => [
-  //     this.escape(q.question),
-  //     q.status,
-  //     q.priority,
-  //     // q.isAutoAllocate,
-  //     q.source,
-  //     q.details?.state,
-  //     q.details?.district,
-  //     q.details?.crop,
-  //     q.details?.season,
-  //     q.details?.domain,
-  //     // q.totalAnswersCount,
-  //     // this.escape(q.aiInitialAnswer),
-  //     this.escape(q.text),
-  //     // q.closedAt ? this.formatDate(q.closedAt) : '',
-  //     q.createdAt ? this.formatDate(q.createdAt) : '',
-  //     // q.updatedAt ? this.formatDate(q.updatedAt) : '',
-  //   ]);
-
-  //   return [
-  //     reportHeader,
-  //     headers.join(','),
-  //     ...rows.map(r => r.join(',')),
-  //   ].join('\n');
-  // }
-
-  // NEW EXCEL IMPLEMENTATION
-  private async convertQuestionsToExcel(
-    data: IQuestion[],
-    startDate?: string,
-    endDate?: string,
-  ): Promise<Buffer> {
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet('Outreach Questions');
-
-    // Add title and date range at the top
-    sheet.mergeCells('A1:K1');
-    const titleCell = sheet.getCell('A1');
-    titleCell.value = 'Out Reach Data Report';
-    titleCell.font = { bold: true, size: 14 };
-    titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
-
-    sheet.mergeCells('A2:K2');
-    const dateRangeCell = sheet.getCell('A2');
-    dateRangeCell.value = `Date Range: ${this.formatDate(startDate)} - ${this.formatDate(endDate)}`;
-    dateRangeCell.font = { bold: true, size: 11 };
-    dateRangeCell.alignment = { horizontal: 'center', vertical: 'middle' };
-
-    // Add empty row
-    sheet.addRow([]);
-
-    // Manually add header row (row 4)
-    const headerRow = sheet.addRow([
-      'Question',
-      'Status',
-      'Priority',
-      'Source',
-      'State',
-      'District',
-      'Crop',
-      'Season',
-      'Domain',
-      'Text',
-      'Created At',
-    ]);
-
-    // Style the header row
-    headerRow.font = { bold: true };
-    headerRow.alignment = { horizontal: 'center', vertical: 'middle' };
-    headerRow.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FFD3D3D3' },
-    };
-
-    // Set column widths
-    sheet.getColumn(1).width = 50; // Question
-    sheet.getColumn(2).width = 15; // Status
-    sheet.getColumn(3).width = 15; // Priority
-    sheet.getColumn(4).width = 15; // Source
-    sheet.getColumn(5).width = 20; // State
-    sheet.getColumn(6).width = 20; // District
-    sheet.getColumn(7).width = 20; // Crop
-    sheet.getColumn(8).width = 15; // Season
-    sheet.getColumn(9).width = 25; // Domain
-    sheet.getColumn(10).width = 50; // Text
-    sheet.getColumn(11).width = 22; // Created At
-
-    // Add data rows
-    data.forEach(q => {
-      const row = sheet.addRow([
-        q.question || '',
-        q.status || '',
-        q.priority || '',
-        q.source || '',
-        q.details?.state || '',
-        q.details?.district || '',
-        q.details?.crop || '',
-        q.details?.season || '',
-        q.details?.domain || '',
-        q.text || '',
-        q.createdAt ? this.formatDate(q.createdAt) : '',
-      ]);
-
-      // Enable text wrapping for long content
-      row.getCell(1).alignment = { wrapText: true, vertical: 'top' }; // Question
-      row.getCell(10).alignment = { wrapText: true, vertical: 'top' }; // Text
-    });
-
-    // Generate buffer
-    const buffer = await workbook.xlsx.writeBuffer();
-    return Buffer.from(buffer);
-  }
-
-  private formatDate(date: Date | string): string {
-    return new Date(date).toISOString().split('T')[0]; // YYYY-MM-DD
-  }
-  private escape(value: any): string {
-    if (value === null || value === undefined) return '';
-    return `"${String(value).replace(/"/g, '""')}"`;
+  ): Promise<{success: boolean; message: string}> {
+    return this.questionReportService.sendOutReachQuestionsMail(
+      startDate,
+      endDate,
+      emails,
+    );
   }
 
   async generateQuestionReport(
@@ -5569,556 +5367,75 @@ export class QuestionService extends BaseService implements IQuestionService {
     startDate?: Date,
     endDate?: Date,
     isTrainingUser?: boolean,
-    isAdmin?: boolean
+    isAdmin?: boolean,
   ) {
-    const result = await this.answerRepo.groupbyquestion(
+    return this.questionReportService.generateQuestionReport(
       consecutiveApprovals,
       startDate,
       endDate,
       isTrainingUser,
-      isAdmin
+      isAdmin,
     );
+  }
 
-    // Check if there's any data with reasons
-    const hasData = result.reasons.some(item => {
-      const modList = (item.reasonForModification || []).filter(Boolean);
-      const rejList = (item.reasonForRejection || []).filter(Boolean);
-      return modList.length > 0 || rejList.length > 0;
-    });
+  async generateTatReport(
+    startDate: Date,
+    endDate: Date,
+    opts: {sources?: string[]; statuses?: string[]; maxReviewers?: number} = {},
+  ): Promise<ArrayBuffer | null> {
+    return this.questionReportService.generateTatReport(startDate, endDate, opts);
+  }
 
-    // Return null if no data found
-    if (!hasData) {
-      return null;
-    }
-
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet('Question Reasons');
-
-    sheet.columns = [
-      { header: 'Created At', key: 'createdAt', width: 22 },
-      { header: 'Question', key: 'question', width: 50 },
-      { header: 'Reason For Modification', key: 'mod', width: 50 },
-      { header: 'Reason For Rejection', key: 'rej', width: 50 },
-    ];
-
-    let rowCount = 0;
-    result.reasons.forEach(item => {
-      const modList = (item.reasonForModification || []).filter(Boolean);
-      const rejList = (item.reasonForRejection || []).filter(Boolean);
-
-      if (!modList.length && !rejList.length) return;
-
-      const row = sheet.addRow({
-        createdAt: item.createdAt,
-        question: item.question,
-        mod: modList.map((r, i) => `${i + 1}) ${r}`).join('\n'),
-        rej: rejList.map((r, i) => `${i + 1}) ${r}`).join('\n'),
-      });
-
-      row.getCell('mod').alignment = { wrapText: true };
-      row.getCell('rej').alignment = { wrapText: true };
-      rowCount++;
-    });
-
-    const data = await workbook.xlsx.writeBuffer();
-    return data;
+  async streamTatReport(
+    startDate: Date,
+    endDate: Date,
+    outputStream: any,
+    opts: {sources?: string[]; statuses?: string[]; maxReviewers?: number} = {},
+  ): Promise<boolean> {
+    return this.questionReportService.streamTatReport(
+      startDate,
+      endDate,
+      outputStream,
+      opts,
+    );
   }
 
   async generateOverallQuestionReport(
     startDate?: Date,
     endDate?: Date,
     isTrainingUser?: boolean,
-    isAdmin?: boolean
+    isAdmin?: boolean,
   ): Promise<ArrayBuffer | null> {
-    return this._withTransaction(async session => {
-      // Get monthly statistics from the repository
-      const stats = await this.questionRepo.getMonthlyQuestionStats(
-        startDate,
-        endDate,
-        isTrainingUser,
-        isAdmin,
-        session,
-      );
-
-      // Check if there's any data
-      if (!stats || stats.length === 0) {
-        return null;
-      }
-
-      // Create Excel workbook
-      const workbook = new ExcelJS.Workbook();
-      const sheet = workbook.addWorksheet('Overall Questions Report');
-
-      // Define columns matching the template
-      sheet.columns = [
-        { header: 'Year', key: 'year', width: 12 },
-        { header: 'Month', key: 'month', width: 15 },
-        { header: 'Total No. of Q', key: 'totalQuestions', width: 18 },
-        { header: 'Modified Answ', key: 'modifiedAnswers', width: 18 },
-        { header: 'Rejected Answ', key: 'rejectedAnswers', width: 18 },
-        { header: 'Total (Modified + Rejected)', key: 'total', width: 28 },
-      ];
-
-      // Add data rows
-      stats.forEach(stat => {
-        sheet.addRow({
-          year: stat.year,
-          month: stat.month,
-          totalQuestions: stat.totalQuestions,
-          modifiedAnswers: stat.modifiedAnswers,
-          rejectedAnswers: stat.rejectedAnswers,
-          total: stat.modifiedAnswers + stat.rejectedAnswers,
-        });
-      });
-
-      // Style the header row
-      const headerRow = sheet.getRow(1);
-      headerRow.font = { bold: true };
-      headerRow.alignment = { horizontal: 'center', vertical: 'middle' };
-
-      // Generate buffer
-      const buffer = await workbook.xlsx.writeBuffer();
-      return buffer as ArrayBuffer;
-    });
+    return this.questionReportService.generateOverallQuestionReport(
+      startDate,
+      endDate,
+      isTrainingUser,
+      isAdmin,
+    );
   }
 
-  async generateStateCropQuestionReport(filters: {
-    state?: string;
-    crop?: string;
-    normalised_crop?: string;
-    season?: string;
-    domain?: string;
-    status?: string;
-    source?: string;
-    hiddenQuestions?: string;
-    duplicateQuestions?: string;
-    startDate?: string;
-    endDate?: string;
-    /** Moderator (= final answer's approvedBy) to filter closed questions by. */
-    moderator?: string;
-  }): Promise<ArrayBuffer | null> {
-    return this._withTransaction(async session => {
-      // Build filter query
-      const query: any = {};
-      if (filters.state && filters.state !== 'all') {
-        query['details.state'] = filters.state;
-      }
-      if (filters.crop && filters.crop !== 'all') {
-        query['details.crop'] = filters.crop;
-      }
-      if (filters.normalised_crop && filters.normalised_crop !== 'all') {
-        // Handle comma-separated multiple crops
-        const crops = filters.normalised_crop
-          .split(',')
-          .map(c => c.trim())
-          .filter(c => c);
-        if (crops.length === 0) {
-          // No valid crops, skip filter
-        } else if (crops.length === 1) {
-          // Single crop - use regex match
-          if (crops[0] === '__NOT_SET__') {
-            query.$or = [
-              { 'details.normalised_crop': { $exists: false } },
-              { 'details.normalised_crop': null },
-              { 'details.normalised_crop': '' },
-            ];
-          } else {
-            query['details.normalised_crop'] = {
-              $regex: `^${crops[0]}$`,
-              $options: 'i',
-            };
-          }
-        } else {
-          // Multiple crops - use $in with regex for each
-          query['details.normalised_crop'] = {
-            $in: crops.map(crop => new RegExp(`^${crop}$`, 'i')),
-          };
-        }
-      }
-      if (filters.season && filters.season !== 'all') {
-        query['details.season'] = filters.season;
-      }
-      if (filters.domain && filters.domain !== 'all') {
-        query['details.domain'] = filters.domain;
-      }
-      if (filters.status && filters.status !== 'all') {
-        if (filters.status === 'pae_closed') {
-          query.status = 'closed';
-          query.pae_review = true;
-        } else {
-          query.status = filters.status;
-        }
-      }
-      if (filters.source && filters.source !== 'all') {
-        query.source = filters.source;
-      }
-      if (filters.hiddenQuestions === 'true') {
-        query.isHidden = { $eq: true };
-      }
-      if (filters.startDate || filters.endDate) {
-        query.createdAt = {};
-        if (filters.startDate) {
-          query.createdAt.$gte = new Date(filters.startDate);
-        }
-        if (filters.endDate) {
-          const end = new Date(filters.endDate);
-          end.setHours(23, 59, 59, 999);
-          query.createdAt.$lte = end;
-        }
-      }
-
-      // Check if this is a closed status report - if so, limit to 50 questions
-      const isClosedStatus =
-        filters.status === 'closed' || filters.status === 'pae_closed';
-      // `moderator` is a comma-separated list of moderator (approvedBy) ids.
-      const moderatorIds =
-        filters.moderator && filters.moderator !== 'all'
-          ? filters.moderator
-            .split(',')
-            .map(s => s.trim())
-            .filter(Boolean)
-          : [];
-      const filterByModerator = moderatorIds.length > 0;
-      // Answer / Sources / Moderator details only exist on a closed question's final
-      // answer, so they are included for closed reports or when filtering by moderator.
-      const includeAnswerDetails = isClosedStatus || filterByModerator;
-      const questionLimit = includeAnswerDetails ? 50 : undefined;
-
-      // Moderator filter (= final answer's approvedBy): restrict to the closed questions
-      // those moderators approved. Final answers only exist for closed questions, so this
-      // also scopes the report to closed questions.
-      if (filterByModerator) {
-        const approvedQuestionIds =
-          await this.answerRepo.getFinalAnswerQuestionIdsByApprover(
-            moderatorIds,
-            session,
-          );
-        if (!approvedQuestionIds.length) {
-          console.log(
-            'No closed questions approved by the selected moderator(s)',
-          );
-          return null;
-        }
-        query._id = {
-          $in: approvedQuestionIds.map((id: string) => new ObjectId(id)),
-        };
-      }
-
-      // Get questions from repository
-      const questions = await this.questionRepo.getQuestionsByFilters(
-        query,
-        session,
-        filters.duplicateQuestions === 'true',
-        questionLimit,
-      );
-
-      if (!questions || questions.length === 0) {
-        console.log('No questions found for given filters');
-        return null;
-      }
-
-      // For closed questions, fetch the final answer (text + sources + approving moderator).
-      const questionAnswers = new Map<string, string>();
-      const questionSources = new Map<string, string>();
-      const questionModerator = new Map<string, string>();
-      if (includeAnswerDetails) {
-        const questionIds = questions.map(q => q._id.toString());
-        const answers = await this.answerRepo.getFinalAnswersByQuestionIds(
-          questionIds,
-          session,
-        );
-
-        // Resolve approving-moderator ids → display names in one batch.
-        const approverIds = [
-          ...new Set(
-            answers
-              .map(a => a.approvedBy?.toString())
-              .filter(Boolean) as string[],
-          ),
-        ];
-        const moderatorNames = await this.resolveExpertNames(approverIds);
-
-        answers.forEach(answer => {
-          if (!answer.questionId) return;
-          const qId = answer.questionId.toString();
-          questionAnswers.set(qId, answer.answer ?? '');
-          questionSources.set(qId, this.formatAnswerSources(answer.sources));
-          const approverId = answer.approvedBy?.toString();
-          if (approverId)
-            questionModerator.set(qId, moderatorNames.get(approverId) ?? '');
-        });
-      }
-
-      // Create Excel workbook
-      const workbook = new ExcelJS.Workbook();
-      const sheet = workbook.addWorksheet('Questions');
-
-      // Define columns - add Answer column for closed status
-      const columns = [
-        { header: 'Created At', key: 'createdAt', width: 22 },
-        { header: 'Question', key: 'question', width: 60 },
-        { header: 'State', key: 'state', width: 20 },
-        { header: 'District', key: 'district', width: 20 },
-        { header: 'Crop', key: 'crop', width: 20 },
-        { header: 'Season', key: 'season', width: 20 },
-        { header: 'Domain', key: 'domain', width: 25 },
-        { header: 'Status', key: 'status', width: 15 },
-        { header: 'Priority', key: 'priority', width: 15 },
-        { header: 'Source', key: 'source', width: 15 },
-      ];
-
-      // Add Answer / Sources / Moderator columns for closed questions.
-      if (includeAnswerDetails) {
-        columns.push({ header: 'Answer', key: 'answer', width: 80 });
-        columns.push({ header: 'Sources', key: 'sources', width: 50 });
-        columns.push({ header: 'Moderator', key: 'moderator', width: 25 });
-      }
-
-      sheet.columns = columns;
-      if (includeAnswerDetails) {
-        sheet.getColumn('sources').alignment = {
-          wrapText: true,
-          vertical: 'top',
-        };
-      }
-
-      // Add data rows
-      questions.forEach(q => {
-        const rowData: any = {
-          createdAt: q.createdAt,
-          question: q.question,
-          state: q.details?.state,
-          district: q.details?.district,
-          crop: q.details?.crop,
-          season: q.details?.season,
-          domain: q.details?.domain,
-          status: q.status,
-          priority: q.priority,
-          source: q.source,
-        };
-
-        // Add answer / sources / moderator for closed questions.
-        if (includeAnswerDetails) {
-          const qId = q._id.toString();
-          rowData.answer = questionAnswers.get(qId) || '';
-          rowData.sources = questionSources.get(qId) || '';
-          rowData.moderator = questionModerator.get(qId) || '';
-        }
-
-        sheet.addRow(rowData);
-      });
-
-      // Style the header row
-      const headerRow = sheet.getRow(1);
-      headerRow.font = { bold: true };
-      headerRow.alignment = { horizontal: 'center', vertical: 'middle' };
-
-      // Generate buffer
-      const buffer = await workbook.xlsx.writeBuffer();
-      return buffer as ArrayBuffer;
-    });
+  async generateStateCropQuestionReport(
+    filters: Parameters<
+      IQuestionReportService['generateStateCropQuestionReport']
+    >[0],
+  ): Promise<ArrayBuffer | null> {
+    return this.questionReportService.generateStateCropQuestionReport(filters);
   }
 
   async generateDuplicateQuestionReport(
     startDate?: Date,
     endDate?: Date,
     isTrainingUser?: boolean,
-    isAdmin?: boolean
+    isAdmin?: boolean,
   ): Promise<ArrayBuffer | null> {
-    return this._withTransaction(async session => {
-      if (!startDate || !endDate) {
-        throw new BadRequestError('startDate and endDate are required');
-      }
-
-      // Fetch duplicates using the repository
-      // const duplicateQuestions = await this.duplicateQuestionRepository.findDuplicatesByDateRange(startDate, endDate, 'AJRASAKHA', session);
-      const duplicateQuestions =
-        await this.duplicateQuestionRepository.findDuplicatesByDateRange(
-          startDate,
-          endDate,
-          isTrainingUser,
-          isAdmin,
-          session,
-        );
-
-      if (!duplicateQuestions || duplicateQuestions.length === 0) {
-        return null;
-      }
-
-      // Fetch reference question details for metadata
-      // Use a Map to avoid duplicate fetches for the same reference question
-      const refDetailsMap = new Map<
-        string,
-        {
-          state: string;
-          district: string;
-          crop: string | import('#root/shared/interfaces/models.js').ICropRef;
-          season: string;
-          domain: string[];
-        } | null
-      >();
-
-      for (const q of duplicateQuestions) {
-        const refId = q.referenceQuestionId?.toString();
-        if (refId && !refDetailsMap.has(refId)) {
-          try {
-            const refQuestion = await this.questionRepo.getById(refId, session);
-            refDetailsMap.set(refId, refQuestion?.details || null);
-          } catch {
-            refDetailsMap.set(refId, null);
-          }
-        }
-      }
-
-      // Create Excel workbook
-      const workbook = new ExcelJS.Workbook();
-      const sheet = workbook.addWorksheet('Similar Questions');
-
-      // Define columns with metadata for both question and reference question
-      sheet.columns = [
-        { header: 'createdAt', key: 'createdAt', width: 22 },
-        { header: 'question', key: 'question', width: 60 },
-        { header: 'q_state', key: 'q_state', width: 18 },
-        { header: 'q_district', key: 'q_district', width: 20 },
-        { header: 'q_crop', key: 'q_crop', width: 18 },
-        { header: 'q_season', key: 'q_season', width: 18 },
-        { header: 'q_domain', key: 'q_domain', width: 22 },
-        { header: 'source', key: 'source', width: 15 },
-        { header: 'similarityScore', key: 'similarityScore', width: 18 },
-        { header: 'referenceQuestion', key: 'referenceQuestion', width: 60 },
-        { header: 'referenceSource', key: 'referenceSource', width: 20 },
-        { header: 'ref_state', key: 'ref_state', width: 18 },
-        { header: 'ref_district', key: 'ref_district', width: 20 },
-        { header: 'ref_crop', key: 'ref_crop', width: 18 },
-        { header: 'ref_season', key: 'ref_season', width: 18 },
-        { header: 'ref_domain', key: 'ref_domain', width: 22 },
-      ];
-
-      // Add data rows
-      duplicateQuestions.forEach(q => {
-        const refId = q.referenceQuestionId?.toString();
-        const refDetails = refId ? refDetailsMap.get(refId) : null;
-
-        sheet.addRow({
-          createdAt: q.createdAt,
-          question: q.question,
-          q_state: q.details?.state || '',
-          q_district: q.details?.district || '',
-          q_crop: q.details?.crop || '',
-          q_season: q.details?.season || '',
-          q_domain: q.details?.domain || '',
-          source: q.source,
-          similarityScore: q.similarityScore,
-          referenceQuestion: q.referenceQuestion ? q.referenceQuestion : '',
-          referenceSource: q.referenceSource || '',
-          ref_state: refDetails?.state || '',
-          ref_district: refDetails?.district || '',
-          ref_crop: refDetails?.crop || '',
-          ref_season: refDetails?.season || '',
-          ref_domain: refDetails?.domain || '',
-        });
-      });
-
-      // Style the header row
-      const headerRow = sheet.getRow(1);
-      headerRow.font = { bold: true };
-      headerRow.alignment = { horizontal: 'center', vertical: 'middle' };
-
-      // Generate buffer
-      const buffer = await workbook.xlsx.writeBuffer();
-      return buffer as ArrayBuffer;
-    });
+    return this.questionReportService.generateDuplicateQuestionReport(
+      startDate,
+      endDate,
+      isTrainingUser,
+      isAdmin,
+    );
   }
 
-  /*async getMatchedQuestion(questionId: string) {
-    const questionData = await this.questionRepo.getById(questionId);
-
-    if (!questionData) {
-      throw new Error('Question not found');
-    }
-
-
-    const questionSource = questionData.source;
-    if (questionSource == "WHATSAPP") {
-      if (!questionData.threadId)
-        throw new Error('Thread id not found for WhatsApp question');
-      const response = await this.aiService.fetchWhatsAppMessage(questionData.threadId, questionData._id.toString());
-
-      if (response) {
-        return {
-          messageId: response.messageId || '',
-          createdAt: response.createdAt ? new Date(response.createdAt).toISOString() : '',
-          updatedAt: response.updatedAt ? new Date(response.updatedAt).toISOString() : '',
-          user: {
-            username: response.userDetails?.username || 'N/A',
-            email: response.userDetails?.email || '',
-            emailVerified: response.userDetails?.emailVerified || false,
-            avatar: response.userDetails?.avatar || null,
-          },
-          content: response.content || [],
-        }
-      } else {
-        throw new Error('No matching WhatsApp message found');
-      }
-    }
-
-
-    const { question, details, createdAt, messageId, userId } = questionData;
-    const [analyticsMessages, annamMessages] = await Promise.all([
-      this.chatbotRepository.findMatchingMessages({
-        question,
-        details,
-        createdAt,
-        questionId: questionId.toString(),
-        messageId: messageId ? messageId.toString() : undefined,
-      }),
-      this.chatbotRepository.findFromSecondDb({
-        question,
-        details,
-        createdAt,
-        questionId: questionId.toString(),
-        messageId: messageId ? messageId.toString() : undefined,
-      }),
-    ]);
-
-
-
-    // Take first matched message (assuming 1 expected)
-    const allMessages = [...analyticsMessages, ...annamMessages];
-
-    const message = allMessages?.[0];
-
-    if (!message) {
-      throw new Error('No matching message found');
-    }
-
-    //update userid from the analytics db
-    if (message.userDetails?._id !== userId?.toString() && !questionData.messageId) {
-      await this.questionRepo.updateQuestion(
-        questionId.toString(),
-        {
-          userId: new ObjectId(message.userDetails._id),
-        },
-      );
-    }
-
-    return {
-      messageId: message.messageId || '',
-      createdAt: message.createdAt
-        ? new Date(message.createdAt).toISOString()
-        : '',
-      updatedAt: message.updatedAt
-        ? new Date(message.updatedAt).toISOString()
-        : '',
-      user: {
-        username: message?.userDetails?.username || 'N/A',
-        email: message?.userDetails?.email || '',
-        emailVerified: message?.userDetails?.emailVerified || false,
-        avatar: message?.userDetails?.avatar || null,
-      },
-      content: message.content || [],
-    };
-  }*/
   async getMatchedQuestion(questionId: string) {
     const questionData = await this.questionRepo.getById(questionId);
 
@@ -6170,7 +5487,7 @@ export class QuestionService extends BaseService implements IQuestionService {
     // NORMAL FLOW
     // =========================
 
-    const { question, details, createdAt, messageId, userId } = questionData;
+    const {question, details, createdAt, messageId, userId} = questionData;
 
     /* if(!messageId) {
        throw new Error('Question does not have messageId, cannot reliably fetch matched message');
@@ -6277,35 +5594,6 @@ export class QuestionService extends BaseService implements IQuestionService {
     };
   }
 
-  async getQuestionFeedback(questionId: string) {
-    const questionData = await this.questionRepo.getById(questionId);
-
-    if (!questionData) {
-      throw new Error('Question not found');
-    }
-
-    const { question, details, createdAt, messageId } = questionData;
-
-    const annamMessages = await this.chatbotRepository.findFromSecondDb({
-      question,
-      details,
-      createdAt,
-      questionId: questionId.toString(),
-      messageId: messageId ? messageId.toString() : undefined,
-    });
-
-    const message = annamMessages?.[0];
-
-    return {
-      feedback: message?.feedback || null,
-      user: {
-        username: message?.userDetails?.username || 'N/A',
-        email: message?.userDetails?.email || '',
-        avatar: message?.userDetails?.avatar || null,
-      },
-      createdAt: message?.createdAt ? new Date(message.createdAt).toISOString() : '',
-    };
-  }
   async checkStatus(questionIds: string[]): Promise<ICheckStatusResponse[]> {
     const result =
       await this.questionRepo.getQuestionsWithAnswerDetails(questionIds);
@@ -6319,8 +5607,8 @@ export class QuestionService extends BaseService implements IQuestionService {
     questionId: string,
     userId: string,
     action: 'hold' | 'unhold',
-  ): Promise<{ id: string }> {
-    return await this._withTransaction(async session => {
+  ): Promise<{id: string}> {
+    const result = await this._withTransaction(async session => {
       if (action === 'unhold') {
         const question = await this.questionRepo.getById(questionId, session);
         if (!question) {
@@ -6343,17 +5631,29 @@ export class QuestionService extends BaseService implements IQuestionService {
             Date.now() - new Date(question.holdAt).getTime(),
           );
         }
+        const restoredStatus = question.previousStatus || 'open';
+        const unholdUpdates: Record<string, any> = {
+          isOnHold: false,
+          status: restoredStatus,
+          accumulatedHoldMs: prevAccum + segmentMs,
+          holdAt: null,
+          previousStatus: null,
+          isAutoAllocate: true,
+        };
+        if ((question as any).gateKeeperId && (question as any).gateKeeperFinishedAt) {
+          unholdUpdates.gateKeeperAssignedAt = new Date();
+          unholdUpdates.gateKeeperFinishedAt = null;
+        }
+        if ((question as any).auditorId && (question as any).auditorFinishedAt) {
+          unholdUpdates.auditorAssignedAt = new Date();
+          unholdUpdates.auditorFinishedAt = null;
+        }
         await this.questionRepo.updateQuestion(
           questionId,
-          {
-            isOnHold: false,
-            status: 'open',
-            accumulatedHoldMs: prevAccum + segmentMs,
-            holdAt: null,
-          },
+          unholdUpdates,
           session,
         );
-        return { id: questionId };
+        return {id: questionId};
       }
       const user = await this.userRepo.findById(userId, session);
       if (user.role == 'expert') {
@@ -6368,6 +5668,9 @@ export class QuestionService extends BaseService implements IQuestionService {
       if (question.status === 'closed') {
         throw new BadRequestError('Question is already closed');
       }
+      if (question.isOnHold) {
+        throw new BadRequestError('Question is already on hold');
+      }
       const submission = await this.questionSubmissionRepo.getByQuestionId(
         questionId,
         session,
@@ -6376,18 +5679,56 @@ export class QuestionService extends BaseService implements IQuestionService {
         throw new NotFoundError('Question submission not found');
       }
       await this._handleSubmissionOnHold(submission, session);
+
+      // Release any active role assignee from user queue and mark finish timestamp to prevent timer leaks while on hold
+      const holdTime = new Date();
+      if ((question as any).gateKeeperId) {
+        const gkId = (question as any).gateKeeperId.toString();
+        await this.userRepo.removeAssignedQuestion(gkId, questionId, session);
+        if (!(question as any).gateKeeperFinishedAt) {
+          await this.questionRepo.markRoleFinished(
+            questionId,
+            'gateKeeperFinishedAt',
+            holdTime,
+            session,
+          );
+        }
+      }
+      if ((question as any).auditorId) {
+        const audId = (question as any).auditorId.toString();
+        await this.userRepo.removeAssignedQuestion(audId, questionId, session);
+        if (!(question as any).auditorFinishedAt) {
+          await this.questionRepo.markRoleFinished(
+            questionId,
+            'auditorFinishedAt',
+            holdTime,
+            session,
+          );
+        }
+      }
+      if (question.moderatorId) {
+        await this.userRepo.removeAssignedQuestion(
+          question.moderatorId.toString(),
+          questionId,
+          session,
+        );
+      }
+
       await this.questionRepo.updateQuestion(
         questionId,
         {
           isOnHold: true,
           isAutoAllocate: false,
+          previousStatus: question.status,
           status: 'hold',
-          holdAt: new Date(),
+          holdAt: holdTime,
         },
         session,
       );
-      return { id: questionId };
+      return {id: questionId};
     });
+    this.triggerRoleQueueAllocation(`holdQuestion:${action}`);
+    return result;
   }
   async checkSubmissionExists(questionId: string): Promise<boolean> {
     const submission =
@@ -6430,7 +5771,7 @@ export class QuestionService extends BaseService implements IQuestionService {
 
       await this.questionSubmissionRepo.updateSubmissionState(
         questionId,
-        { queue: [] },
+        {queue: []},
         session,
       );
 
@@ -6492,8 +5833,8 @@ export class QuestionService extends BaseService implements IQuestionService {
     body: DetailedQuestionsBodyDto,
   ): Promise<{
     totalQuestions: number;
-    statuses: { status: string; count: number }[];
-    sourceCounts: { source: string; count: number }[];
+    statuses: {status: string; count: number}[];
+    sourceCounts: {source: string; count: number}[];
   }> {
     const result = await this.questionRepo.getQuestionStatusSummary(
       query,
@@ -6519,7 +5860,7 @@ export class QuestionService extends BaseService implements IQuestionService {
   }
   async generateAiInitialAnswer(
     questionId: string,
-  ): Promise<{ aiInitialAnswer: string }> {
+  ): Promise<{aiInitialAnswer: string}> {
     return this._withTransaction(async session => {
       const question = await this.questionRepo.getById(questionId, session);
 
@@ -6542,7 +5883,7 @@ export class QuestionService extends BaseService implements IQuestionService {
         throw new InternalServerError('AI failed to generate answer');
       }
 
-      return { aiInitialAnswer: res.answer };
+      return {aiInitialAnswer: res.answer};
     });
   }
 
@@ -6567,242 +5908,34 @@ export class QuestionService extends BaseService implements IQuestionService {
 
       await this.questionRepo.updateQuestion(
         questionId,
-        { aiInitialAnswer: answer },
+        {aiInitialAnswer: answer},
         session,
       );
 
-      return { success: true };
+      return {success: true};
     });
   }
 
   //balance workload to experts for selected questions
-  async balanceWorkloadSelectedQuestions(questionIds: string[]): Promise<{
-    message: string;
-    expertsInvolved: number;
-    submissionsProcessed: number;
-    questionsFiltered?: number;
-    unallocatedQuestions?: number;
-  }> {
-    const lessWorkloadExperts =
-      await this.userRepo.findActiveLowReputationExpertsToday();
-    const MAX_PER_EXPERT = 5;
-
-    if (!lessWorkloadExperts.length) {
-      return {
-        message: 'No Expert Present To Reallocate Questions .No action needed.',
-        expertsInvolved: 0,
-        submissionsProcessed: 0,
-      };
-    }
-
-    if (questionIds.length > lessWorkloadExperts.length * MAX_PER_EXPERT) {
-      return {
-        message: `Too many questions selected. Only ${lessWorkloadExperts.length} experts are currently available for reallocation. The maximum allowed is ${lessWorkloadExperts.length * MAX_PER_EXPERT} questions based on the current expert capacity. Please reduce the number of selected questions or increase the number of available experts.`,
-        expertsInvolved: lessWorkloadExperts.length,
-        submissionsProcessed: 0,
-      };
-    }
-
-    const questionSubmissionDetails =
-      await this.questionSubmissionRepo.findReallocationQuestionsByIds(
-        questionIds,
-      );
-
-    if (!questionSubmissionDetails.length) {
-      return {
-        message: `No valid questions found. Selected questions are either closed, in review, passed, draft, or already submitted.`,
-        expertsInvolved: lessWorkloadExperts.length,
-        submissionsProcessed: 0,
-      };
-    }
-
-    await this._withTransaction(async session => {
-      for (const submission of questionSubmissionDetails as any[]) {
-        const question = submission.question;
-        if (question && question.isOnHold) {
-          const now = new Date();
-          const prevAccum = question.accumulatedHoldMs ?? 0;
-          let segmentMs = 0;
-          if (question.holdAt) {
-            segmentMs = Math.max(
-              0,
-              now.getTime() - new Date(question.holdAt).getTime(),
-            );
-          }
-          await this.questionRepo.updateQuestion(
-            question._id.toString(),
-            {
-              isOnHold: false,
-              status: 'open',
-              accumulatedHoldMs: prevAccum + segmentMs,
-              holdAt: null,
-            },
-            session,
-          );
-        }
-      }
-    });
-
-    const assignments: Record<string, any[]> = {};
-    const expertLoad: Record<string, number> = {};
-
-    lessWorkloadExperts.forEach(e => {
-      const id = e._id.toString();
-      assignments[id] = [];
-      expertLoad[id] = 0;
-    });
-
-    let expertIndex = 0;
-    let unallocatedQuestionsCount = 0;
-
-    for (const submission of questionSubmissionDetails) {
-      let attempts = 0;
-      let assigned = false;
-
-      // Get all experts who already reviewed the question
-      const historyExpertIds = new Set(
-        (submission.history || []).map(h => h.updatedBy?.toString()),
-      );
-
-      // Get all experts already present in queue
-      const queueExpertIds = new Set(
-        (submission.queue || []).map(id => id.toString()),
-      );
-
-      while (attempts < lessWorkloadExperts.length && !assigned) {
-        const expert = lessWorkloadExperts[expertIndex];
-        const expertId = expert._id.toString();
-
-        if (
-          !historyExpertIds.has(expertId) &&
-          !queueExpertIds.has(expertId) &&
-          expertLoad[expertId] < MAX_PER_EXPERT
-        ) {
-          assignments[expertId].push(submission);
-          expertLoad[expertId]++;
-          assigned = true;
-        }
-
-        // Round robin balancing
-        expertIndex = (expertIndex + 1) % lessWorkloadExperts.length;
-        attempts++;
-      }
-      if (!assigned) unallocatedQuestionsCount++;
-    }
-
-    const flatAssignments: { submissionId: string; expertId: string }[] = [];
-
-    for (const expertId in assignments) {
-      for (const submission of assignments[expertId]) {
-        flatAssignments.push({
-          submissionId: submission._id.toString(),
-          expertId,
-        });
-      }
-    }
-    startBalanceWorkloadWorkers(flatAssignments);
-
-    return {
-      message: 'Workload balancing started in background',
-      expertsInvolved: lessWorkloadExperts.length,
-      submissionsProcessed: flatAssignments.length,
-      questionsFiltered: questionIds.length - questionSubmissionDetails.length,
-      unallocatedQuestions: unallocatedQuestionsCount,
-    };
+  async balanceWorkloadSelectedQuestions(questionIds: string[]) {
+    return this.allocationService.balanceWorkloadSelectedQuestions(questionIds);
   }
 
   //send notification to moderators for delayed questions
-  async sendDelayedNotifications(): Promise<void> {
-    await this._withTransaction(async session => {
-      const delayedReviews =
-        await this.questionSubmissionRepo.getDelayedReviews(session);
-      if (!delayedReviews.length) {
-        return;
-      }
-
-      const notifiedSubmissionIds: ObjectId[] = [];
-
-      const moderators = await this.userRepo.findModerators();
-
-      for (const item of delayedReviews) {
-        try {
-          await Promise.allSettled(
-            moderators.map(mod =>
-              this.notificationRepository.addNotification(
-                mod._id.toString(),
-                item.questionId.toString(),
-                'question_delayed',
-                'A question has been delayed for 45 minutes',
-                'Question Delayed',
-              ),
-            ),
-          );
-
-          notifiedSubmissionIds.push(item?._id);
-        } catch (error) {
-          console.error(
-            `Failed notification for question ${item?.questionId}`,
-            error,
-          );
-        }
-      }
-      if (notifiedSubmissionIds.length) {
-        await this.questionSubmissionRepo.markDelayedNotificationsSent(
-          notifiedSubmissionIds,
-          session,
-        );
-      }
-    });
+  async sendDelayedNotifications() {
+    return this.maintenanceService.sendDelayedNotifications();
   }
 
-  async backfillEmptyEmbeddings(batchLimit = 50): Promise<void> {
-    if (!appConfig.ENABLE_AI_SERVER) {
-      console.log('<<EMBEDDING_BACKFILL>> AI server disabled, skipping.');
-      return;
-    }
+  async backfillEmptyEmbeddings(batchLimit?: number) {
+    return this.maintenanceService.backfillEmptyEmbeddings(batchLimit);
+  }
 
-    const questions =
-      await this.questionRepo.getQuestionsWithEmptyEmbeddings(batchLimit);
+  async backfillMissingEmbeddings(batchLimit?: number) {
+    return this.maintenanceService.backfillMissingEmbeddings(batchLimit);
+  }
 
-    if (questions.length === 0) {
-      console.log(
-        '<<EMBEDDING_BACKFILL>> No questions with empty embeddings found.',
-      );
-      return;
-    }
-
-    console.log(
-      `<<EMBEDDING_BACKFILL>> Processing ${questions.length} question(s)...`,
-    );
-
-    let succeeded = 0;
-    let failed = 0;
-
-    for (const q of questions) {
-      const inputText = (q.question || q.text || '').trim();
-
-      if (!inputText) {
-        console.warn(`<<EMBEDDING_BACKFILL>> Skipping ${q._id} — no text`);
-        failed++;
-        continue;
-      }
-
-      try {
-        const { embedding } = await this.aiService.getEmbedding(inputText);
-        await this.questionRepo.updateQuestionEmbedding(
-          q._id.toString(),
-          embedding,
-        );
-        succeeded++;
-      } catch (err) {
-        console.error(`<<EMBEDDING_BACKFILL>> Failed for ${q._id}:`, err);
-        failed++;
-      }
-    }
-
-    console.log(
-      `<<EMBEDDING_BACKFILL>> Done — ✅ ${succeeded} succeeded, ❌ ${failed} failed`,
-    );
+  async backfillAnswerEmbeddings(batchLimit?: number) {
+    return this.maintenanceService.backfillAnswerEmbeddings(batchLimit);
   }
 
   // ─── Time-bound question tracking ───────────────────────────────────────────
@@ -6836,1993 +5969,74 @@ export class QuestionService extends BaseService implements IQuestionService {
       );
     }
   }
-
-  // ─────────────────────────────────────────────────────────────────────────────
-  // MODERATOR QUEUE CRON
-  // ─────────────────────────────────────────────────────────────────────────────
-
-  /**
-   * Periodic cron job — moderator queue management.
-   *
-   * Logic:
-   *  1. Find all in-review questions that have no moderatorId assigned.
-   *  2. Find available moderators — those whose assignedQuestionIds array is empty.
-   *  3. For each available moderator, assign the oldest unassigned in-review question:
-   *       - Set question.moderatorId = moderatorId
-   *       - Append questionId to user.assignedQuestionIds
-   *       - Push a moderator history entry into the submission
-   *       - Notify the moderator
-   *
-   * De-assignment:
-   *  When the moderator closes (approves) a question, AnswerService:
-   *       - keeps question.moderatorId for history
-   *       - pulls questionId from user.assignedQuestionIds
-   *  …making the moderator available again on the next cron run once the array is empty.
-   */
-  async runModeratorQueueCron(): Promise<{
-    assigned: number;
-    availableWaiting: number;
-    failedAssignments: number;
-  }> {
-    console.log(
-      '[ModeratorQueue] Starting moderator queue assignment check...',
-    );
-    try {
-      // Source-aware assignment: a moderator may hold ONE time-bound question and ONE
-      // manual (non-time-bound) question at the same time. Availability is evaluated
-      // per source group, so the two passes below are independent — a moderator free
-      // for both categories can receive one of each in a single run, while a moderator
-      // already holding (say) a time-bound question still receives a manual one.
-      const [
-        timeBoundModerators,
-        manualModerators,
-        timeBoundQuestions,
-        manualQuestions,
-      ] = await Promise.all([
-        this.userRepo.findAvailableStfModeratorsForSources(TIME_BOUND_SOURCES),
-        this.userRepo.findAvailableStfModeratorsForSources(MANUAL_SOURCES),
-        this.questionRepo.findUnassignedInReviewQuestions(TIME_BOUND_SOURCES),
-        this.questionRepo.findUnassignedInReviewQuestions(MANUAL_SOURCES),
-      ]);
-
-      // Track claimed question IDs across both passes so a question is never assigned
-      // twice (the buckets are disjoint by source, but this is a cheap safety net).
-      const claimedIds = new Set<string>();
-      let assigned = 0;
-      let availableWaiting = 0;
-      let failedAssignments = 0;
-
-      // Assign one question per available moderator within a single source group.
-      // Training questions must only go to training moderators, and non-training
-      // questions must only go to non-training moderators.
-      const runPass = async (
-        label: string,
-        moderators: IUser[],
-        questions: IQuestion[],
-        canAssignQuestion?: (moderator: IUser, question: IQuestion) => boolean,
-      ) => {
-        for (const moderator of moderators) {
-          const moderatorId = moderator._id!.toString();
-
-          const nextQuestion = questions.find(
-            (q: any) =>
-              !claimedIds.has(q._id.toString()) &&
-              (canAssignQuestion ? canAssignQuestion(moderator, q) : true),
-          );
-          if (!nextQuestion) {
-            // Moderator is free for this category but no more questions left in it.
-            availableWaiting++;
-            continue;
-          }
-
-          const questionId = nextQuestion._id!.toString();
-          claimedIds.add(questionId);
-
-          try {
-            // Assign question to moderator — update both documents and notify.
-            await Promise.all([
-              this.questionRepo.updateModeratorId(questionId, moderatorId),
-              // Store the question's actual status (the cron assigns both in-review and
-              // duplicate questions) and its source (used for source-aware availability).
-              this.userRepo.addAssignedQuestion(
-                moderatorId,
-                questionId,
-                ((nextQuestion as any)?.status ??
-                  'in-review') as QuestionStatus,
-                (nextQuestion as any)?.source,
-              ),
-              this.notificationService.saveTheNotifications(
-                'A question has been assigned to you for moderation',
-                'Moderation Assigned',
-                questionId,
-                moderatorId,
-                'moderator_approval',
-              ),
-            ]);
-
-            // Audit the system (cron) allocation so it shows in the question's audit
-            // trail tagged "System Allocated".
-            const moderatorName =
-              `${moderator.firstName ?? ''} ${moderator.lastName ?? ''}`.trim() ||
-              moderatorId;
-            this.auditTrailsService
-              .createAuditTrail({
-                category: AuditCategory.EXPERTS_CATEGORY,
-                action: AuditAction.SYSTEM_ALLOCATED,
-                actor: {
-                  id: 'system',
-                  name: 'System',
-                  email: '',
-                  role: 'system',
-                  avatar: '',
-                },
-                context: {
-                  questionId,
-                  question: (nextQuestion as any)?.question,
-                  moderatorId,
-                },
-                changes: { after: { moderator: moderatorName } },
-                outcome: { status: OutComeStatus.SUCCESS },
-                createdAt: new Date(),
-              } as ModeratorAuditTrail)
-              .catch((auditErr: any) =>
-                console.error(
-                  '[ModeratorQueue] Failed to write SYSTEM_ALLOCATED audit:',
-                  auditErr?.message,
-                ),
-              );
-
-            console.log(
-              `[ModeratorQueue] (${label}) Assigned question ${questionId} → moderator ${moderatorId}`,
-            );
-            assigned++;
-          } catch (err: any) {
-            console.error(
-              `[ModeratorQueue] (${label}) Failed to assign ${questionId} → ${moderatorId}:`,
-              err?.message,
-            );
-            claimedIds.delete(questionId);
-            failedAssignments++;
-          }
-        }
-      };
-
-      if (!timeBoundModerators.length && !manualModerators.length) {
-        console.log(
-          '[ModeratorQueue] No available moderators for either category.',
-        );
-      }
-
-      await runPass(
-        'time-bound',
-        timeBoundModerators,
-        timeBoundQuestions,
-        (moderator, question) =>
-          this.isQuestionUserTrainingTypeMatch(moderator, question),
-      );
-      await runPass(
-        'manual',
-        manualModerators,
-        manualQuestions,
-        (moderator, question) =>
-          this.isQuestionUserTrainingTypeMatch(moderator, question),
-      );
-
-      console.log(
-        `[ModeratorQueue] Done. assigned=${assigned}, availableWaiting=${availableWaiting}, failed=${failedAssignments}`,
-      );
-      return { assigned, availableWaiting, failedAssignments };
-    } catch (error: any) {
-      console.error(
-        '[ModeratorQueue] runModeratorQueueCron failed:',
-        error?.message,
-      );
-      throw new InternalServerError(
-        `Moderator queue cron failed: ${error?.message}`,
-      );
-    }
+  async runModeratorQueueCron() {
+    return this.moderatorQueueService.runModeratorQueueCron();
   }
 
-  // ─────────────────────────────────────────────────────────────────────────────
-  // GATE KEEPER / AUDITOR QUEUE CRON
-  // ─────────────────────────────────────────────────────────────────────────────
-
-  /** Statuses each role handles (drives both assignment and auto-freeing). */
-  private static readonly GATE_KEEPER_STATUSES: QuestionStatus[] = [
-    'dynamic',
-    'duplicate',
-    'queue_duplicate',
-  ];
-  private static readonly AUDITOR_STATUSES: QuestionStatus[] = ['auditor_review'];
-
-  /**
-   * Gate-keeper / auditor single-allocation cron. One question per user at a time:
-   *   - dynamic / duplicate / queue_duplicate  → a free gate keeper
-   *   - auditor_review                          → a free auditor
-   * The assignee is recorded on the question (gateKeeperId / auditorId) and on the
-   * user (assignedQuestionIds). They're freed when they act on the question — see
-   * freeRoleAssigneeOnStatusChange.
-   */
-  async runGateKeeperAuditorQueueCron(): Promise<{
-    gateKeeperAssigned: number;
-    auditorAssigned: number;
-  }> {
-    const gateKeeperAssigned = await this.assignRoleQueue({
-      label: 'GateKeeper',
-      role: 'gate_keeper',
-      statuses: QuestionService.GATE_KEEPER_STATUSES,
-      assigneeField: 'gateKeeperId',
-      assignedAtField: 'gateKeeperAssignedAt',
-      autoAllocateField: 'autoAllocateGateKeeper',
-      notificationTitle: 'Question Assigned',
-      notificationMessage: 'A question has been assigned to you for review',
-    });
-    const auditorAssigned = await this.assignRoleQueue({
-      label: 'Auditor',
-      role: 'auditor',
-      statuses: QuestionService.AUDITOR_STATUSES,
-      assigneeField: 'auditorId',
-      assignedAtField: 'auditorAssignedAt',
-      autoAllocateField: 'autoAllocateAuditor',
-      notificationTitle: 'Question Assigned',
-      notificationMessage: 'A question has been assigned to you for audit',
-    });
-    return { gateKeeperAssigned, auditorAssigned };
-  }
-
-  /** Assigns one unassigned question (in the given statuses) to each free user of a
-   *  role, updating both the question and the user's assigned list. Best-effort. */
-  private async assignRoleQueue(cfg: {
-    label: string;
-    role: UserRole;
-    statuses: QuestionStatus[];
-    assigneeField: 'gateKeeperId' | 'auditorId';
-    assignedAtField: 'gateKeeperAssignedAt' | 'auditorAssignedAt';
-    autoAllocateField: 'autoAllocateGateKeeper' | 'autoAllocateAuditor';
-    notificationTitle: string;
-    notificationMessage: string;
-  }): Promise<number> {
-    try {
-      const [users, questions] = await Promise.all([
-        this.userRepo.findAvailableUsersByRole(cfg.role),
-        this.questionRepo.findUnassignedQuestionsForRole(
-          cfg.statuses,
-          cfg.assigneeField,
-          cfg.autoAllocateField,
-        ),
-      ]);
-      if (!users.length || !questions.length) return 0;
-
-      let assigned = 0;
-      const claimed = new Set<string>();
-      for (const user of users) {
-        const userId = user._id!.toString();
-        const next = questions.find(q => !claimed.has(q._id!.toString()));
-        if (!next) break; // no more questions this run
-        const questionId = next._id!.toString();
-        claimed.add(questionId);
-        try {
-          // Run the three writes in one transaction so a failure in any of them
-          // rolls back the whole assignment (no half-assigned question / user).
-          await this._withTransaction(async (session: ClientSession) => {
-            await this.questionRepo.setRoleAssignee(
-              questionId,
-              cfg.assigneeField,
-              cfg.assignedAtField,
-              userId,
-              session,
-            );
-            await this.userRepo.addAssignedQuestion(
-              userId,
-              questionId,
-              next.status,
-              next.source,
-              session,
-            );
-            await this.notificationService.saveTheNotifications(
-              cfg.notificationMessage,
-              cfg.notificationTitle,
-              questionId,
-              userId,
-              'moderator_approval',
-              session,
-            );
-          });
-          console.log(
-            `[${cfg.label}] Assigned question ${questionId} → ${cfg.role} ${userId}`,
-          );
-          assigned++;
-        } catch (err: any) {
-          claimed.delete(questionId);
-          console.error(
-            `[${cfg.label}] Failed to assign ${questionId} → ${userId}:`,
-            err?.message,
-          );
-        }
-      }
-      console.log(`[${cfg.label}] Done. assigned=${assigned}`);
-      return assigned;
-    } catch (error: any) {
-      console.error(`[${cfg.label}] queue cron failed:`, error?.message);
-      return 0;
-    }
-  }
-
-  /**
-   * Free the gate keeper / auditor assigned to a question once its status moves out
-   * of that role's handling statuses (i.e. they've acted on it — pass / allocate
-   * experts / push to auditor for a gate keeper; push to GDB / notify user for an
-   * auditor). Clears the assignee field on the question and removes it from the
-   * user's assigned list so the cron can hand them another. Best-effort; never throws.
-   */
-  /**
-   * The exact time a role (gate keeper / auditor) finished with a question — taken from the
-   * audit trail (the createdAt of the latest action logged by an actor of that role) rather
-   * than fabricated with new Date().
-   *
-   * When called inside the update transaction (session present), the audit entry for the
-   * current action hasn't been written yet AND an older same-role entry could mislead — so
-   * there we use the action instant (now), which is exact. Post-commit / reconciliation
-   * (no session) reads the real historical time from the audit trail.
-   */
-  private async resolveRoleFinishTime(
-    questionId: string,
-    role: 'gate_keeper' | 'auditor',
-    session?: ClientSession,
-  ): Promise<Date> {
-    if (session) return new Date();
-    try {
-      const {data} = await this.auditTrailsService.getAuditTrailsByQuestionId(
-        questionId,
-        1,
-        25,
-        null,
-        'desc',
-      );
-      const entry = data.find(
-        a => (a as any)?.actor?.role === role && (a as any)?.createdAt,
-      );
-      if (entry?.createdAt) return new Date(entry.createdAt as any);
-    } catch (err: any) {
-      console.error(
-        `[RoleAssignee] audit-time lookup failed for ${questionId} (${role}):`,
-        err?.message,
-      );
-    }
-    return new Date();
+  async runGateKeeperAuditorQueueCron() {
+    return this.roleAssigneeService.runGateKeeperAuditorQueueCron();
   }
 
   async freeRoleAssigneeOnStatusChange(
     questionId: string,
     newStatus?: QuestionStatus,
     session?: ClientSession,
-  ): Promise<void> {
-    // When a session is supplied, the caller wants this to run inside their transaction —
-    // let failures propagate so the status change and the release roll back together.
-    // Without a session it stays best-effort (post-commit / other callers) and never throws.
-    const run = async () => {
-      const question = await this.questionRepo.getById(questionId, session);
-      if (!question) return;
-      // Fall back to the question's current status when the caller doesn't pass one —
-      // e.g. after an answer approval/close.
-      const status = newStatus ?? question.status;
-
-      // When the question leaves the role's handling statuses, the assignee has acted:
-      // free the user (assignedQuestionIds) and stamp finishedAt — but keep the assignee
-      // id on the question for history/timeline. Guarded by finishedAt so a later status
-      // change doesn't overwrite the original finish time.
-      const gkId = (question as any).gateKeeperId?.toString();
-      if (gkId && !QuestionService.GATE_KEEPER_STATUSES.includes(status)) {
-        await this.userRepo.removeAssignedQuestion(gkId, questionId, session);
-        if (!(question as any).gateKeeperFinishedAt) {
-          await this.questionRepo.markRoleFinished(
-            questionId,
-            'gateKeeperFinishedAt',
-            await this.resolveRoleFinishTime(questionId, 'gate_keeper', session),
-            session,
-          );
-        }
-      }
-
-      const audId = (question as any).auditorId?.toString();
-      if (audId && !QuestionService.AUDITOR_STATUSES.includes(status)) {
-        await this.userRepo.removeAssignedQuestion(audId, questionId, session);
-        if (!(question as any).auditorFinishedAt) {
-          await this.questionRepo.markRoleFinished(
-            questionId,
-            'auditorFinishedAt',
-            await this.resolveRoleFinishTime(questionId, 'auditor', session),
-            session,
-          );
-        }
-      }
-    };
-
-    if (session) {
-      await run();
-      return;
-    }
-
-    try {
-      await run();
-    } catch (err: any) {
-      console.error(
-        `[RoleAssignee] Failed to free assignee for ${questionId}:`,
-        err?.message,
-      );
-    }
+  ) {
+    return this.roleAssigneeService.freeRoleAssigneeOnStatusChange(questionId, newStatus, session);
   }
 
   /** Periodic job — handles three cases for time-bound (AJRASAKHA/WHATSAPP) questions:
    *  A) Expert allocated but didn't open in 45 min → penalise + replace.
    *  B) Question never allocated → initial assignment.
    *  C) Initial answer submitted, status still open/delayed → assign reviewer. */
-  async reallocateTimeBoundQuestions(): Promise<{
-    message: string;
-    reallocated: number;
-    skipped: number;
-  }> {
-    if (isReallocatingTimeBound) {
-      console.log(
-        '[TimeBound] Previous run still in progress — skipping this tick to avoid double-allocation.',
-      );
-      return {
-        message: 'Reallocation already in progress',
-        reallocated: 0,
-        skipped: 0,
-      };
-    }
-    isReallocatingTimeBound = true;
-    try {
-      return await this._runSingleAllocation({
-        label: 'TimeBound',
-        sources: TIME_BOUND_SOURCES,
-        requirePaeReviewNotDone: false,
-      });
-    } finally {
-      isReallocatingTimeBound = false;
-    }
+  async reallocateTimeBoundQuestions() {
+    return this.allocationService.reallocateTimeBoundQuestions();
   }
 
-  /**
-   * Manual single-allocation queue for AGRI_EXPERT / OUTREACH questions.
-   * Mirrors the time-bound flow exactly (one expert at a time, STF-first for
-   * never-allocated, 45-min stuck reallocation, reviewer assignment) but:
-   *   - operates on MANUAL_SOURCES instead of time-bound sources,
-   *   - only considers questions not yet PAE-reviewed (pae_review false/missing),
-   *   - uses an independent per-expert "1 active manual" cap.
-   */
-  async reallocateManualQuestions(): Promise<{
-    message: string;
-    reallocated: number;
-    skipped: number;
-  }> {
-    if (isReallocatingManual) {
-      console.log(
-        '[ManualSingle] Previous run still in progress — skipping this tick to avoid double-allocation.',
-      );
-      return {
-        message: 'Reallocation already in progress',
-        reallocated: 0,
-        skipped: 0,
-      };
-    }
-    isReallocatingManual = true;
-    try {
-      return await this._runSingleAllocation({
-        label: 'ManualSingle',
-        sources: MANUAL_SOURCES,
-        requirePaeReviewNotDone: true,
-      });
-    } finally {
-      isReallocatingManual = false;
-    }
-  }
-
-  /**
-   * Core single-question allocation engine shared by the time-bound and manual
-   * crons. Fetches stuck / never-allocated / needs-reviewer submissions for the
-   * given source group and allocates one expert at a time (cap enforced per group).
-   */
-  private async _runSingleAllocation(cfg: {
-    label: string;
-    sources: QuestionSource[];
-    requirePaeReviewNotDone: boolean;
-  }): Promise<{ message: string; reallocated: number; skipped: number }> {
-    const { label, sources, requirePaeReviewNotDone } = cfg;
-    console.log(
-      `[${label}] Starting reallocation + initial-allocation + reviewer-assignment check...`,
-    );
-    try {
-      // 1. Fetch all cases in parallel.
-      // NOTE: opened-but-idle reallocation is intentionally DISABLED — once an expert
-      // opens a question (currentExpertOpenedAt is set) it stays with them
-      // and is never reallocated. The "stuck" path already excludes opened questions
-      // (its query requires currentExpertOpenedAt to be null), so by not fetching the
-      // openedIdle work here an opened question is reallocated by neither path.
-      const [
-        stuckSubmissions,
-        unallocatedSubmissions,
-        answeredNeedingReviewer,
-      ] = await Promise.all([
-        this.questionSubmissionRepo.findTimeBoundQuestionsForReallocation(
-          sources,
-          requirePaeReviewNotDone,
-        ),
-        this.questionSubmissionRepo.findUnallocatedTimeBoundQuestions(
-          sources,
-          requirePaeReviewNotDone,
-        ),
-        this.questionSubmissionRepo.findAnsweredQuestionsNeedingReviewer(
-          sources,
-          requirePaeReviewNotDone,
-        ),
-      ]);
-
-      const byCreatedAt = (a: any, b: any) =>
-        new Date((a.question?.createdAt ?? a.createdAt) as string).getTime() -
-        new Date((b.question?.createdAt ?? b.createdAt) as string).getTime();
-
-      stuckSubmissions.sort(byCreatedAt);
-      unallocatedSubmissions.sort(byCreatedAt);
-      answeredNeedingReviewer.sort(byCreatedAt);
-
-      const totalWork =
-        stuckSubmissions.length +
-        unallocatedSubmissions.length +
-        answeredNeedingReviewer.length;
-      //console.log('the total work coming====', totalWork);
-      if (!totalWork) {
-        return {
-          message: `[${label}] No questions need attention`,
-          reallocated: 0,
-          skipped: 0,
-        };
-      }
-
-      console.log(
-        `[TimeBound] Stuck: ${stuckSubmissions.length}, Never-allocated: ${unallocatedSubmissions.length}, NeedReviewer: ${answeredNeedingReviewer.length}`,
-      );
-
-      // 2. Get all non-blocked experts ordered by workload (lowest first)
-      const allExperts = await this.userRepo.findExpertsByReputationScore(
-        {} as any,
-      );
-      const TMU_experts = [];
-      const Normal_experts = [];
-      for (const expert of allExperts) {
-        if (expert.isTrainingUser === true) {
-          TMU_experts.push(expert);
-        } else {
-          Normal_experts.push(expert);
-        }
-      }
-      if (!allExperts.length) {
-        return {
-          message: 'No experts available',
-          reallocated: 0,
-          skipped: totalWork,
-        };
-      }
-
-
-      const getEligibleExpertsForQuestion = (question?: IQuestion | null) => {
-        return question?.isTrainingQuestion === true
-          ? TMU_experts
-          : Normal_experts;
-      };
-
-      // Audit a system (cron) allocation so it shows in the question's audit trail
-      // tagged "System Allocated". Fire-and-forget — never blocks the allocation.
-      const writeSystemAllocationAudit = (
-        qId: string,
-        qText: string | undefined,
-        assigneeId: string,
-        roleLabel: 'expert' | 'reviewer',
-      ) => {
-        const e = allExperts.find((x: any) => x._id.toString() === assigneeId);
-        const name = e
-          ? `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() || assigneeId
-          : assigneeId;
-        this.auditTrailsService
-          .createAuditTrail({
-            category: AuditCategory.EXPERTS_CATEGORY,
-            action: AuditAction.SYSTEM_ALLOCATED,
-            actor: {
-              id: 'system',
-              name: 'System',
-              email: '',
-              role: 'system',
-              avatar: '',
-            },
-            context: { questionId: qId, question: qText, expertId: assigneeId },
-            changes: { after: { [roleLabel]: name } },
-            outcome: { status: OutComeStatus.SUCCESS },
-            createdAt: new Date(),
-          } as ModeratorAuditTrail)
-          .catch((err: any) =>
-            console.error(
-              '[TimeBound] Failed to write SYSTEM_ALLOCATED audit:',
-              err?.message,
-            ),
-          );
-      };
-
-      // 3. Get current active workload per expert for THIS source group (single DB
-      //    call). Passing `sources` keeps the manual cap independent from time-bound.
-      const timeBoundCounts =
-        await this.questionSubmissionRepo.getTimeBoundActiveCountPerExpert(
-          sources,
-        );
-      const MAX_TIME_BOUND = 1; // Each expert handles at most 1 active question in this group
-      // Track provisional additions during this run to respect cap within batch
-      const provisionalCounts = new Map<string, number>(timeBoundCounts);
-
-      // ── Full diagnostic dump: every question to allocate + every expert + availability ──
-      const summarizeSub = (s: any) => ({
-        questionId: (s.questionId ?? s._id)?.toString(),
-        status: s.question?.status,
-        source: s.question?.source,
-        queueLen: (s.queue ?? []).length,
-        historyLen: (s.history ?? []).length,
-        queue: (s.queue ?? []).map((q: any) => q?.toString()),
-        createdAt: s.question?.createdAt ?? s.createdAt,
-      });
-     /* console.log(
-        '[TimeBound][diag] stuck:',
-        JSON.stringify(stuckSubmissions.map(summarizeSub)),
-      );
-      console.log(
-        '[TimeBound][diag] unallocated:',
-        JSON.stringify(unallocatedSubmissions.map(summarizeSub)),
-      );
-      console.log(
-        '[TimeBound][diag] needsReviewer:',
-        JSON.stringify(answeredNeedingReviewer.map(summarizeSub)),
-      );*/
-
-      const expertDiag = allExperts.map((e: any) => {
-        const id = e._id.toString();
-        const active = provisionalCounts.get(id) ?? 0;
-        return {
-          id,
-          name: `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim(),
-          email: e.email,
-          isBlocked: e.isBlocked === true,
-          stf: e.special_task_force === true,
-          reputation: e.reputation_score,
-          activeTimeBound: active,
-          free: active < MAX_TIME_BOUND,
-        };
-      });
-    /*  console.log(
-        `[TimeBound][diag] experts=${allExperts.length}, free=${expertDiag.filter(x => x.free).length}, ` +
-        `freeSTF=${expertDiag.filter(x => x.free && x.stf).length}, busyMapSize=${timeBoundCounts.size}`,
-      );
-      console.log('[TimeBound][diag] experts:', JSON.stringify(expertDiag));*/
-
-      // ── Merge all lists into one priority queue ordered by question.createdAt ──
-      type WorkType = 'stuck' | 'openedIdle' | 'unallocated' | 'needsReviewer';
-      const workQueue: { type: WorkType; submission: any }[] = [
-        ...stuckSubmissions.map((s: any) => ({
-          type: 'stuck' as WorkType,
-          submission: s,
-        })),
-        // Opened-but-idle reallocation disabled — see note above. Once a question is
-        // opened it stays with its current expert and is NOT added to the work queue.
-        ...unallocatedSubmissions.map((s: any) => ({
-          type: 'unallocated' as WorkType,
-          submission: s,
-        })),
-        ...answeredNeedingReviewer.map((s: any) => ({
-          type: 'needsReviewer' as WorkType,
-          submission: s,
-        })),
-      ];
-
-      // Priority: never-allocated questions (and stuck/opened-idle reallocations)
-      // must be fully processed BEFORE any needsReviewer (review-level) work, so
-      // that available STF experts are consumed by never-allocated questions first.
-      // Only once no never-allocated questions remain do reviewer assignments run.
-      // Within the same priority bucket, keep FIFO by question.createdAt.
-      const typePriority: Record<WorkType, number> = {
-        stuck: 0,
-        openedIdle: 0,
-        unallocated: 0,
-        needsReviewer: 1,
-      };
-      workQueue.sort((a, b) => {
-        if (typePriority[a.type] !== typePriority[b.type]) {
-          return typePriority[a.type] - typePriority[b.type];
-        }
-        const aTime = new Date(
-          (a.submission.question?.createdAt ??
-            a.submission.createdAt) as string,
-        ).getTime();
-        const bTime = new Date(
-          (b.submission.question?.createdAt ??
-            b.submission.createdAt) as string,
-        ).getTime();
-        return aTime - bTime;
-      });
-
-      const flatAssignments: {
-        submissionId: string;
-        expertId: string;
-        appendExpert?: boolean;
-        skipPenalty?: boolean;
-      }[] = [];
-      const reallocationInfo: {
-        questionId: string;
-        oldExpertId: string;
-        newExpertId: string;
-        sourceLabel: string;
-        questionText: string;
-      }[] = [];
-      let skipped = 0;
-      let initialAllocated = 0;
-      let reviewersAssigned = 0;
-
-      // Never-allocated (author-level) questions REQUIRE an STF answer-creator, so STF
-      // experts are reserved for them — but only while such questions still remain to be
-      // processed this run. Because the work queue puts all never-allocated work BEFORE
-      // reviewer work, once they're all handled any STF still free (per the cap) is spare
-      // and MAY take reviewer work. `unallocatedRemaining` tracks how many never-allocated
-      // questions are still pending; the needsReviewer STF guard checks it (not a run-wide
-      // flag) so a free STF isn't wrongly blocked from review-level questions.
-      const hasUnallocatedSubmissions = unallocatedSubmissions.length > 0;
-      let unallocatedProcessed = 0;
-      let unallocatedRemaining = unallocatedSubmissions.length;
-
-      for (const { type, submission } of workQueue) {
-        const questionId = submission.questionId?.toString();
-        const question = submission.question;
-        const sourceLabel =
-          ({
-            AJRASAKHA: 'Ajrasakha',
-            WHATSAPP: 'WhatsApp',
-            AGRI_EXPERT: 'Agri Expert',
-            OUTREACH: 'Outreach',
-          } as Record<string, string>)[question?.source] ??
-          question?.source ??
-          'Unknown';
-        const history: any[] = submission.history || [];
-        const queue: any[] = submission.queue || [];
-
-        if (type === 'stuck' || type === 'openedIdle') {
-          // Determine current stuck expert
-          let currentExpertId: string | null = null;
-          if (history.length === 0) {
-            currentExpertId = queue[0]?.toString() ?? null;
-          } else {
-            const lastH = history[history.length - 1];
-            currentExpertId =
-              lastH.status === 'in-review'
-                ? (lastH.updatedBy?.toString() ?? null)
-                : (queue[history.length]?.toString() ?? null);
-          }
-
-          const historyExpertIds = new Set(
-            history.map((h: any) => h.updatedBy?.toString()),
-          );
-          const queueExpertIds = new Set(queue.map((q: any) => q.toString()));
-
-          let assignedExpert: string | null = null;
-          for (const expert of getEligibleExpertsForQuestion(question)) {
-            const expertId = expert._id.toString();
-            if (expertId === currentExpertId) continue;
-            if (historyExpertIds.has(expertId)) continue;
-            if (queueExpertIds.has(expertId)) continue;
-            if (!history.length && expert?.special_task_force !== true)
-              continue;
-            // Reserve STF experts for never-allocated questions: when this run has
-            // any never-allocated work, only AUTHOR-level reallocations (empty
-            // history — they require an STF answer-creator) may use STF. Review-level
-            // reallocations (history present, non-STF can handle them) skip STF.
-            if (
-              hasUnallocatedSubmissions &&
-              history.length > 0 &&
-              expert?.special_task_force === true
-            ) {
-              continue;
-            }
-            const currentCount = provisionalCounts.get(expertId) ?? 0;
-            if (currentCount >= MAX_TIME_BOUND) continue;
-            assignedExpert = expertId;
-            provisionalCounts.set(expertId, currentCount + 1);
-            break;
-          }
-
-          if (!assignedExpert) {
-            console.log(
-              `[TimeBound] No eligible expert for ${type} submission ${submission._id} — skipping`,
-            );
-            skipped++;
-            continue;
-          }
-          // openedIdle → reassign but don't penalise the idle expert (skipPenalty).
-          flatAssignments.push({
-            submissionId: submission._id.toString(),
-            expertId: assignedExpert,
-            appendExpert: false,
-            skipPenalty: type === 'openedIdle',
-          });
-          reallocationInfo.push({
-            questionId,
-            oldExpertId: currentExpertId ?? 'Unknown',
-            newExpertId: assignedExpert,
-            sourceLabel,
-            questionText: (question as any)?.question?.toString() ?? '',
-          });
-        } else if (type === 'unallocated') {
-          // This never-allocated question is now being handled — it no longer reserves an
-          // STF expert away from later reviewer work.
-          unallocatedRemaining--;
-          let assignedExpert: string | null = null;
-          for (const expert of getEligibleExpertsForQuestion(question)) {
-            if (expert?.special_task_force !== true) continue;
-            const expertId = expert._id.toString();
-            const currentCount = provisionalCounts.get(expertId) ?? 0;
-            if (currentCount >= MAX_TIME_BOUND) continue;
-            assignedExpert = expertId;
-            provisionalCounts.set(expertId, currentCount + 1);
-            break;
-          }
-
-          if (!assignedExpert) {
-            console.log(
-              `[TimeBound] No eligible expert for unallocated question ${questionId} — skipping`,
-            );
-            skipped++;
-            continue;
-          }
-
-          try {
-            // Atomic allocation: run the DB writes in one transaction so a failure in
-            // any of them rolls back the rest (no half-allocated question). Ops on a
-            // single session must run sequentially (no Promise.all inside).
-            await this._withTransaction(async (session: ClientSession) => {
-              await this.questionSubmissionRepo.updateQueue(
-                questionId,
-                [new ObjectId(assignedExpert)],
-                session,
-              );
-              await this.userRepo.updateReputationScore(
-                assignedExpert,
-                true,
-                session,
-              );
-              await this.questionRepo.updateQuestion(
-                questionId,
-                { isAutoAllocate: true, firstAllocationAt: new Date() },
-                session,
-              );
-              await this.questionSubmissionRepo.setCurrentExpertAllocatedAt(
-                questionId,
-                new Date(),
-                session,
-              );
-            });
-
-            // Notification is best-effort and lives OUTSIDE the transaction so it can
-            // never roll back a committed allocation.
-            await this.notificationService
-              .saveTheNotifications(
-                `A question from ${sourceLabel} has been assigned to you`,
-                'Answer Creation Assigned',
-                questionId,
-                assignedExpert,
-                'answer_creation',
-              )
-              .catch((err: any) =>
-                console.error(
-                  `[TimeBound] Failed to notify expert ${assignedExpert} for ${questionId}:`,
-                  err?.message,
-                ),
-              );
-            writeSystemAllocationAudit(
-              questionId,
-              (question as any)?.question,
-              assignedExpert,
-              'expert',
-            );
-            console.log(
-              `[TimeBound] Initially allocated question ${questionId} to expert ${assignedExpert}`,
-            );
-            initialAllocated++;
-            unallocatedProcessed++;
-          } catch (allocErr: any) {
-            console.error(
-              `[TimeBound] Failed to initially allocate question ${questionId}:`,
-              allocErr?.message,
-            );
-            skipped++;
-          }
-        } else {
-          // needsReviewer
-          const historyExpertIds = new Set(
-            history.map((h: any) => h.updatedBy?.toString()),
-          );
-          const queueExpertIds = new Set(queue.map((q: any) => q.toString()));
-
-          let assignedReviewer: string | null = null;
-          for (const expert of getEligibleExpertsForQuestion(question)) {
-            const expertId = expert._id.toString();
-            if (historyExpertIds.has(expertId)) continue;
-            if (queueExpertIds.has(expertId)) continue;
-
-            // Reserve STF experts for never-allocated questions only while such
-            // questions still remain to be processed this run. Since never-allocated
-            // work is ordered BEFORE reviewer work, by the time we reach needsReviewer
-            // all of it has been handled (unallocatedRemaining === 0), so an STF expert
-            // that is still free (per the cap) is spare and may take review-level work.
-            if (
-              unallocatedRemaining > 0 &&
-              expert?.special_task_force === true
-            ) {
-              console.log(
-                `[TimeBound] Skipping STF expert ${expertId} for needsReviewer question ${questionId} — ${unallocatedRemaining} never-allocated question(s) still pending; STF reserved for them`,
-              );
-              continue; // STF reserved for still-pending never-allocated questions
-            }
-
-            const currentCount = provisionalCounts.get(expertId) ?? 0;
-            if (currentCount >= MAX_TIME_BOUND) continue;
-            assignedReviewer = expertId;
-            provisionalCounts.set(expertId, currentCount + 1);
-            break;
-          }
-
-          if (!assignedReviewer) {
-            console.log(
-              `[TimeBound] No eligible reviewer for question ${questionId} — skipping`,
-            );
-            skipped++;
-            continue;
-          }
-
-          try {
-            // Atomic reviewer assignment (see initial-allocation note above): DB writes
-            // run sequentially in one transaction; the notification is best-effort and
-            // lives outside so it can't roll back a committed assignment.
-            await this._withTransaction(async (session: ClientSession) => {
-              await this.questionSubmissionRepo.assignTimeBoundReviewer(
-                questionId,
-                assignedReviewer,
-                new Date(),
-                session,
-              );
-              await this.userRepo.updateReputationScore(
-                assignedReviewer,
-                true,
-                session,
-              );
-            });
-
-            await this.notificationService
-              .saveTheNotifications(
-                `A question from ${sourceLabel} needs your review`,
-                'New Review Assigned',
-                questionId,
-                assignedReviewer,
-                'peer_review',
-              )
-              .catch((err: any) =>
-                console.error(
-                  `[TimeBound] Failed to notify reviewer ${assignedReviewer} for ${questionId}:`,
-                  err?.message,
-                ),
-              );
-            writeSystemAllocationAudit(
-              questionId,
-              (question as any)?.question,
-              assignedReviewer,
-              'reviewer',
-            );
-            console.log(
-              `[TimeBound] Assigned reviewer ${assignedReviewer} for question ${questionId}`,
-            );
-            reviewersAssigned++;
-          } catch (err: any) {
-            console.error(
-              `[TimeBound] Failed to assign reviewer for question ${questionId}:`,
-              err?.message,
-            );
-            skipped++;
-          }
-        }
-      }
-
-      if (flatAssignments.length) {
-        // Await the workers so the run (and its lock) stays open until the queue
-        // writes land — otherwise the next tick could re-reserve an expert whose
-        // assignment hasn't been persisted yet.
-        const workerResult = await startBalanceWorkloadWorkers(flatAssignments);
-        console.log(
-          `[TimeBound] Triggered reallocation for ${flatAssignments.length} stuck submission(s); ` +
-          `workers persisted=${workerResult.processed}, failedWorkers=${workerResult.failedWorkers}`,
-        );
-
-        // Audit each stuck reallocation as a system allocation ("System Allocated").
-        for (const info of reallocationInfo) {
-          writeSystemAllocationAudit(
-            info.questionId,
-            info.questionText,
-            info.newExpertId,
-            'expert',
-          );
-        }
-
-        //   // Notify all moderators and admins about stuck-question reallocations
-        //   try {
-        //     const [moderators, admins] = await Promise.all([
-        //       this.userRepo.findModerators(),
-        //       this.userRepo.findAdmins(),
-        //     ]);
-        //     const allRecipients = [...(moderators || []), ...(admins || [])];
-        //     console.log(`[TimeBound] Notifying ${allRecipients.length} moderators/admins about ${reallocationInfo.length} reallocation(s)`);
-
-        //     const getName = async (id?: string | null): Promise<string> => {
-        //       if (!id) return 'Unknown';
-        //       try {
-        //         const u = await this.userRepo.findById(id);
-        //         if (!u) return 'Unknown';
-        //         const first = (u as any).firstName?.toString().trim() || '';
-        //         const last = (u as any).lastName?.toString().trim() || '';
-        //         const full = `${first} ${last}`.trim();
-        //         return full || 'Unknown';
-        //       } catch {
-        //         return 'Unknown';
-        //       }
-        //     };
-
-        //     for (const info of reallocationInfo) {
-        //       const [oldExpertName, newExpertName] = await Promise.all([
-        //         getName(info.oldExpertId),
-        //         getName(info.newExpertId),
-        //       ]);
-        //       const message = `${info.sourceLabel} question auto-reallocated from expert ${oldExpertName} to ${newExpertName}gggggg`;
-        //       const trimmedQuestion = (info.questionText || '').trim();
-        //       const title = trimmedQuestion
-        //         ? (trimmedQuestion.length > 80 ? `${trimmedQuestion.slice(0, 80)}...` : trimmedQuestion)
-        //         : 'Time-Bound Question Reallocated';
-        //       for (const recipient of allRecipients) {
-        //         const recipientId = recipient._id?.toString();
-        //         if (!recipientId) continue;
-        //         await this.notificationService.saveTheNotifications(
-        //           message,
-        //           title,
-        //           info.questionId,
-        //           recipientId,
-        //           'expert_replacement',
-        //         ).catch((err: any) => {
-        //           console.error(`[TimeBound] Failed to notify ${recipientId}:`, err?.message);
-        //         });
-        //       }
-        //     }
-        //   } catch (err: any) {
-        //     console.error(`[TimeBound] Failed to notify moderators/admins:`, err?.message);
-        //   }
-      }
-
-      const totalReallocated =
-        flatAssignments.length + initialAllocated + reviewersAssigned;
-      return {
-        message: `[${label}] reallocated=${flatAssignments.length}, initially-allocated=${initialAllocated}, reviewers-assigned=${reviewersAssigned}`,
-        reallocated: totalReallocated,
-        skipped,
-      };
-    } catch (error: any) {
-      console.error(
-        `[${label}] single-allocation run failed:`,
-        error?.message,
-      );
-      throw new InternalServerError(
-        `Failed to run ${label} allocation: ${error?.message}`,
-      );
-    }
+  async reallocateManualQuestions() {
+    return this.allocationService.reallocateManualQuestions();
   }
 
   // ── Queue Details helpers ────────────────────────────────────────────────
 
   /** Current assignee the cron would penalise/replace (used for STUCK items). */
-  private deriveCurrentExpertId(
-    queue: (ObjectId | string)[] = [],
-    history: { updatedBy?: ObjectId | string; status?: string }[] = [],
-  ): string | null {
-    if (!queue?.length) return null;
-    if (!history?.length) return queue[0]?.toString() ?? null;
-    const last = history[history.length - 1];
-    if (last?.status === 'in-review') return last.updatedBy?.toString() ?? null;
-    return queue[history.length]?.toString() ?? null;
-  }
-
-  /** Queue member still holding pending work — identical rule to
-   *  getTimeBoundActiveCountPerExpert's `isPending`. Returns null when every
-   *  assigned expert has finished their step (author answered, awaiting reviewer). */
-  private derivePendingAssigneeId(
-    queue: (ObjectId | string)[] = [],
-    history: { answer?: unknown; status?: string }[] = [],
-  ): string | null {
-    if (!queue?.length) return null;
-    for (let i = 0; i < queue.length; i++) {
-      const ch = history?.[i];
-      const pending =
-        i === 0 ? !ch || !ch.answer : !ch || ch.status === 'in-review';
-      if (pending) return queue[i]?.toString() ?? null;
-    }
-    return null;
-  }
-
-  private queueCropName(crop: unknown): string | undefined {
-    if (!crop) return undefined;
-    if (typeof crop === 'string') return crop;
-    if (typeof crop === 'object' && 'name' in (crop as any)) {
-      return (crop as any).name?.toString();
-    }
-    return undefined;
-  }
-
-  private rawToQueueItem(row: RawQueueQuestionRow): QueueQuestionItem {
-    return {
-      _id: row._id?.toString(),
-      question: row.question ?? '',
-      status: row.status ?? '',
-      source: row.source ?? '',
-      isTrainingQuestion: row.isTrainingQuestion === true,
-      priority: row.priority,
-      createdAt: row.createdAt,
-      state: row.state,
-      district: row.district,
-      crop: this.queueCropName(row.crop),
-    };
-  }
-
-  /** Map a joined submission (with `.question`) into a lean question item. */
-  private submissionToQueueItem(sub: any): QueueQuestionItem {
-    const q = sub.question || {};
-    return {
-      _id: (q._id ?? sub.questionId)?.toString(),
-      question: q.question ?? '',
-      status: q.status ?? '',
-      source: q.source ?? '',
-      isTrainingQuestion: q.isTrainingQuestion === true,
-      priority: q.priority,
-      createdAt: q.createdAt,
-      state: q.details?.state,
-      district: q.details?.district,
-      crop: this.queueCropName(q.details?.crop),
-    };
-  }
-
-  /** Build the full queue as "Name (Level)" entries — Author for position 0,
-   *  then Reviewer 1, Reviewer 2, … — resolving names from a pre-fetched map. */
-  private buildQueueExpertNames(
-    queue: any[] | undefined,
-    names: Map<string, string>,
-  ): string[] {
-    return (queue ?? []).map((q, i) => {
-      const id = q?.toString();
-      const name = (id && names.get(id)) || 'Unknown';
-      const level = i === 0 ? 'Author' : `Reviewer ${i}`;
-      return `${name} (${level})`;
-    });
-  }
-
-  /** Format an answer's sources into a newline-separated cell for the Excel report. */
-  private formatAnswerSources(
-    sources?: { source: string; sourceName?: string; page?: string | number }[],
-  ): string {
-    if (!sources?.length) return '';
-    return sources
-      .map(s => {
-        const label = s.sourceName?.trim();
-        const page =
-          s.page != null && String(s.page).trim() ? ` (p.${s.page})` : '';
-        const src = (s.source ?? '').toString().trim();
-        if (!label && !src) return '';
-        return label ? `${label}: ${src}${page}` : `${src}${page}`;
-      })
-      .filter(Boolean)
-      .join('\n');
-  }
-
-  /** Resolve expert ids → display names in a single batched lookup. */
-  private async resolveExpertNames(
-    ids: string[],
-  ): Promise<Map<string, string>> {
-    const map = new Map<string, string>();
-    const unique = [...new Set(ids.filter(Boolean))];
-    if (!unique.length) return map;
-    const users = await this.userRepo.getUsersByIds(unique);
-    for (const u of users) {
-      const name =
-        `${(u as any).firstName ?? ''} ${(u as any).lastName ?? ''}`.trim();
-      map.set(u._id.toString(), name || (u as any).email || 'Unknown');
-    }
-    return map;
-  }
-
-  private async resolveExpertMeta(
-    ids: string[],
-  ): Promise<Map<string, { name: string; isTrainingUser: boolean }>> {
-    const map = new Map<string, { name: string; isTrainingUser: boolean }>();
-    const unique = [...new Set(ids.filter(Boolean))];
-    if (!unique.length) return map;
-    const users = await this.userRepo.getUsersByIds(unique);
-    for (const u of users) {
-      const name =
-        `${(u as any).firstName ?? ''} ${(u as any).lastName ?? ''}`.trim();
-      map.set(u._id.toString(), {
-        name: name || (u as any).email || 'Unknown',
-        isTrainingUser: (u as any).isTrainingUser === true,
-      });
-    }
-    return map;
-  }
-
-  private expertMetaToNames(
-    meta: Map<string, { name: string; isTrainingUser: boolean }>,
-  ): Map<string, string> {
-    return new Map(
-      Array.from(meta.entries()).map(([id, value]) => [id, value.name]),
-    );
-  }
-
-  /** Server-side paginated single Queue-Details section: exact total `count`
-   *  plus only the requested page of `items` (default 50). Touches no allocation
-   *  state and reuses the same queries the reallocation cron relies on. */
+  // ── Queue-details rendering delegates to QueueService ──
   async getQueueSection(
     section: QueueSectionName,
     page = 1,
     limit = 50,
     startTime?: Date,
     endTime?: Date,
-  ): Promise<QueueSectionResult> {
-    const safePage = Math.max(1, Math.floor(page) || 1);
-    const safeLimit = Math.min(Math.max(1, Math.floor(limit) || 50), 200);
-    const skip = (safePage - 1) * safeLimit;
-
-    // Manual expert sections (suffix "Manual") reuse the time-bound section logic but
-    // scoped to MANUAL_SOURCES (AGRI_EXPERT/OUTREACH) with the not-yet-PAE-reviewed
-    // filter, mirroring the manual single-allocation cron. Moderator ...Manual sections
-    // have their own dedicated cases and are NOT remapped here.
-    const EXPERT_SECTIONS = new Set([
-      'received', 'autoAllocateOff', 'autoAllocateOpen', 'autoAllocateDelayed',
-      'allocated', 'waiting', 'freeExperts', 'stuck', 'needsReviewer', 'openedIdle', 'totalWork',
-    ]);
-    let baseSection: string = section;
-    let expertSources: QuestionSource[] = TIME_BOUND_SOURCES;
-    let requirePaeNotDone = false;
-    if (section.endsWith('Manual')) {
-      const stripped = section.slice(0, -'Manual'.length);
-      if (EXPERT_SECTIONS.has(stripped)) {
-        baseSection = stripped;
-        expertSources = MANUAL_SOURCES;
-        requirePaeNotDone = true;
-      }
-    }
-
-    switch (baseSection as QueueSectionName) {
-      case 'received':
-      case 'autoAllocateOff':
-      case 'autoAllocateOpen':
-      case 'autoAllocateDelayed': {
-        // Use baseSection (suffix-stripped) so the ...Manual variants map to the same
-        // kind as their base section — otherwise 'autoAllocateDelayedManual' etc. fall
-        // through to 'autoOff' and wrongly include open questions.
-        const kind =
-          baseSection === 'received'
-            ? 'received'
-            : baseSection === 'autoAllocateOpen'
-              ? 'autoAllocateOpen'
-              : baseSection === 'autoAllocateDelayed'
-                ? 'autoAllocateDelayed'
-                : 'autoOff';
-        const { count, items } = await this.questionRepo.getQueueQuestionSection(
-          kind,
-          skip,
-          safeLimit,
-          startTime,
-          endTime,
-          expertSources,
-          requirePaeNotDone,
-        );
-        return { count, items: items.map(r => this.rawToQueueItem(r)) };
-      }
-
-      case 'allocated': {
-        const { count, items } = await this.questionRepo.getQueueQuestionSection(
-          'allocated',
-          skip,
-          safeLimit,
-          startTime,
-          endTime,
-          expertSources,
-          requirePaeNotDone,
-        );
-        const byQuestion = new Map<string, string | null>();
-        const ids: string[] = [];
-        for (const r of items) {
-          const id = this.derivePendingAssigneeId(r.queue, r.history as any);
-          byQuestion.set(r._id?.toString() ?? '', id);
-          if (id) ids.push(id);
-          for (const q of r.queue ?? []) ids.push(q?.toString());
-        }
-        const experts = await this.resolveExpertMeta(ids);
-        const names = this.expertMetaToNames(experts);
-        return {
-          count,
-          items: items.map(r => {
-            const id = byQuestion.get(r._id?.toString() ?? '');
-            // Allocated: show plain names (no Author/Reviewer level) and a single
-            // status for the current person — 'completed' if no one is pending,
-            // otherwise 'waiting' for that person's response.
-            return {
-              ...this.rawToQueueItem(r),
-              expertName: id ? (names.get(id) ?? 'Unknown') : undefined,
-              isTrainingUser: id
-                ? experts.get(id)?.isTrainingUser === true
-                : undefined,
-              queueExpertNames: (r.queue ?? []).map(
-                q => names.get(q?.toString()) ?? 'Unknown',
-              ),
-              lastPersonStatus: id ? 'waiting' : 'completed',
-            };
-          }),
-        };
-      }
-
-      case 'waiting': {
-        // Same method (and therefore the same number) the cron logs as
-        // "Never-allocated". No date filter / no DB-side limit — paginate the
-        // full list in memory so the count always matches the console.
-        const subs =
-          (await this.questionSubmissionRepo.findUnallocatedTimeBoundQuestions(
-            expertSources,
-            requirePaeNotDone,
-          )) as any[];
-        const pageSubs = subs.slice(skip, skip + safeLimit);
-        return {
-          count: subs.length,
-          items: pageSubs.map(s => this.submissionToQueueItem(s)),
-        };
-      }
-
-      case 'freeExperts': {
-        const [allExperts, busyMap] = await Promise.all([
-          this.userRepo.findExpertsByReputationScore({} as any),
-          this.questionSubmissionRepo.getTimeBoundActiveCountPerExpert(
-            expertSources,
-          ),
-        ]);
-        // Free = experts with no active time-bound allocation. busyMap is the
-        // authoritative "currently holding pending work" set the cron uses.
-        const free = (allExperts as any[]).filter(
-          e => !busyMap.has(e._id.toString()),
-        );
-        const items: QueueExpertItem[] = free
-          .slice(skip, skip + safeLimit)
-          .map(e => ({
-            _id: e._id.toString(),
-            name:
-              `${e.firstName ?? ''} ${e.lastName ?? ''}`.trim() ||
-              e.email ||
-              'Unknown',
-            email: e.email,
-            reputationScore: e.reputation_score,
-            role: e.role,
-            isSpecialTaskForce: e.special_task_force === true,
-            isTrainingUser: e.isTrainingUser === true,
-          }));
-        return { count: free.length, items };
-      }
-
-      case 'stuck': {
-        // Same method (and therefore the same number) the cron logs as "Stuck".
-        // No date filter so the count always matches the console.
-        const stuckSubs =
-          (await this.questionSubmissionRepo.findTimeBoundQuestionsForReallocation(
-            expertSources,
-            requirePaeNotDone,
-          )) as any[];
-        const count = stuckSubs.length;
-        const pageSubs = stuckSubs.slice(skip, skip + safeLimit);
-        const byQuestion = new Map<string, string | null>();
-        const ids: string[] = [];
-        for (const sub of pageSubs) {
-          const id = this.deriveCurrentExpertId(sub.queue, sub.history);
-          const qId = (sub.question?._id ?? sub.questionId)?.toString() ?? '';
-          byQuestion.set(qId, id);
-          if (id) ids.push(id);
-          for (const q of sub.queue ?? []) ids.push(q?.toString());
-        }
-        const experts = await this.resolveExpertMeta(ids);
-        const names = this.expertMetaToNames(experts);
-        const now = Date.now();
-        const items: QueueQuestionItem[] = pageSubs.map(sub => {
-          const item = this.submissionToQueueItem(sub);
-          const id = byQuestion.get(item._id ?? '');
-          const allocatedAt = sub.currentExpertAllocatedAt ?? null;
-          return {
-            ...item,
-            expertName: id ? (names.get(id) ?? 'Unknown') : undefined,
-            isTrainingUser: id
-              ? experts.get(id)?.isTrainingUser === true
-              : undefined,
-            queueExpertNames: this.buildQueueExpertNames(sub.queue, names),
-            allocatedAt,
-            minutesSinceAllocated: allocatedAt
-              ? Math.floor((now - new Date(allocatedAt).getTime()) / 60000)
-              : undefined,
-          };
-        });
-        return { count, items };
-      }
-
-      case 'openedIdle': {
-        // Opened by the current expert > 45 min ago but still no answer. No date
-        // filter, mirroring the other time-bound sections.
-        const subs =
-          (await this.questionSubmissionRepo.findOpenedButIdleTimeBoundQuestions(
-            expertSources,
-          )) as any[];
-        const count = subs.length;
-        const pageSubs = subs.slice(skip, skip + safeLimit);
-        const byQuestion = new Map<string, string | null>();
-        const ids: string[] = [];
-        for (const sub of pageSubs) {
-          const id = this.deriveCurrentExpertId(sub.queue, sub.history);
-          const qId = (sub.question?._id ?? sub.questionId)?.toString() ?? '';
-          byQuestion.set(qId, id);
-          if (id) ids.push(id);
-          for (const q of sub.queue ?? []) ids.push(q?.toString());
-        }
-        const experts = await this.resolveExpertMeta(ids);
-        const names = this.expertMetaToNames(experts);
-        const now = Date.now();
-        const items: QueueQuestionItem[] = pageSubs.map(sub => {
-          const item = this.submissionToQueueItem(sub);
-          const id = byQuestion.get(item._id ?? '');
-          const openedAt = sub.currentExpertOpenedAt ?? null;
-          return {
-            ...item,
-            expertName: id ? (names.get(id) ?? 'Unknown') : undefined,
-            isTrainingUser: id
-              ? experts.get(id)?.isTrainingUser === true
-              : undefined,
-            queueExpertNames: this.buildQueueExpertNames(sub.queue, names),
-            openedAt,
-            minutesSinceOpened: openedAt
-              ? Math.floor((now - new Date(openedAt).getTime()) / 60000)
-              : undefined,
-          };
-        });
-        return { count, items };
-      }
-
-      case 'needsReviewer': {
-        // Same method (and therefore the same number) the cron logs as
-        // "NeedReviewer": answered/reviewed questions still awaiting the next
-        // reviewer. No date filter so the count always matches the console.
-        const subs =
-          (await this.questionSubmissionRepo.findAnsweredQuestionsNeedingReviewer(
-            expertSources,
-            requirePaeNotDone,
-          )) as any[];
-        const count = subs.length;
-        const pageSubs = subs.slice(skip, skip + safeLimit);
-        // Show every expert who completed a step on the question, in turn order (each
-        // history entry's `updatedBy`), rather than only the last completer.
-        const byQuestion = new Map<string, string[]>();
-        const ids: string[] = [];
-        for (const sub of pageSubs) {
-          const completedIds = (sub.history ?? [])
-            .map((h: any) => h?.updatedBy?.toString())
-            .filter((id: string | undefined): id is string => Boolean(id));
-          const qId = (sub.question?._id ?? sub.questionId)?.toString() ?? '';
-          byQuestion.set(qId, completedIds);
-          ids.push(...completedIds);
-          for (const q of sub.queue ?? []) ids.push(q?.toString());
-        }
-        const experts = await this.resolveExpertMeta(ids);
-        const names = this.expertMetaToNames(experts);
-        const items: QueueQuestionItem[] = pageSubs.map(sub => {
-          const item = this.submissionToQueueItem(sub);
-          const completedIds = byQuestion.get(item._id ?? '') ?? [];
-          const completedExpertNames = completedIds.map(
-            id => names.get(id) ?? 'Unknown',
-          );
-          return {
-            ...item,
-            completedExpertNames,
-            queueExpertNames: this.buildQueueExpertNames(sub.queue, names),
-            // Keep expertName as the most recent completer for backward compatibility.
-            expertName: completedExpertNames[completedExpertNames.length - 1],
-            isTrainingUser:
-              completedIds.length > 0
-                ? experts.get(completedIds[completedIds.length - 1])?.isTrainingUser ===
-                  true
-                : undefined,
-          };
-        });
-        return { count, items };
-      }
-
-      case 'totalWork': {
-        // Everything the time-bound cron acts on: stuck + unallocated + needsReviewer,
-        // mirroring reallocateTimeBoundQuestions' `totalWork`. The date range is ignored
-        // (same as the cron) so this includes ALL such questions. Each item is tagged
-        // with its workType so the UI can show which bucket it came from.
-        const [stuckSubs, unallocatedSubs, reviewerSubs] = await Promise.all([
-          this.questionSubmissionRepo.findTimeBoundQuestionsForReallocation(
-            expertSources,
-            requirePaeNotDone,
-          ),
-          this.questionSubmissionRepo.findUnallocatedTimeBoundQuestions(
-            expertSources,
-            requirePaeNotDone,
-          ),
-          this.questionSubmissionRepo.findAnsweredQuestionsNeedingReviewer(
-            expertSources,
-            requirePaeNotDone,
-          ),
-        ]);
-
-        type Tagged = {
-          sub: any;
-          workType: 'stuck' | 'unallocated' | 'needsReviewer';
-        };
-        const tagged: Tagged[] = [
-          ...(stuckSubs as any[]).map(sub => ({
-            sub,
-            workType: 'stuck' as const,
-          })),
-          ...(unallocatedSubs as any[]).map(sub => ({
-            sub,
-            workType: 'unallocated' as const,
-          })),
-          ...(reviewerSubs as any[]).map(sub => ({
-            sub,
-            workType: 'needsReviewer' as const,
-          })),
-        ];
-
-        // Dedupe by questionId (the three states are mutually exclusive, but be safe).
-        const byId = new Map<string, Tagged>();
-        for (const t of tagged) {
-          const qid = (t.sub.questionId ?? t.sub._id)?.toString();
-          if (qid && !byId.has(qid)) byId.set(qid, t);
-        }
-
-        const all = Array.from(byId.values()).sort((a, b) => {
-          const at = new Date(
-            a.sub.question?.createdAt ?? a.sub.createdAt ?? 0,
-          ).getTime();
-          const bt = new Date(
-            b.sub.question?.createdAt ?? b.sub.createdAt ?? 0,
-          ).getTime();
-          return bt - at;
-        });
-
-        const count = all.length;
-        const pageSubs = all.slice(skip, skip + safeLimit);
-        const items: QueueQuestionItem[] = pageSubs.map(t => ({
-          ...this.submissionToQueueItem(t.sub),
-          workType: t.workType,
-        }));
-        return { count, items };
-      }
-
-      case 'moderatorWaiting': {
-        // Same method (and therefore the same number) the moderator-queue cron uses:
-        // in-review/duplicate questions with no moderator assigned yet. No date
-        // filter so the count always matches what the cron picks up.
-        const qs =
-          (await this.questionRepo.findUnassignedInReviewQuestions()) as any[];
-        const count = qs.length;
-        const pageQs = qs.slice(skip, skip + safeLimit);
-        // Map a full question doc through the submission mapper (wraps it as `.question`).
-        return {
-          count,
-          items: pageQs.map(q => this.submissionToQueueItem({ question: q })),
-        };
-      }
-
-      case 'moderatorAllocated': {
-        // Questions currently assigned to a moderator (moderatorId set). Re-routed
-        // questions always carry a moderatorId, so they appear here too. Each item
-        // is tagged with the assigned moderator's name.
-        const qs =
-          (await this.questionRepo.findModeratorAssignedQuestions()) as any[];
-        const count = qs.length;
-        const pageQs = qs.slice(skip, skip + safeLimit);
-        const ids = pageQs
-          .map(q => q.moderatorId?.toString())
-          .filter(Boolean) as string[];
-        const moderators = await this.resolveExpertMeta(ids);
-        const items: QueueQuestionItem[] = pageQs.map(q => ({
-          ...this.submissionToQueueItem({ question: q }),
-          moderatorName: q.moderatorId
-            ? (moderators.get(q.moderatorId.toString())?.name ?? 'Unknown')
-            : undefined,
-          isTrainingUser: q.moderatorId
-            ? moderators.get(q.moderatorId.toString())?.isTrainingUser === true
-            : undefined,
-        }));
-        return { count, items };
-      }
-
-      case 'availableModerators': {
-        // Same method (and therefore the same pool) the moderator-queue cron assigns
-        // from: STF moderators with no question currently assigned.
-        const mods =
-          (await this.userRepo.findAvailableStfModerators()) as any[];
-        const items: QueueExpertItem[] = mods
-          .slice(skip, skip + safeLimit)
-          .map(m => ({
-            _id: m._id.toString(),
-            name:
-              `${m.firstName ?? ''} ${m.lastName ?? ''}`.trim() ||
-              m.email ||
-              'Unknown',
-            email: m.email,
-            reputationScore: m.reputation_score,
-            role: m.role,
-            isSpecialTaskForce: m.special_task_force === true,
-            isTrainingUser: m.isTrainingUser === true,
-          }));
-        return { count: mods.length, items };
-      }
-
-      // ── Source-split moderator-queue sections (time-bound vs manual) ──
-      // Same data as the three sections above, scoped to one source group so the UI
-      // can show the moderator queue split into Time-bound / Manual.
-      case 'moderatorWaitingTimeBound':
-      case 'moderatorWaitingManual': {
-        const sources =
-          section === 'moderatorWaitingTimeBound'
-            ? TIME_BOUND_SOURCES
-            : MANUAL_SOURCES;
-        const qs = (await this.questionRepo.findUnassignedInReviewQuestions(
-          sources,
-        )) as any[];
-        const count = qs.length;
-        const pageQs = qs.slice(skip, skip + safeLimit);
-        return {
-          count,
-          items: pageQs.map(q => this.submissionToQueueItem({ question: q })),
-        };
-      }
-
-      case 'moderatorAllocatedTimeBound':
-      case 'moderatorAllocatedManual': {
-        const sources =
-          section === 'moderatorAllocatedTimeBound'
-            ? TIME_BOUND_SOURCES
-            : MANUAL_SOURCES;
-        const qs = (await this.questionRepo.findModeratorAssignedQuestions(
-          sources,
-        )) as any[];
-        const count = qs.length;
-        const pageQs = qs.slice(skip, skip + safeLimit);
-        const ids = pageQs
-          .map(q => q.moderatorId?.toString())
-          .filter(Boolean) as string[];
-        const moderators = await this.resolveExpertMeta(ids);
-        const items: QueueQuestionItem[] = pageQs.map(q => ({
-          ...this.submissionToQueueItem({ question: q }),
-          moderatorName: q.moderatorId
-            ? (moderators.get(q.moderatorId.toString())?.name ?? 'Unknown')
-            : undefined,
-          isTrainingUser: q.moderatorId
-            ? moderators.get(q.moderatorId.toString())?.isTrainingUser === true
-            : undefined,
-        }));
-        return { count, items };
-      }
-
-      case 'availableModeratorsTimeBound':
-      case 'availableModeratorsManual': {
-        const sources =
-          section === 'availableModeratorsTimeBound'
-            ? TIME_BOUND_SOURCES
-            : MANUAL_SOURCES;
-        const mods = (await this.userRepo.findAvailableStfModeratorsForSources(
-          sources,
-        )) as any[];
-        const items: QueueExpertItem[] = mods
-          .slice(skip, skip + safeLimit)
-          .map(m => ({
-            _id: m._id.toString(),
-            name:
-              `${m.firstName ?? ''} ${m.lastName ?? ''}`.trim() ||
-              m.email ||
-              'Unknown',
-            email: m.email,
-            reputationScore: m.reputation_score,
-            role: m.role,
-            isSpecialTaskForce: m.special_task_force === true,
-            isTrainingUser: m.isTrainingUser === true,
-          }));
-        return { count: mods.length, items };
-      }
-
-      // ── Gate keeper / auditor role queues (mirror the moderator queue sections) ──
-      case 'gateKeeperWaiting':
-      case 'auditorWaiting': {
-        const isGK = section === 'gateKeeperWaiting';
-        const qs = await this.questionRepo.findUnassignedQuestionsForRole(
-          isGK
-            ? QuestionService.GATE_KEEPER_STATUSES
-            : QuestionService.AUDITOR_STATUSES,
-          isGK ? 'gateKeeperId' : 'auditorId',
-          isGK ? 'autoAllocateGateKeeper' : 'autoAllocateAuditor',
-        );
-        const count = qs.length;
-        const pageQs = qs.slice(skip, skip + safeLimit);
-        return {
-          count,
-          items: pageQs.map(q => this.submissionToQueueItem({question: q})),
-        };
-      }
-
-      case 'gateKeeperAllocated':
-      case 'auditorAllocated': {
-        const isGK = section === 'gateKeeperAllocated';
-        const assigneeField = isGK ? 'gateKeeperId' : 'auditorId';
-        const qs = await this.questionRepo.findQuestionsAssignedToRole(
-          assigneeField,
-          isGK
-            ? QuestionService.GATE_KEEPER_STATUSES
-            : QuestionService.AUDITOR_STATUSES,
-        );
-        const count = qs.length;
-        const pageQs = qs.slice(skip, skip + safeLimit);
-        const ids = pageQs
-          .map(q => (q as any)[assigneeField]?.toString())
-          .filter(Boolean) as string[];
-        const assignees = await this.resolveExpertMeta(ids);
-        const items: QueueQuestionItem[] = pageQs.map(q => {
-          const id = (q as any)[assigneeField]?.toString();
-          return {
-            ...this.submissionToQueueItem({question: q}),
-            assigneeName: id ? (assignees.get(id)?.name ?? 'Unknown') : undefined,
-            isTrainingUser: id
-              ? assignees.get(id)?.isTrainingUser === true
-              : undefined,
-          };
-        });
-        return {count, items};
-      }
-
-      case 'availableGateKeepers':
-      case 'availableAuditors': {
-        const role =
-          section === 'availableGateKeepers' ? 'gate_keeper' : 'auditor';
-        const users = (await this.userRepo.findAvailableUsersByRole(
-          role,
-        )) as any[];
-        const items: QueueExpertItem[] = users
-          .slice(skip, skip + safeLimit)
-          .map(u => ({
-            _id: u._id.toString(),
-            name:
-              `${u.firstName ?? ''} ${u.lastName ?? ''}`.trim() ||
-              u.email ||
-              'Unknown',
-            email: u.email,
-            reputationScore: u.reputation_score,
-            role: u.role,
-            isSpecialTaskForce: u.special_task_force === true,
-            isTrainingUser: u.isTrainingUser === true,
-          }));
-        return {count: users.length, items};
-      }
-
-      default:
-        return { count: 0, items: [] };
-    }
+    isTrainingUser?: boolean,
+    isAdmin?: boolean,
+  ) {
+    return this.queueService.getQueueSection(
+      section,
+      page,
+      limit,
+      startTime,
+      endTime,
+      isTrainingUser,
+      isAdmin,
+    );
   }
 
-  /** Moderator/admin "Queue Details" — counts for all sections plus the first
-   *  page (50) of each. Subsequent pages are fetched via getQueueSection.
-   *  Touches no allocation state. The time-bound sections (waiting, stuck,
-   *  needsReviewer) ignore the date range so their counts match the cron logs. */
   async getQueueDetails(
     startTime?: Date,
     endTime?: Date,
-  ): Promise<QueueDetailsResponse> {
-    const PAGE = 1;
-    const LIMIT = 50;
-    // Run each section independently so one failing section logs which one broke and
-    // returns an empty result, rather than 500ing the whole queue-details endpoint.
-    const safe = async (
-      section: QueueSectionName,
-    ): Promise<QueueSectionResult> => {
-      try {
-        return await this.getQueueSection(
-          section,
-          PAGE,
-          LIMIT,
-          startTime,
-          endTime,
-        );
-      } catch (err: any) {
-        console.error(
-          `[getQueueDetails] section '${section}' failed:`,
-          err?.message,
-          err?.stack?.split('\n')?.slice(0, 4)?.join('\n'),
-        );
-        return { count: 0, items: [] };
-      }
-    };
-    const [
-      received,
-      autoAllocateOff,
-      autoAllocateOpen,
-      autoAllocateDelayed,
-      allocated,
-      waiting,
-      freeExperts,
-      stuck,
-      needsReviewer,
-      totalWork,
-      openedIdle,
-      moderatorWaiting,
-      moderatorAllocated,
-      availableModerators,
-      moderatorWaitingTimeBound,
-      moderatorWaitingManual,
-      moderatorAllocatedTimeBound,
-      moderatorAllocatedManual,
-      availableModeratorsTimeBound,
-      availableModeratorsManual,
-      gateKeeperWaiting,
-      gateKeeperAllocated,
-      availableGateKeepers,
-      auditorWaiting,
-      auditorAllocated,
-      availableAuditors,
-      receivedStatusCounts,
-      // Manual expert-queue sections (AGRI_EXPERT/OUTREACH single-allocation)
-      receivedManual,
-      autoAllocateOffManual,
-      autoAllocateOpenManual,
-      autoAllocateDelayedManual,
-      allocatedManual,
-      waitingManual,
-      freeExpertsManual,
-      stuckManual,
-      needsReviewerManual,
-      openedIdleManual,
-      receivedStatusCountsManual,
-    ] = await Promise.all([
-      safe('received'),
-      safe('autoAllocateOff'),
-      safe('autoAllocateOpen'),
-      safe('autoAllocateDelayed'),
-      safe('allocated'),
-      safe('waiting'),
-      safe('freeExperts'),
-      safe('stuck'),
-      safe('needsReviewer'),
-      safe('totalWork'),
-      safe('openedIdle'),
-      safe('moderatorWaiting'),
-      safe('moderatorAllocated'),
-      safe('availableModerators'),
-      safe('moderatorWaitingTimeBound'),
-      safe('moderatorWaitingManual'),
-      safe('moderatorAllocatedTimeBound'),
-      safe('moderatorAllocatedManual'),
-      safe('availableModeratorsTimeBound'),
-      safe('availableModeratorsManual'),
-      safe('gateKeeperWaiting'),
-      safe('gateKeeperAllocated'),
-      safe('availableGateKeepers'),
-      safe('auditorWaiting'),
-      safe('auditorAllocated'),
-      safe('availableAuditors'),
-      // Separate aggregation — not a paginatable section, so call directly
-      this.questionRepo
-        .getReceivedStatusCounts(startTime, endTime)
-        .catch((err: any) => {
-          console.error(
-            '[getQueueDetails] receivedStatusCounts failed:',
-            err?.message,
-          );
-          return [] as { status: string; count: number }[];
-        }),
-      safe('receivedManual'),
-      safe('autoAllocateOffManual'),
-      safe('autoAllocateOpenManual'),
-      safe('autoAllocateDelayedManual'),
-      safe('allocatedManual'),
-      safe('waitingManual'),
-      safe('freeExpertsManual'),
-      safe('stuckManual'),
-      safe('needsReviewerManual'),
-      safe('openedIdleManual'),
-      this.questionRepo
-        .getReceivedStatusCounts(startTime, endTime, MANUAL_SOURCES)
-        .catch((err: any) => {
-          console.error(
-            '[getQueueDetails] receivedStatusCountsManual failed:',
-            err?.message,
-          );
-          return [] as {status: string; count: number}[];
-        }),
-    ]);
+    isTrainingUser?: boolean,
+    isAdmin?: boolean,
+  ) {
+    return this.queueService.getQueueDetails(
+      startTime,
+      endTime,
+      isTrainingUser,
+      isAdmin,
+    );
+  }
 
-    return {
-      received: received as QueueDetailsResponse['received'],
-      receivedStatusCounts:
-        receivedStatusCounts as QueueDetailsResponse['receivedStatusCounts'],
-      autoAllocateOff:
-        autoAllocateOff as QueueDetailsResponse['autoAllocateOff'],
-      autoAllocateOpen:
-        autoAllocateOpen as QueueDetailsResponse['autoAllocateOpen'],
-      autoAllocateDelayed:
-        autoAllocateDelayed as QueueDetailsResponse['autoAllocateDelayed'],
-      allocated: allocated as QueueDetailsResponse['allocated'],
-      waiting: waiting as QueueDetailsResponse['waiting'],
-      freeExperts: freeExperts as QueueDetailsResponse['freeExperts'],
-      stuck: stuck as QueueDetailsResponse['stuck'],
-      needsReviewer: needsReviewer as QueueDetailsResponse['needsReviewer'],
-      totalWork: totalWork as QueueDetailsResponse['totalWork'],
-      openedIdle: openedIdle as QueueDetailsResponse['openedIdle'],
-      moderatorWaiting:
-        moderatorWaiting as QueueDetailsResponse['moderatorWaiting'],
-      moderatorAllocated:
-        moderatorAllocated as QueueDetailsResponse['moderatorAllocated'],
-      availableModerators:
-        availableModerators as QueueDetailsResponse['availableModerators'],
-      moderatorWaitingTimeBound:
-        moderatorWaitingTimeBound as QueueDetailsResponse['moderatorWaitingTimeBound'],
-      moderatorWaitingManual:
-        moderatorWaitingManual as QueueDetailsResponse['moderatorWaitingManual'],
-      moderatorAllocatedTimeBound:
-        moderatorAllocatedTimeBound as QueueDetailsResponse['moderatorAllocatedTimeBound'],
-      moderatorAllocatedManual:
-        moderatorAllocatedManual as QueueDetailsResponse['moderatorAllocatedManual'],
-      availableModeratorsTimeBound:
-        availableModeratorsTimeBound as QueueDetailsResponse['availableModeratorsTimeBound'],
-      availableModeratorsManual:
-        availableModeratorsManual as QueueDetailsResponse['availableModeratorsManual'],
-
-      // ── Gate keeper / auditor role queues ──
-      gateKeeperWaiting:
-        gateKeeperWaiting as QueueDetailsResponse['gateKeeperWaiting'],
-      gateKeeperAllocated:
-        gateKeeperAllocated as QueueDetailsResponse['gateKeeperAllocated'],
-      availableGateKeepers:
-        availableGateKeepers as QueueDetailsResponse['availableGateKeepers'],
-      auditorWaiting: auditorWaiting as QueueDetailsResponse['auditorWaiting'],
-      auditorAllocated:
-        auditorAllocated as QueueDetailsResponse['auditorAllocated'],
-      availableAuditors:
-        availableAuditors as QueueDetailsResponse['availableAuditors'],
-      // ── Manual expert-queue sections ──
-      receivedManual: receivedManual as QueueDetailsResponse['receivedManual'],
-      receivedStatusCountsManual:
-        receivedStatusCountsManual as QueueDetailsResponse['receivedStatusCountsManual'],
-      autoAllocateOffManual:
-        autoAllocateOffManual as QueueDetailsResponse['autoAllocateOffManual'],
-      autoAllocateOpenManual:
-        autoAllocateOpenManual as QueueDetailsResponse['autoAllocateOpenManual'],
-      autoAllocateDelayedManual:
-        autoAllocateDelayedManual as QueueDetailsResponse['autoAllocateDelayedManual'],
-      allocatedManual: allocatedManual as QueueDetailsResponse['allocatedManual'],
-      waitingManual: waitingManual as QueueDetailsResponse['waitingManual'],
-      freeExpertsManual:
-        freeExpertsManual as QueueDetailsResponse['freeExpertsManual'],
-      stuckManual: stuckManual as QueueDetailsResponse['stuckManual'],
-      needsReviewerManual:
-        needsReviewerManual as QueueDetailsResponse['needsReviewerManual'],
-      openedIdleManual:
-        openedIdleManual as QueueDetailsResponse['openedIdleManual'],
-    };
+  async getPendingByLevel(isTrainingUser?: boolean, isAdmin?: boolean) {
+    return this.queueService.getPendingByLevel(isTrainingUser, isAdmin);
   }
 
   /**
@@ -8830,117 +6044,413 @@ export class QuestionService extends BaseService implements IQuestionService {
    * This is used for migration purposes to fix duplicate entries.
    * @param submissionId - The submission document ID
    */
-  async backgroundProcessAction(userId: string): Promise<{ modifiedCount: number }> {
-        return await this.userRepo.clearAssignedQuestions(userId);
+  async backgroundProcessAction(userId: string) {
+    return this.maintenanceService.backgroundProcessAction(userId);
   }
 
-  /** Admin utility: remove a submission history entry (by 0-based index) for a question. */
-  async removeSubmissionHistoryEntry(
+  async removeSubmissionHistoryEntry(questionId: string, index: number) {
+    return this.maintenanceService.removeSubmissionHistoryEntry(questionId, index);
+  }
+
+  async removeSubmissionQueueEntry(questionId: string, index: number) {
+    return this.maintenanceService.removeSubmissionQueueEntry(questionId, index);
+  }
+
+  async addSubmissionQueueEntry(questionId: string, expertId: string) {
+    return this.maintenanceService.addSubmissionQueueEntry(questionId, expertId);
+  }
+
+  async addSubmissionHistoryEntry(questionId: string, rawEntry: Record<string, any>) {
+    return this.maintenanceService.addSubmissionHistoryEntry(questionId, rawEntry);
+  }
+
+  // Feedback allocation
+  // ── Feedback delegates to FeedbackService ──
+  async getQuestionFeedback(questionId: string) {
+    return this.feedbackService.getQuestionFeedback(questionId);
+  }
+
+  async allocateFeedbackQuestions() {
+    return this.feedbackService.allocateFeedbackQuestions();
+  }
+
+  async handleFeedbackAction(
     questionId: string,
-    index: number,
-  ): Promise<{ success: boolean; historyLength: number }> {
-    const updated = await this.questionSubmissionRepo.removeHistoryEntryByIndex(
+    feedbackId: string,
+    action: 'accept' | 'reject',
+    reason: string,
+    processedBy: string,
+    source: 'DATASET' | 'WEB_APPLICATION' | 'PAE_Validation',
+  ) {
+    return this.feedbackService.handleFeedbackAction(
+      questionId,
+      feedbackId,
+      action,
+      reason,
+      processedBy,
+      source,
+    );
+  }
+
+  async getFeedbackQueueDetails() {
+    return this.feedbackService.getFeedbackQueueDetails();
+  }
+
+  async getFeedbackTimeline(questionId: string) {
+    return this.feedbackService.getFeedbackTimeline(questionId);
+  }
+
+  async getAssignableFeedbackReviewers() {
+    return this.feedbackService.getAssignableFeedbackReviewers();
+  }
+
+  async assignFeedbackReviewerManually(
+    questionId: string,
+    userId: string,
+    index?: number,
+  ) {
+    return this.feedbackService.assignFeedbackReviewerManually(
+      questionId,
+      userId,
+      index,
+    );
+  }
+
+  async removeFeedbackReviewer(questionId: string, index: number) {
+    return this.feedbackService.removeFeedbackReviewer(questionId, index);
+  }
+
+  async getFeedbacks(
+    questionId: string,
+    page: number = 1,
+    pageSize: number = 5,
+  ) {
+    return this.feedbackService.getFeedbacks(questionId, page, pageSize);
+  }
+
+  async handleFeedbackStatusUpdate(
+    questionId: string,
+    source: 'DATASET' | 'WEB_APPLICATION' | 'PAE_Validation',
+  ) {
+    return this.feedbackService.handleFeedbackStatusUpdate(questionId, source);
+  }
+
+  /**
+   * Backfill moderatorId on CLOSED questions that have none. moderatorId is cleared
+   * when a question closes, so for reporting we restore it from the question's final
+   * answer (isFinalAnswer: true) `approvedBy` — the approver is effectively the
+   * moderator. Paginated via `limit` so it can be run repeatedly until nothing is left.
+   */
+  /** Bulk-set `normalizedDomain` on questions from a list of
+   *  { "Question ID", "Standardized Domain" } entries. Returns modified / not-matched
+   *  counts. */
+  async setNormalizedDomains(entries: {'Question ID'?: string; 'Standardized Domain'?: string}[]) {
+    return this.maintenanceService.setNormalizedDomains(entries);
+  }
+
+  async getClosedAnswerMismatch(startTime?: Date, endTime?: Date) {
+    return this.maintenanceService.getClosedAnswerMismatch(startTime, endTime);
+  }
+
+  async backfillClosedModeratorIds(limit?: number) {
+    return this.maintenanceService.backfillClosedModeratorIds(limit);
+  }
+
+  /**
+   * Get feedbacks for a question (paginated)
+   * Fetches from external data release service with mock data fallback
+   */
+
+  // ─────────────────────────────────────────────────────────────────────────────
+  // PAE VALIDATION QUEUE CRON
+  // ─────────────────────────────────────────────────────────────────────────────
+
+  // ── PAE validation delegates to PaeValidationService ──
+  async runPaeValidationQueueCron() {
+    return this.paeValidationService.runPaeValidationQueueCron();
+  }
+
+  async getPaeValidationTimeline(questionId: string) {
+    return this.paeValidationService.getPaeValidationTimeline(questionId);
+  }
+
+  async assignPaeValidationReviewerManually(
+    questionId: string,
+    userId: string,
+    index?: number,
+  ) {
+    return this.paeValidationService.assignPaeValidationReviewerManually(
+      questionId,
+      userId,
+      index,
+    );
+  }
+
+  async removePaeValidationReviewer(questionId: string, index: number) {
+    return this.paeValidationService.removePaeValidationReviewer(
       questionId,
       index,
     );
-    return {
-      success: true,
-      historyLength: updated?.history?.length ?? 0,
-    };
   }
 
-  /** Admin data-fix: remove a single expert from a question's submission queue by index. */
-  async removeSubmissionQueueEntry(
-    questionId: string,
-    index: number,
-  ): Promise<{ success: boolean; queueLength: number }> {
-    const updated = await this.questionSubmissionRepo.removeQueueEntryByIndex(
-      questionId,
-      index,
+  async getPaeValidationAssignedQuestions(
+    paeExpertId: string,
+    page: number,
+    limit: number,
+  ) {
+    return this.paeValidationService.getPaeValidationAssignedQuestions(
+      paeExpertId,
+      page,
+      limit,
     );
-    return {
-      success: true,
-      queueLength: updated?.queue?.length ?? 0,
-    };
   }
 
-  /** Admin utility: append an expert to a question's submission queue. */
-  async addSubmissionQueueEntry(
-    questionId: string,
-    expertId: string,
-  ): Promise<{ success: boolean; queueLength: number }> {
-    if (!expertId || !ObjectId.isValid(expertId)) {
-      throw new BadRequestError('A valid expertId is required');
-    }
-    const updated = await this.questionSubmissionRepo.addQueueEntry(
-      questionId,
-      expertId,
+  /** Gate-keeper-style dashboard for a PAE's answering flow: assigned + submitted
+   *  counts and a paginated list of their questions, each flagged submitted/pending. */
+  async getPaeAnswerDashboard(
+    userId: string,
+    page: number,
+    limit: number,
+    search?: string,
+    startDate?: Date,
+    endDate?: Date,
+  ) {
+    return this.questionRepo.getPaeAnswerDashboard(
+      userId,
+      page,
+      limit,
+      search,
+      startDate,
+      endDate,
     );
-    return { success: true, queueLength: updated?.queue?.length ?? 0 };
   }
 
-  /** Admin utility: append a history entry to a question's submission history.
-   *  The raw entry's id/date fields are coerced to ObjectId/Date before storing. */
-  async addSubmissionHistoryEntry(
-    questionId: string,
-    rawEntry: Record<string, any>,
-  ): Promise<{ success: boolean; historyLength: number }> {
-    const entry = this.buildHistoryEntry(rawEntry);
-    const updated = await this.questionSubmissionRepo.addHistoryEntry(
-      questionId,
-      entry,
+  /**
+   * PAE-answer dashboard analytics for EVERY PAE expert — the same per-PAE metrics the
+   * individual dashboard shows (assigned / submitted / pending answers + feedback
+   * assigned / pending / completed), one row per PAE. Reuses getPaeAnswerDashboard so the
+   * numbers match the dashboard exactly. Used for the "all PAEs" analytics export sheet.
+   */
+  async getAllPaeAnalytics(
+    startDate?: Date,
+    endDate?: Date,
+  ): Promise<PaeAnalyticsRow[]> {
+    const paes = await this.userRepo.findUsersByRoles(['pae_expert']);
+    const rows = await Promise.all(
+      paes.map(async u => {
+        const id = u._id!.toString();
+        const d = await this.questionRepo.getPaeAnswerDashboard(
+          id,
+          1,
+          1,
+          undefined,
+          startDate,
+          endDate,
+        );
+        const name =
+          `${u.firstName ?? ''} ${u.lastName ?? ''}`.trim() ||
+          u.email ||
+          'Unknown';
+        return {
+          id,
+          name,
+          email: u.email ?? '',
+          assigned: d.assignedCount,
+          submitted: d.submittedCount,
+          pending: Math.max(0, d.assignedCount - d.submittedCount),
+          feedbackAssigned: d.feedbackAssigned,
+          feedbackPending: d.feedbackPending,
+          feedbackCompleted: d.feedbackCompleted,
+        };
+      }),
     );
-    return {
-      success: true,
-      historyLength: updated?.history?.length ?? 0,
-    };
+    // Stable, human-friendly ordering.
+    return rows.sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** Coerce a raw JSON history entry into a stored ISubmissionHistory (ObjectIds + Dates). */
-  private buildHistoryEntry(raw: Record<string, any>): ISubmissionHistory {
-    if (!raw || typeof raw !== 'object') {
-      throw new BadRequestError('entry object is required');
+  async processPaeValidation(
+    paeExpertId: string,
+    questionId: string,
+    status: 'approve' | 'feedback',
+    suggestionComment?: string,
+    suggestionLink?: string,
+    answerId?: string,
+    suggestionSourceName?: string,
+  ) {
+    return this.paeValidationService.processPaeValidation(
+      paeExpertId,
+      questionId,
+      status,
+      suggestionComment,
+      suggestionLink,
+      answerId,
+      suggestionSourceName,
+    );
+  }
+
+  async getPaeValidationQueueDetails(params?: { section?: 'waitingAuto' | 'waitingManual' | 'assigned'; page?: number; limit?: number }) {
+    return this.paeValidationService.getPaeValidationQueueDetails(params);
+  }
+
+  async sendPaeMilestoneReport(
+    paeExpertId: string,
+    milestoneCount?: number,
+    recipients?: string | string[],
+  ) {
+    return this.paeValidationService.sendPaeMilestoneReport(
+      paeExpertId,
+      milestoneCount,
+      recipients,
+    );
+  }
+
+  /**
+   * Export all questions for a given state as an Excel file with separate tabs.
+   * Tab 1: "Questions" - Sl No, Question
+   * Tab 2: "Details" - Full details object for each question including Status
+   */
+  async exportQuestionsByState(state: string): Promise<Buffer | null> {
+    // Fetch questions from repository
+    const questions = await this.questionRepo.findByDetailsState(state);
+
+    if (!questions || questions.length === 0) {
+      return null;
     }
-    const toOid = (v: unknown): ObjectId => {
-      if (!v || !ObjectId.isValid(String(v))) {
-        throw new BadRequestError(`Invalid ObjectId: ${String(v)}`);
-      }
-      return new ObjectId(String(v));
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'QuestionService';
+    workbook.created = new Date();
+
+    // ============ Tab 1: Questions Sheet ============
+    const questionsSheet = workbook.addWorksheet('Questions');
+
+    // Title row
+    questionsSheet.mergeCells('A1:B1');
+    const titleCell = questionsSheet.getCell('A1');
+    titleCell.value = `Questions Export - State: ${state}`;
+    titleCell.font = { bold: true, size: 14 };
+    titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    // Date row
+    questionsSheet.mergeCells('A2:B2');
+    const dateCell = questionsSheet.getCell('A2');
+    dateCell.value = `Generated on: ${new Date().toISOString().split('T')[0]}`;
+    dateCell.font = { bold: false, size: 10 };
+    dateCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    // Count row
+    questionsSheet.mergeCells('A3:B3');
+    const countCell = questionsSheet.getCell('A3');
+    countCell.value = `Total Questions: ${questions.length}`;
+    countCell.font = { bold: true, size: 11 };
+    countCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    // Empty row separator
+    questionsSheet.addRow([]);
+
+    // Header row
+    const questionsHeaderRow = questionsSheet.addRow(['Sl No', 'Question']);
+    questionsHeaderRow.font = { bold: true };
+    questionsHeaderRow.alignment = { horizontal: 'center', vertical: 'middle' };
+    questionsHeaderRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFD3D3D3' },
     };
-    const toDate = (v: unknown): Date | undefined =>
-      v ? new Date(v as string) : undefined;
 
-    if (!raw.updatedBy) {
-      throw new BadRequestError('entry.updatedBy is required');
-    }
-    if (!raw.status) {
-      throw new BadRequestError('entry.status is required');
-    }
+    // Set column widths for Questions sheet
+    questionsSheet.getColumn(1).width = 10;  // Sl No
+    questionsSheet.getColumn(2).width = 80;  // Question
 
-    const entry: any = {
-      updatedBy: toOid(raw.updatedBy),
-      status: raw.status,
-      createdAt: toDate(raw.createdAt) ?? new Date(),
-      updatedAt: toDate(raw.updatedAt) ?? new Date(),
+    // Add data rows to Questions sheet
+    questions.forEach((q, index) => {
+      const row = questionsSheet.addRow([
+        index + 1,
+        q.question || q.text || '',
+      ]);
+      row.getCell(1).alignment = { horizontal: 'center' };
+      row.getCell(2).alignment = { wrapText: true, vertical: 'top' };
+    });
+
+    // ============ Tab 2: Details Sheet ============
+    const detailsSheet = workbook.addWorksheet('Details');
+
+    // Title row
+    detailsSheet.mergeCells('A1:I1');
+    const detailsTitleCell = detailsSheet.getCell('A1');
+    detailsTitleCell.value = `Question Details Export - State: ${state}`;
+    detailsTitleCell.font = { bold: true, size: 14 };
+    detailsTitleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    // Date row
+    detailsSheet.mergeCells('A2:I2');
+    const detailsDateCell = detailsSheet.getCell('A2');
+    detailsDateCell.value = `Generated on: ${new Date().toISOString().split('T')[0]}`;
+    detailsDateCell.font = { bold: false, size: 10 };
+    detailsDateCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    // Count row
+    detailsSheet.mergeCells('A3:I3');
+    const detailsCountCell = detailsSheet.getCell('A3');
+    detailsCountCell.value = `Total Questions: ${questions.length}`;
+    detailsCountCell.font = { bold: true, size: 11 };
+    detailsCountCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    // Empty row separator
+    detailsSheet.addRow([]);
+
+    // Header row for details
+    const detailsHeaderRow = detailsSheet.addRow([
+      'Sl No',
+      'Question',
+      'Status',
+      'State',
+      'District',
+      'Crop',
+      'Season',
+      'Domain',
+      'Source',
+    ]);
+    detailsHeaderRow.font = { bold: true };
+    detailsHeaderRow.alignment = { horizontal: 'center', vertical: 'middle' };
+    detailsHeaderRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFD3D3D3' },
     };
 
-    // Optional ObjectId fields.
-    if (raw.answer) entry.answer = toOid(raw.answer);
-    if (raw.reviewId) entry.reviewId = toOid(raw.reviewId);
-    if (raw.approvedAnswer) entry.approvedAnswer = toOid(raw.approvedAnswer);
-    if (raw.rejectedBy) entry.rejectedBy = toOid(raw.rejectedBy);
-    if (raw.rejectedAnswer) entry.rejectedAnswer = toOid(raw.rejectedAnswer);
-    if (raw.lastModifiedBy) entry.lastModifiedBy = toOid(raw.lastModifiedBy);
-    if (raw.modifiedAnswer) entry.modifiedAnswer = toOid(raw.modifiedAnswer);
+    // Set column widths for Details sheet
+    detailsSheet.getColumn(1).width = 10;   // Sl No
+    detailsSheet.getColumn(2).width = 50;   // Question
+    detailsSheet.getColumn(3).width = 20;   // Status
+    detailsSheet.getColumn(4).width = 20;   // State
+    detailsSheet.getColumn(5).width = 25;   // District
+    detailsSheet.getColumn(6).width = 20;   // Crop
+    detailsSheet.getColumn(7).width = 15;   // Season
+    detailsSheet.getColumn(8).width = 30;   // Domain
+    detailsSheet.getColumn(9).width = 20;   // Source
 
-    // Optional string fields.
-    if (raw.reasonForRejection) {
-      entry.reasonForRejection = String(raw.reasonForRejection);
-    }
-    if (raw.reasonForLastModification) {
-      entry.reasonForLastModification = String(raw.reasonForLastModification);
-    }
+    // Add data rows to Details sheet
+    questions.forEach((q, index) => {
+      const details = q.details as { state?: string; district?: string; crop?: string | any; season?: string; domain?: string | string[] } || {};
+      const row = detailsSheet.addRow([
+        index + 1,
+        q.question || q.text || '',
+        q.status || '',
+        details.state || '',
+        details.district || '',
+        typeof details.crop === 'object' ? (details.crop as any)?.name || '' : (details.crop || ''),
+        details.season || '',
+        Array.isArray(details.domain) ? (details.domain as string[]).join(', ') : (details.domain || ''),
+        q.source || '',
+      ]);
+      row.getCell(1).alignment = { horizontal: 'center' };
+      row.getCell(2).alignment = { wrapText: true, vertical: 'top' };
+      row.getCell(3).alignment = { horizontal: 'center', vertical: 'top' };
+    });
 
-    return entry as ISubmissionHistory;
+    // Write to buffer
+    const buffer = await workbook.xlsx.writeBuffer();
+    return Buffer.from(buffer);
   }
 }
