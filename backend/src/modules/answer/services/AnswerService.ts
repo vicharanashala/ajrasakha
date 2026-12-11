@@ -26,17 +26,13 @@ import {
   UpdateAnswerBody,
 } from '../classes/validators/AnswerValidator.js';
 import { IAnswerService } from '../interfaces/IAnswerService.js';
-import { IAnswerReviewService } from '../interfaces/IAnswerReviewService.js';
-import { IAnswerApprovalService } from '../interfaces/IAnswerApprovalService.js';
-import { IAnswerSubmissionService } from '../interfaces/IAnswerSubmissionService.js';
-import { IAnswerAiService } from '../interfaces/IAnswerAiService.js';
-import { IAnswerFaqService } from '../interfaces/IAnswerFaqService.js';
+import { PreferenceDto } from '#root/modules/user/validators/UserValidators.js';
+import { DEFAULT_AUTO_ALLOCATE_EXPERTS_COUNT } from '#root/shared/constants/general.js';
+import { th } from '@faker-js/faker';
+import { triggerWebhook } from '../utils/triggerWebhook.js';
+import { threadId } from 'worker_threads';
+import type { AssignmentEngineService } from '#root/modules/question/services/AssignmentEngineService.js';
 
-/**
- * Main AnswerService orchestrator and facade.
- * Houses core answer CRUD operations and delegates sub-domain workflows
- * to specialized sub-services (review, approval, submissions, AI, FAQ).
- */
 @injectable()
 export class AnswerService extends BaseService implements IAnswerService {
   constructor(
@@ -64,8 +60,11 @@ export class AnswerService extends BaseService implements IAnswerService {
     @inject(GLOBAL_TYPES.AnswerAiService)
     private readonly answerAiService: IAnswerAiService,
 
-    @inject(GLOBAL_TYPES.AnswerFaqService)
-    private readonly answerFaqService: IAnswerFaqService,
+    @inject(GLOBAL_TYPES.Database)
+    private readonly mongoDatabase: MongoDatabase,
+
+    @inject(CORE_TYPES.AssignmentEngineService)
+    private readonly assignmentEngine: AssignmentEngineService,
   ) {
     super(mongoDatabase);
   }
@@ -300,8 +299,400 @@ export class AnswerService extends BaseService implements IAnswerService {
   // DELEGATED METHODS — AI & FAQ
   // ─────────────────────────────────────────────────────────────────────────────
 
-  async fetchAiInitialAnswer(body: FetchAiInitialAnswerBody): Promise<any> {
-    return this.answerAiService.fetchAiInitialAnswer(body);
+      // Block approval only if the crop genuinely isn't registered. If normalised_crop
+      // is missing but the raw crop now exists in the crop master (e.g. registered in
+      // Agri Tech Management after the question was created, or missed by the backfill),
+      // this resolves and persists it so approval isn't blocked unnecessarily.
+      const normalisedCrop = await this.questionService.ensureNormalisedCrop(
+        questionId,
+        session,
+      );
+      if (!normalisedCrop) {
+        throw new BadRequestError(
+          `This question does not have a normalised crop. Please add the respective crop from the Agri Tech Management section before approving this answer.`,
+        );
+      }
+
+      const submission = await this.questionSubmissionRepo.getByQuestionId(
+        questionId,
+        session,
+      );
+
+      const user = await this.userRepo.findById(userId, session);
+
+      if (!user || user.role === 'expert') {
+        throw new UnauthorizedError(
+          "You don't have permission to approve an answer!",
+        );
+      }
+
+      const ENABLE_AI_SERVER = appConfig.ENABLE_AI_SERVER;
+
+      const text = `Question: ${question.question}
+
+answer: ${updates.answer}`;
+
+      const generateEmbedding = async (value: string) => {
+        if (appConfig.isDevelopment) {
+          return [];
+        }
+        //  if (!ENABLE_AI_SERVER) throw new InternalServerError('AI server is not enabled');
+
+        const { embedding } = await this.aiService.getEmbedding(value);
+
+        return embedding;
+      };
+
+      // EDIT-FINAL-ANSWER FLOW
+      // Allow admin/moderator to edit an already-finalized answer on a closed question.
+      // Updates only answer/sources/embedding; preserves approvedBy/isFinalAnswer/status.
+      if (question.status === 'closed' && updates.answerId) {
+        const existing = await this.answerRepo.getById(updates.answerId, session);
+        if (!existing) {
+          throw new BadRequestError(`Answer with ID ${updates.answerId} not found`);
+        }
+        if (!existing.isFinalAnswer) {
+          throw new BadRequestError(
+            `Can't edit this answer: ${updates.answerId}. It is not the final answer for a closed question.`,
+          );
+        }
+
+        const editEmbedding = await generateEmbedding(text);
+
+        // Keep the question's `text` + `embedding` in sync with the edited
+        // answer so search / semantic lookups don't go stale.
+        await this.questionRepo.updateQuestion(
+          question._id.toString(),
+          {
+            text,
+            embedding: editEmbedding,
+          },
+          session,
+          true,
+        );
+
+        const editResult = await this.answerRepo.updateAnswer(
+          updates.answerId,
+          {
+            answer: updates.answer,
+            sources: updates.sources,
+            embedding: editEmbedding,
+          },
+          session,
+        );
+
+        // NOTE: Re-firing the WhatsApp / Ajrasakha webhook on edit is disabled
+        // for now — undecided whether the farmer should be re-notified when a
+        // moderator edits an already-delivered final answer. Re-enable by
+        // un-commenting the block below if/when that decision is made.
+        //
+        // const editAuthor = await this.userRepo.findById(
+        //   existing.authorId.toString(),
+        //   session,
+        // );
+        // const editWebhookPayload = {
+        //   question_id: question._id.toString(),
+        //   status: 'closed',
+        //   answer: updates.answer ?? '',
+        //   author:
+        //     `${editAuthor?.firstName ?? ''} ${editAuthor?.lastName ?? ''}`.trim() ||
+        //     'Expert',
+        //   sources: updates.sources ?? [],
+        // };
+        //
+        // if (question.source === 'WHATSAPP') {
+        //   try {
+        //     await triggerWebhook(
+        //       appConfig.WA_WEBHOOK_API_URL,
+        //       appConfig.WA_WEBHOOK_API_KEY,
+        //       editWebhookPayload,
+        //       'WhatsApp',
+        //     );
+        //   } catch (err) {
+        //     console.log('Error occurred while notifying customer on edit (WHATSAPP):', err);
+        //   }
+        // }
+        //
+        // if (question.source === 'AJRASAKHA') {
+        //   try {
+        //     await triggerWebhook(
+        //       appConfig.WEB_WEBHOOK_API_URL,
+        //       appConfig.WEB_WEBHOOK_API_KEY,
+        //       {
+        //         ...editWebhookPayload,
+        //         question: question.question,
+        //         messageId: question.messageId,
+        //       },
+        //       'Browser',
+        //     );
+        //   } catch (err) {
+        //     console.log('Error occurred while notifying customer on edit (AJRASAKHA):', err);
+        //   }
+        // }
+
+        return editResult;
+      }
+
+      let answerId = updates.answerId;
+
+      // Dynamic questions (raised via the chatbot, routed to the Auditor and closed
+      // through "Notify User") close as `dynamic_closed` rather than `closed`, so they
+      // stay distinguishable downstream. The customer webhook carries the same status.
+      // `tag === 'static_dynamic'` questions are also closed this way.
+      const isDynamicClose =
+        question.status === 'dynamic' ||
+        question.tag === 'static_dynamic' ||
+        (question.status === 'auditor_review' &&
+          question.auditorReviewType === 'dynamic');
+      // Duplicate questions finalised via the Auditor "Notify User" flow close as
+      // `duplicate_closed` (same handling as dynamic's `dynamic_closed`). The customer
+      // webhook carries this status too (via notifyCustomerOnClose(..., closeStatus)).
+      const isDuplicateClose =
+        question.status === 'duplicate' ||
+        (question.status === 'auditor_review' &&
+          question.auditorReviewType === 'duplicate');
+      const closeStatus: QuestionStatus = isDuplicateClose
+        ? 'duplicate_closed'
+        : isDynamicClose
+          ? 'dynamic_closed'
+          : 'closed';
+
+      // DUPLICATE / DYNAMIC QUESTION FLOW
+      // Create final approved answer directly from LLM answer
+      if (
+        question.status === 'duplicate' ||
+        ((question.status === 'auditor_review' ||
+          question.status === 'dynamic') &&
+          !answerId)
+      ) {
+        const [answerEmbedding, questionEmbedding] = await Promise.all([
+          generateEmbedding(text),
+          generateEmbedding(text),
+        ]);
+
+        const answer = await this.answerRepo.addAnswer(
+          questionId,
+          userId,
+          updates.answer,
+          updates.sources,
+          answerEmbedding,
+          true, // isFinalAnswer
+          1, // answerIteration
+          session,
+          'approved',
+          isDynamicClose
+            ? 'LLM generated answer approved as final answer by auditor since the question is dynamic'
+            : 'LLM generated answer approved as final answer by moderator .',
+          undefined,
+        );
+
+        answerId = answer.insertedId.toString();
+
+        await this.questionRepo.updateQuestion(
+          questionId,
+          {
+            text,
+            embedding: questionEmbedding,
+            status: closeStatus,
+            closedAt: new Date(),
+          },
+          session,
+          true,
+        );
+      } else {
+        // NORMAL APPROVAL FLOW
+        if (!submission) {
+          throw new NotFoundError(
+            `Submission details for question ID ${questionId} not found`,
+          );
+        }
+
+        if (
+          question.status !== 'in-review' &&
+          question.status !== 'pae_submitted'
+        ) {
+          throw new BadRequestError(
+            `Can't approve this answer: ${answerId}, currently question is not in review or pae submitted!`,
+          );
+        }
+      }
+
+      if (!answerId) {
+        throw new BadRequestError('Answer ID not found');
+      }
+
+      const answer = await this.answerRepo.getById(answerId, session);
+
+      if (!answer) {
+        throw new BadRequestError(`Answer with ID ${answerId} not found`);
+      }
+
+      const authorId = answer.authorId.toString();
+
+      const author = await this.userRepo.findById(authorId, session);
+
+      // UPDATE AUTHOR INCENTIVE
+      // If the question status id duplicate then this incentive update will be done for moderator since the answer will be directly added from LLM answer and approved as final answer by moderator. In other cases the incentive update will be done for expert who created the answer.
+      await this.userRepo.updatePenaltyAndIncentive(
+        authorId,
+        'incentive',
+        session,
+      );
+
+      // CLOSE QUESTION. For normal questions keep moderatorId on the question for
+      // historical reference and only clear the moderator's user-document entry.
+      // For DUPLICATE questions, clear the moderator details from the question too.
+      const isDuplicateApproval = question.status === 'duplicate';
+      const questionEmbedding = await generateEmbedding(text);
+
+      await this.questionRepo.updateQuestion(
+        questionId,
+        {
+          text,
+          embedding: questionEmbedding,
+          status: closeStatus,
+          closedAt: new Date(),
+        },
+        session,
+        true,
+      );
+
+      // Pull this question from whichever moderator holds it so the cron sees them as
+      // available again. Keyed by questionId, so a malformed/missing moderatorId can't
+      // leave an orphan entry behind.
+      try {
+        await this.userRepo.removeAssignedQuestionFromAllModerators(questionId, session);
+      } catch (err: any) {
+        console.error('[ModeratorQueue] Failed to clear question from moderators:', err?.message);
+      }
+
+      // Free the expert's assignment slot now that the question is closed
+      try {
+        const assignedExpertId = answer.authorId?.toString();
+        if (assignedExpertId) {
+          await this.assignmentEngine.handleCompletion(questionId, assignedExpertId);
+        }
+      } catch (err: any) {
+        console.error('[AnswerService] Failed to free assignment slot:', err?.message);
+      }
+
+      // UPDATE ANSWER
+      const answerEmbedding = await generateEmbedding(text);
+
+      const payload: Partial<IAnswer> = {
+        answer: updates.answer,
+        sources: updates.sources,
+        approvedBy: new ObjectId(userId),
+        embedding: answerEmbedding,
+        isFinalAnswer: true,
+        status: 'approved',
+      };
+
+      const result = await this.answerRepo.updateAnswer(
+        answerId,
+        payload,
+        session,
+      );
+
+      // Author display name reused for the parent + every replicated child notification.
+      const authorName =
+        `${author?.firstName ?? ''} ${author?.lastName ?? ''}`.trim() || 'Expert';
+      //  WEBHOOK HANDLERS
+      const webhookPayload = {
+        question_id: questionId,
+        status: isDuplicateApproval ? 'duplicate_closed' : (question?.tag === 'static_dynamic' ? 'dynamic_closed' : 'closed'),
+        answer: updates.answer ?? '',
+        author:
+          `${author?.firstName ?? ''} ${author?.lastName ?? ''}`.trim() ||
+          'Expert',
+        sources: updates.sources ?? [],
+      };
+
+      // ── Propagate the close to confirmed-duplicate children ───────────────────
+      // Any question a gate keeper has confirmed as a duplicate of this one
+      // (referenceQuestionId === this question, status 'duplicate_confirmed') is closed
+      // too: the same final answer is replicated onto it and it's stamped closedBy
+      // 'System'. Unconfirmed 'queue_duplicate' children are left in the gate-keeper
+      // queue until a gate keeper acts on them.
+      try {
+        const childQuestions = await this.questionRepo.findByReferenceQuestionId(
+          questionId,
+          'duplicate_confirmed',
+          session,
+        );
+        for (const child of childQuestions) {
+          const childId = child._id!.toString();
+          // Replicate the parent's final answer onto the child. The same actor is
+          // recorded as both author and approver (the question is system-closed).
+          await this.answerRepo.addAnswer(
+            childId,
+            userId,
+            updates.answer ?? '',
+            updates.sources ?? [],
+            answerEmbedding,
+            true, // isFinalAnswer
+            1, // answerIteration
+            session,
+            'approved',
+            'Answer replicated from the parent question on close',
+            undefined, // type
+            userId, // approvedBy — same id as author
+          );
+          // Close the child question, marking it system-closed.
+          await this.questionRepo.updateQuestion(
+            childId,
+            { status: 'closed', closedAt: new Date(), closedBy: 'System' },
+            session,
+          );
+          // Free any moderator holding the child.
+          await this.userRepo
+            .removeAssignedQuestionFromAllModerators(childId, session)
+            .catch((e: any) =>
+              console.error(`[approveAnswer] Failed to clear moderators for child ${childId}:`, e?.message),
+            );
+
+          // Notify the child question's customer as well — it was closed with the
+          // same replicated answer, so it must fire its own source-appropriate
+          // webhook (using the child's own messageId/threadId), not just the parent's.
+          await this.notifyCustomerOnClose(
+            child,
+            updates.answer ?? '',
+            updates.sources ?? [],
+            authorName,
+            session,
+          );
+        }
+        if (childQuestions.length) {
+          console.log(
+            `[approveAnswer] Closed ${childQuestions.length} queue_duplicate child question(s) of ${questionId} and replicated the answer (closedBy: System).`,
+          );
+        }
+      } catch (childErr: any) {
+        console.error(
+          '[approveAnswer] Failed to propagate close to queue_duplicate children:',
+          childErr?.message,
+        );
+      }
+
+      //  WEBHOOK HANDLERS — notify the parent question's customer.
+      await this.notifyCustomerOnClose(
+        question,
+        updates.answer ?? '',
+        updates.sources ?? [],
+        authorName,
+        session,
+        closeStatus,
+      );
+
+      return result;
+    });
+
+    // After commit: the question is now closed — free the auditor (and any gate
+    // keeper) assigned to it so the role queue cron can give them another.
+    if (updates.questionId) {
+      await this.questionService.freeRoleAssigneeOnStatusChange(updates.questionId);
+    }
+    return approveResult;
   }
 
   async goldenFaq(
