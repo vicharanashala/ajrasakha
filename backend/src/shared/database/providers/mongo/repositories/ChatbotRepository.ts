@@ -1021,7 +1021,7 @@ export class ChatbotRepository implements IChatbotRepository {
             duplicate: [{$match: {status: 'duplicate'}}, {$count: 'count'}],
             hold: [{$match: {status: 'hold'}}, {$count: 'count'}],
             paeSubmited: [
-              {$match: {status: 'pae_submited'}},
+              {$match: {status: {$in: ['pae_submitted', 'pae_submited']}}},
               {$count: 'count'},
             ],
             dynamicCLosed: [
@@ -1485,10 +1485,10 @@ export class ChatbotRepository implements IChatbotRepository {
 
     const weatherDynamic = getCount(row.dynamicWeather, 'dynamic');
     const weatherStaticDynamic = getCount(row.dynamicWeather, 'static_dynamic');
-    const marketDynamic = getCount(row.dynamicmarket, 'dynamic');
-    const marketStaticDynamic = getCount(row.dynamicWeather, 'static_dynamic');
+    const marketDynamic = getCount(row.dynamicMarket, 'dynamic');
+    const marketStaticDynamic = getCount(row.dynamicMarket, 'static_dynamic');
     const schemesDynamic = getCount(row.dynamicSchemes, 'dynamic');
-    const schemesStaticDynamic = getCount(row.dynamicWeather, 'static_dynamic');
+    const schemesStaticDynamic = getCount(row.dynamicSchemes, 'static_dynamic');
     const answeredAfter120MinBreakdown = Object.fromEntries(
       (row.answeredAfter120MinBreakdown ?? []).map(
         (item: {_id: string; count: number}) => [item._id, item.count],
@@ -1517,7 +1517,9 @@ export class ChatbotRepository implements IChatbotRepository {
       closedCount: row.closed?.[0]?.count ?? 0,
       pendingCount: row.pending?.[0]?.count ?? 0,
       nonAgriCount: row.nonAgri?.[0]?.count ?? 0,
-      dynamicCount: row.dynamic?.[0]?.count ?? 0,
+      dynamicCount:
+        (row.dynamic?.[0]?.count ?? 0) +
+        (row.staticDynamic?.[0]?.count ?? 0),
       duplicateCount: row.duplicate?.[0]?.count ?? 0,
       holdCount: row.hold?.[0]?.count ?? 0,
       paeSubmitedCount: row.paeSubmited?.[0]?.count ?? 0,
@@ -16151,40 +16153,11 @@ async getAllUserMessageIds(
       const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 100);
       const skip = (safePage - 1) * safeLimit;
 
-      // const sourceType = source === 'whatsapp' ? 'WHATSAPP' : 'AJRASAKHA';
-
-      // const matchQuery = buildBaseQuestionMatch(sourceType);
-
-      const sources = source
-        .split(',')
-        .map(s => s.trim().toLowerCase())
-        .filter(Boolean);
-
-      const isBothSource =
-        sources.includes('whatsapp') && sources.includes('annam');
-
-      const sourceType =
-        sources.length === 1 && sources[0] === 'whatsapp'
-          ? 'WHATSAPP'
-          : 'AJRASAKHA';
-
-      const matchQuery = buildBaseQuestionMatch(sourceType);
+      const matchQuery = buildBaseQuestionMatch(source);
 
       // Apply status filter
       if (status !== 'all') {
         matchQuery.status = status;
-      }
-
-      // if (source === 'both') {
-      //   matchQuery.source = {
-      //     $in: ['AJRASAKHA', 'WHATSAPP'],
-      //   };
-      // }
-
-      if (isBothSource || source === 'both') {
-        matchQuery.source = {
-          $in: ['AJRASAKHA', 'WHATSAPP'],
-        };
       }
 
       if (status === 'closed') {
@@ -16408,13 +16381,7 @@ async getAllUserMessageIds(
     const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 100);
     const skip = (safePage - 1) * safeLimit;
 
-    const sourceType = source === 'whatsapp' ? 'WHATSAPP' : 'AJRASAKHA';
-    const matchQuery = buildBaseQuestionMatch(sourceType);
-    if (source === 'both') {
-      matchQuery.source = {
-        $in: ['AJRASAKHA', 'WHATSAPP'],
-      };
-    }
+    const matchQuery = buildBaseQuestionMatch(source);
     if (tag !== 'slabreached') {
       matchQuery.status = {
         $in: ['closed'],
@@ -16736,16 +16703,9 @@ async getAllUserMessageIds(
       const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 100);
       const skip = (safePage - 1) * safeLimit;
 
-      const sourceType = source === 'whatsapp' ? 'WHATSAPP' : 'AJRASAKHA';
-
-      const matchQuery = buildBaseQuestionMatch(sourceType);
-      if (source === 'both') {
-        matchQuery.source = {
-          $in: ['AJRASAKHA', 'WHATSAPP'],
-        };
-      }
+      const matchQuery = buildBaseQuestionMatch(source);
       matchQuery.status = {
-        $in: ['closed'],
+        $in: ['closed', 'dynamic_closed', 'duplicate_closed'],
       };
 
       // Date range
@@ -21565,7 +21525,7 @@ async getAllUserMessageIds(
       }
 
       matchStage.status = {
-        $in: ['closed', 'pass', 'dynamic_closed'],
+        $in: ['closed', 'pass', 'dynamic_closed', 'duplicate_closed'],
       };
 
       if (state) {
@@ -21628,7 +21588,10 @@ async getAllUserMessageIds(
                 $sum: {
                   $cond: [
                     {
-                      $in: ['$_statusLower', ['pass', 'dynamic_closed']],
+                      $in: [
+                        '$_statusLower',
+                        ['pass', 'dynamic_closed', 'duplicate_closed'],
+                      ],
                     },
                     1,
                     0,
@@ -21727,7 +21690,7 @@ async getAllUserMessageIds(
           {
             $match: {
               _statusLower: {
-                $in: ['closed', 'pass', 'dynamic_closed'],
+                $in: ['closed', 'pass', 'dynamic_closed', 'duplicate_closed'],
               },
 
               _operationalCompletionAt: {
@@ -21779,7 +21742,10 @@ async getAllUserMessageIds(
                 $sum: {
                   $cond: [
                     {
-                      $in: ['$_statusLower', ['pass', 'dynamic_closed']],
+                      $in: [
+                        '$_statusLower',
+                        ['pass', 'dynamic_closed', 'duplicate_closed'],
+                      ],
                     },
                     1,
                     0,
