@@ -1,9 +1,10 @@
-"""llm_client's Gemini transport: request/response shape translation,
-timeouts, retries, hedging, and the shared concurrency semaphore. The
-tailnet-routing tests this file used to have (for the self-hosted MiniMax
-client) are gone along with the proxy code itself - a public HTTPS API
-needs no SOCKS routing."""
+"""llm_client's MiniMax transport (via apis/answer-check's own
+samagama.in proxy): request/response shape, streaming, forced tool calls,
+timeouts, retries, hedging, and the shared concurrency semaphore. No test
+makes a real network call - _post is monkeypatched, or the shared client
+is swapped for one on an httpx.MockTransport."""
 
+import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,20 +16,47 @@ from assistant import config, llm_client
 from assistant.models import LLMUnavailableError, ReferenceStep, StepCoverage
 
 
-def _gemini_response(text: str):
+def _minimax_response(text: str, finish_reason: str = "stop"):
     class _Resp:
         def raise_for_status(self):
             pass
         def json(self):
-            return {"candidates": [{"content": {"parts": [{"text": text}]}}]}
+            return {"choices": [{"message": {"content": text}, "finish_reason": finish_reason}]}
     return _Resp()
+
+
+def _tool_response(arguments: str):
+    class _Resp:
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {"choices": [{"message": {"content": "", "tool_calls": [{"function": {"arguments": arguments}}]},
+                                 "finish_reason": "tool_calls"}]}
+    return _Resp()
+
+
+def _sse(*chunks, done: bool = True) -> bytes:
+    lines = [f"data: {json.dumps(c)}\n\n" for c in chunks]
+    if done:
+        lines.append("data: [DONE]\n\n")
+    return "".join(lines).encode()
+
+
+def _use_transport(monkeypatch, handler):
+    monkeypatch.setattr(llm_client, "_client", httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def _user_content(payload: dict) -> str:
+    """The last message in the sent payload - every call site here sends
+    [system, user] in that order, so this is always the real user content."""
+    return payload["messages"][-1]["content"]
 
 
 # A real timeout like this (reported by the testing team, against the old
 # MiniMax client) left zero trace in the server logs - llm_client had no
 # logging at all. This confirms a failure is now actually diagnosable:
 # which call, how long it ran, and how much input it was given, not just
-# "Gemini call failed" with nothing else to go on.
+# "MiniMax call failed" with nothing else to go on.
 def test_chat_completion_logs_call_name_elapsed_and_input_size_on_failure(monkeypatch, caplog):
     def _raise(*a, **kw):
         raise httpx.ReadTimeout("The read operation timed out")
@@ -49,10 +77,9 @@ def test_chat_completion_logs_call_name_elapsed_and_input_size_on_failure(monkey
 
 # A stall-then-recover pattern was live-confirmed against the self-hosted
 # MiniMax model (the serving stack occasionally stalling on a prompt
-# before a plain retry succeeds), not yet re-confirmed against Gemini -
-# but one retry on a genuine network-level failure recovering the result
-# instead of surfacing a step as not_assessed is provider-agnostic
-# behavior worth keeping regardless.
+# before a plain retry succeeds) - carried over for MiniMax-M3.1-Flash
+# since this is the same provider family the behavior was confirmed
+# against, not a Gemini-era assumption.
 def test_chat_completion_retries_once_and_returns_the_successful_result(monkeypatch):
     calls = {"count": 0}
 
@@ -60,7 +87,7 @@ def test_chat_completion_retries_once_and_returns_the_successful_result(monkeypa
         calls["count"] += 1
         if calls["count"] == 1:
             raise httpx.ReadTimeout("The read operation timed out")
-        return _gemini_response("recovered")
+        return _minimax_response("recovered")
 
     monkeypatch.setattr(llm_client, "_post", _fail_then_succeed)
     result = llm_client._chat_completion([{"role": "user", "content": "hi"}])
@@ -73,9 +100,8 @@ def _status_response(status: int):
     return httpx.Response(status, request=request, json={"error": {"code": status}})
 
 
-# A 4xx fails identically on an immediate retry, and retrying a 429 only
-# adds load to an already-exhausted quota - so no second attempt.
-@pytest.mark.parametrize("status", [400, 403, 429])
+# A 4xx fails identically on an immediate retry - no second attempt.
+@pytest.mark.parametrize("status", [400, 401, 403])
 def test_chat_completion_does_not_retry_a_4xx(monkeypatch, status):
     calls = {"count": 0}
 
@@ -96,19 +122,80 @@ def test_chat_completion_retries_a_408_or_5xx(monkeypatch, status):
 
     def _fail_then_succeed(*a, **kw):
         calls["count"] += 1
-        return _status_response(status) if calls["count"] == 1 else _gemini_response("recovered")
+        return _status_response(status) if calls["count"] == 1 else _minimax_response("recovered")
 
     monkeypatch.setattr(llm_client, "_post", _fail_then_succeed)
     assert llm_client._chat_completion([{"role": "user", "content": "hi"}]) == "recovered"
     assert calls["count"] == 2
 
 
+# The proxy's non-streaming path live-returned bodies cut off inside
+# reasoning_content; its streaming path didn't - so _post always streams
+# and reassembles the deltas, reasoning_content ignored.
+def test_post_streams_and_reassembles_content(monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, content=_sse(
+            {"choices": [{"delta": {"reasoning_content": "thinking..."}}]},
+            {"choices": [{"delta": {"content": "Hello, "}}]},
+            {"choices": [{"delta": {"content": "world"}, "finish_reason": "stop"}]},
+        ))
+
+    _use_transport(monkeypatch, handler)
+    assert llm_client._chat_completion([{"role": "user", "content": "hi"}]) == "Hello, world"
+    assert seen["body"]["stream"] is True
+
+
+def test_post_reassembles_streamed_tool_call_arguments(monkeypatch):
+    _use_transport(monkeypatch, lambda request: httpx.Response(200, content=_sse(
+        {"choices": [{"delta": {"tool_calls": [{"function": {"name": "f", "arguments": '{"results": '}}]}}]},
+        {"choices": [{"delta": {"tool_calls": [{"function": {"arguments": "[1, 2]}"}}]}, "finish_reason": "tool_calls"}]},
+    )))
+    assert llm_client._chat_completion([{"role": "user", "content": "hi"}]) == '{"results": [1, 2]}'
+
+
+# A stream cut off before [DONE] is transient - retried, not trusted.
+def test_post_retries_a_stream_that_ends_without_done(monkeypatch):
+    calls = {"count": 0}
+
+    def handler(request):
+        calls["count"] += 1
+        cut = calls["count"] == 1
+        return httpx.Response(200, content=_sse({"choices": [{"delta": {"content": "partial" if cut else "full"}}]}, done=not cut))
+
+    _use_transport(monkeypatch, handler)
+    assert llm_client._chat_completion([{"role": "user", "content": "hi"}]) == "full"
+    assert calls["count"] == 2
+
+
+def test_post_surfaces_a_4xx_as_final(monkeypatch):
+    calls = {"count": 0}
+
+    def handler(request):
+        calls["count"] += 1
+        return httpx.Response(400, json={"error": {"message": "invalid params"}})
+
+    _use_transport(monkeypatch, handler)
+    with pytest.raises(LLMUnavailableError):
+        llm_client._chat_completion([{"role": "user", "content": "hi"}])
+    assert calls["count"] == 1
+
+
+# A forced tool call's arguments win over plain content when both exist.
+def test_chat_completion_prefers_tool_call_arguments(monkeypatch):
+    monkeypatch.setattr(llm_client, "_post", lambda *a, **kw: _tool_response('{"results": []}'))
+    assert llm_client._chat_completion([{"role": "user", "content": "hi"}]) == '{"results": []}'
+
+
 # Hedging (racing a second, independent attempt once the first runs past
 # the typical latency window) was built against evidence the self-hosted
 # MiniMax model's slow tail was transient GPU compute contention, not a
-# fixed property of one prompt - carried over for Gemini at the team's
-# request (see llm_client.py's _HEDGE_DELAY_SECONDS comment), not yet
-# re-confirmed Gemini's own occasional slow call has the same cause.
+# fixed property of one prompt - carried over for MiniMax-M3.1-Flash;
+# whether its own latency profile actually matches this is unverified
+# (see llm_client.py's own _HEDGE_DELAY_SECONDS comment on the real risk
+# here).
 def test_chat_completion_hedges_a_slow_attempt_and_returns_the_faster_result(monkeypatch):
     monkeypatch.setattr(llm_client, "_HEDGE_DELAY_SECONDS", 0.05)
     calls = {"n": 0}
@@ -125,7 +212,7 @@ def test_chat_completion_hedges_a_slow_attempt_and_returns_the_faster_result(mon
             # first - released at the end so the thread doesn't leak
             # past the test.
             slow_release.wait(timeout=5)
-        return _gemini_response(f"result-{call_num}")
+        return _minimax_response(f"result-{call_num}")
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     t0 = time.monotonic()
@@ -171,7 +258,7 @@ def test_chat_completion_hedge_only_gets_the_remaining_budget(monkeypatch):
             n = len(timeouts)
         if n == 1:
             release.wait(timeout=5)  # primary stalls past the hedge delay
-        return _gemini_response(f"result-{n}")
+        return _minimax_response(f"result-{n}")
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     assert llm_client._chat_completion([{"role": "user", "content": "hi"}], timeout=10) == "result-2"
@@ -187,7 +274,7 @@ def test_chat_completion_fast_success_never_triggers_a_hedge(monkeypatch):
 
     def _fast_success(*a, **kw):
         calls["n"] += 1
-        return _gemini_response("ok")
+        return _minimax_response("ok")
 
     monkeypatch.setattr(llm_client, "_post", _fast_success)
     result = llm_client._chat_completion([{"role": "user", "content": "hi"}])
@@ -195,15 +282,15 @@ def test_chat_completion_fast_success_never_triggers_a_hedge(monkeypatch):
     assert calls["n"] == 1
 
 
-# Live-confirmed real bug (against MiniMax): hedging fires its second
-# attempt from its own private 2-worker pool, independent of
-# run_concurrent's shared GEMINI_MAX_CONCURRENT_CALLS-sized pool -
-# without a shared gate on the actual network call, several logical
-# calls hedging at once could push real concurrent calls to 2x the tuned
-# cap, straight back into the contention zone the cap exists to avoid.
-# The semaphore must cap TOTAL real calls (primary + hedge, across every
-# logical _chat_completion in flight), not just how many logical items
-# run at once. Carried over verbatim for Gemini.
+# Live-confirmed real bug (against the self-hosted MiniMax model):
+# hedging fires its second attempt from its own private 2-worker pool,
+# independent of run_concurrent's shared MINIMAX_MAX_CONCURRENT_CALLS-
+# sized pool - without a shared gate on the actual network call, several
+# logical calls hedging at once could push real concurrent calls to 2x
+# the tuned cap, straight back into the contention zone the cap exists
+# to avoid. The semaphore must cap TOTAL real calls (primary + hedge,
+# across every logical _chat_completion in flight), not just how many
+# logical items run at once.
 def test_concurrency_semaphore_caps_total_real_calls_including_hedges(monkeypatch):
     monkeypatch.setattr(llm_client, "_concurrency_semaphore", threading.BoundedSemaphore(2))
     monkeypatch.setattr(llm_client, "_HEDGE_DELAY_SECONDS", 0.05)
@@ -218,7 +305,7 @@ def test_concurrency_semaphore_caps_total_real_calls_including_hedges(monkeypatc
         with lock:
             state["current"] -= 1
             state["completed"] += 1
-        return _gemini_response("ok")
+        return _minimax_response("ok")
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
 
@@ -266,7 +353,7 @@ def test_chat_completion_does_not_retry_a_malformed_response(monkeypatch):
             def raise_for_status(self):
                 pass
             def json(self):
-                return {"candidates": []}  # no content to read - LLMUnavailableError, not hedged
+                return {"choices": []}  # no content to read - LLMUnavailableError, not hedged
         return _Resp()
 
     monkeypatch.setattr(llm_client, "_post", _malformed)
@@ -275,26 +362,29 @@ def test_chat_completion_does_not_retry_a_malformed_response(monkeypatch):
     assert calls["count"] == 1  # not retried
 
 
-def test_chat_completion_does_not_retry_a_candidate_with_no_text(monkeypatch):
+# MiniMax's documented behavior (and this repo's own live experience in
+# apis/answer-check): the model reasons before answering, and that
+# reasoning counts against max_completion_tokens - a response cut off by
+# the limit before any real answer comes back has empty content and
+# finish_reason "length". Never retried for the same reason any other
+# malformed/empty response isn't - an identical request reproduces it.
+def test_chat_completion_does_not_retry_a_reply_cut_off_by_the_token_limit(monkeypatch):
     calls = {"count": 0}
 
-    def _blocked(*a, **kw):
+    def _cut_off(*a, **kw):
         calls["count"] += 1
-        class _Resp:
-            def raise_for_status(self):
-                pass
-            def json(self):
-                return {"candidates": [{"content": {"parts": []}, "finishReason": "SAFETY"}]}
-        return _Resp()
+        return _minimax_response("", finish_reason="length")
 
-    monkeypatch.setattr(llm_client, "_post", _blocked)
+    monkeypatch.setattr(llm_client, "_post", _cut_off)
     with pytest.raises(LLMUnavailableError):
         llm_client._chat_completion([{"role": "user", "content": "hi"}])
     assert calls["count"] == 1  # not retried, same as any other malformed/empty response
 
 
-# Some Gemini responses wrap answer text in a markdown code fence even
-# when asked for plain JSON - the same failure shape MiniMax had.
+# Some MiniMax responses wrap answer text in a markdown code fence even
+# when asked for plain JSON - live-confirmed against the self-hosted
+# model this service used before Gemini, restored here since M3.1-Flash
+# is the same provider family.
 def test_strip_markdown_fence_removes_a_json_fence():
     content = '\n\n```json\n{"domain": "Pest Management", "question_type": "Broad"}\n```\n'
     assert llm_client._strip_markdown_fence(content) == '{"domain": "Pest Management", "question_type": "Broad"}'
@@ -319,7 +409,7 @@ def test_strip_markdown_fence_leaves_a_partial_fence_unchanged():
 
 def test_chat_completion_strips_a_json_fence_so_the_caller_can_parse_it(monkeypatch):
     def _fenced_response(*a, **kw):
-        return _gemini_response('\n\n```json\n{"domain": "Pest Management", "question_type": "Broad"}\n```\n')
+        return _minimax_response('\n\n```json\n{"domain": "Pest Management", "question_type": "Broad"}\n```\n')
 
     monkeypatch.setattr(llm_client, "_post", _fenced_response)
     content = llm_client._chat_completion([{"role": "user", "content": "hi"}])
@@ -333,11 +423,28 @@ def test_chat_completion_defaults_to_the_shared_timeout_budget(monkeypatch):
 
     def _fake_post(url, json, headers, timeout):
         seen["timeout"] = timeout
-        return _gemini_response("ok")
+        return _minimax_response("ok")
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     llm_client._chat_completion([{"role": "user", "content": "hi"}])
-    assert seen["timeout"] == config.GEMINI_TIMEOUT_SECONDS
+    assert seen["timeout"] == config.MINIMAX_TIMEOUT_SECONDS
+
+
+# MiniMax's own documented range is (0, 1] - 0.0, what every call site
+# here passes for determinism, is out of range and would be rejected.
+# _chat_completion must override it to a value actually in range,
+# regardless of what a call site passes.
+def test_chat_completion_never_sends_a_temperature_of_zero(monkeypatch):
+    seen = {}
+
+    def _fake_post(url, json, headers, timeout):
+        seen["payload"] = json
+        return _minimax_response("ok")
+
+    monkeypatch.setattr(llm_client, "_post", _fake_post)
+    llm_client._chat_completion([{"role": "user", "content": "hi"}], temperature=0.0)
+    assert seen["payload"]["temperature"] > 0
+    assert seen["payload"]["temperature"] <= 1
 
 
 # classify_all_steps_coverage runs up to 3x per request (majority vote,
@@ -349,37 +456,37 @@ def test_classify_all_steps_coverage_uses_its_own_timeout_budget(monkeypatch):
 
     def _fake_post(url, json, headers, timeout):
         seen["timeout"] = timeout
-        return _gemini_response('[{"step": "a step", "coverage": "covered", "section_index": 1}]')
+        return _minimax_response('[{"step": "a step", "coverage": "covered", "section_index": 1}]')
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     step = ReferenceStep(sl_no=1, step="a step", example="an example")
     llm_client.classify_all_steps_coverage("draft text", "a question", [step], ["a step"])
-    assert seen["timeout"] == config.GEMINI_COVERAGE_TIMEOUT_SECONDS
-    assert seen["timeout"] != config.GEMINI_TIMEOUT_SECONDS
+    assert seen["timeout"] == config.MINIMAX_COVERAGE_TIMEOUT_SECONDS
+    assert seen["timeout"] != config.MINIMAX_TIMEOUT_SECONDS
 
 
 def test_coverage_timeout_for_is_flat_below_the_scaling_start():
-    assert llm_client._coverage_timeout_for(0) == config.GEMINI_COVERAGE_TIMEOUT_SECONDS
+    assert llm_client._coverage_timeout_for(0) == config.MINIMAX_COVERAGE_TIMEOUT_SECONDS
     assert (
         llm_client._coverage_timeout_for(llm_client._COVERAGE_SCALE_START_CHARS)
-        == config.GEMINI_COVERAGE_TIMEOUT_SECONDS
+        == config.MINIMAX_COVERAGE_TIMEOUT_SECONDS
     )
 
 
 def test_coverage_timeout_for_is_flat_at_and_above_the_scaling_end():
     assert (
         llm_client._coverage_timeout_for(llm_client._COVERAGE_SCALE_END_CHARS)
-        == config.GEMINI_COVERAGE_MAX_TIMEOUT_SECONDS
+        == config.MINIMAX_COVERAGE_MAX_TIMEOUT_SECONDS
     )
     assert (
         llm_client._coverage_timeout_for(llm_client._COVERAGE_SCALE_END_CHARS * 10)
-        == config.GEMINI_COVERAGE_MAX_TIMEOUT_SECONDS
+        == config.MINIMAX_COVERAGE_MAX_TIMEOUT_SECONDS
     )
 
 
 def test_coverage_timeout_for_scales_linearly_between_the_thresholds():
     midpoint = (llm_client._COVERAGE_SCALE_START_CHARS + llm_client._COVERAGE_SCALE_END_CHARS) / 2
-    expected = (config.GEMINI_COVERAGE_TIMEOUT_SECONDS + config.GEMINI_COVERAGE_MAX_TIMEOUT_SECONDS) / 2
+    expected = (config.MINIMAX_COVERAGE_TIMEOUT_SECONDS + config.MINIMAX_COVERAGE_MAX_TIMEOUT_SECONDS) / 2
     assert llm_client._coverage_timeout_for(midpoint) == pytest.approx(expected)
 
 
@@ -392,14 +499,14 @@ def test_classify_all_steps_coverage_scales_timeout_up_for_a_long_draft(monkeypa
 
     def _fake_post(url, json, headers, timeout):
         seen["timeout"] = timeout
-        return _gemini_response('[{"step": "a step", "coverage": "covered", "section_index": 1}]')
+        return _minimax_response('[{"step": "a step", "coverage": "covered", "section_index": 1}]')
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     step = ReferenceStep(sl_no=1, step="a step", example="an example")
     long_draft = "A fairly long sentence about crop management. " * 200
     llm_client.classify_all_steps_coverage(long_draft, "a question", [step], ["a step"])
-    assert seen["timeout"] > config.GEMINI_COVERAGE_TIMEOUT_SECONDS
-    assert seen["timeout"] <= config.GEMINI_COVERAGE_MAX_TIMEOUT_SECONDS
+    assert seen["timeout"] > config.MINIMAX_COVERAGE_TIMEOUT_SECONDS
+    assert seen["timeout"] <= config.MINIMAX_COVERAGE_MAX_TIMEOUT_SECONDS
 
 
 # A short draft must stay exactly as fast as it is today - scaling must
@@ -409,12 +516,12 @@ def test_classify_all_steps_coverage_does_not_scale_timeout_for_a_short_draft(mo
 
     def _fake_post(url, json, headers, timeout):
         seen["timeout"] = timeout
-        return _gemini_response('[{"step": "a step", "coverage": "covered", "section_index": 1}]')
+        return _minimax_response('[{"step": "a step", "coverage": "covered", "section_index": 1}]')
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     step = ReferenceStep(sl_no=1, step="a step", example="an example")
     llm_client.classify_all_steps_coverage("A short draft.", "a question", [step], ["a step"])
-    assert seen["timeout"] == config.GEMINI_COVERAGE_TIMEOUT_SECONDS
+    assert seen["timeout"] == config.MINIMAX_COVERAGE_TIMEOUT_SECONDS
 
 
 # The hedge must defer proportionally with a scaled-up budget, not fire
@@ -429,7 +536,7 @@ def test_classify_all_steps_coverage_hedge_defers_for_a_long_draft(monkeypatch):
     def _slow_then_done(url, json, headers, timeout):
         calls["count"] += 1
         release.wait(timeout=5)
-        return _gemini_response('[{"step": "a step", "coverage": "covered", "section_index": 1}]')
+        return _minimax_response('[{"step": "a step", "coverage": "covered", "section_index": 1}]')
 
     monkeypatch.setattr(llm_client, "_post", _slow_then_done)
     monkeypatch.setattr(llm_client, "_HEDGE_DELAY_SECONDS", 0.2)
@@ -451,24 +558,118 @@ def test_classify_all_steps_coverage_hedge_defers_for_a_long_draft(monkeypatch):
     assert calls["count"] == 1
 
 
-# Results are matched back by step name, so the response schema pins
-# "step" to the exact names being scored - a mis-echoed name (en-dash
-# for hyphen, different casing) can't silently cost a step its vote.
-def test_classify_all_steps_coverage_constrains_step_to_the_requested_names(monkeypatch):
-    seen = {}
-
+# When the model skips the forced tool, nothing pins step names - an
+# unexpected name must be dropped, not silently accepted, or a mis-echoed
+# name could grant a free verdict to the wrong step.
+def test_classify_all_steps_coverage_drops_an_unexpected_step_name(monkeypatch):
     def _fake_post(url, json, headers, timeout):
-        seen["payload"] = json
-        return _gemini_response('[{"step": "Severity - impact", "coverage": "covered", "section_index": 1}]')
+        return _minimax_response(
+            '[{"step": "Introduction", "coverage": "covered", "section_index": 1}, '
+            '{"step": "Severty - impact", "coverage": "covered", "section_index": 1}]'
+        )  # second entry's step name is misspelled - not one of the two requested
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     steps = [
         ReferenceStep(sl_no=1, step="Introduction", example="ex"),
         ReferenceStep(sl_no=4, step="Severity - impact", example="ex"),
     ]
-    llm_client.classify_all_steps_coverage("draft", "q", steps, [s.step for s in steps])
-    schema = seen["payload"]["generationConfig"]["responseSchema"]
-    assert schema["items"]["properties"]["step"]["enum"] == ["Introduction", "Severity - impact"]
+    result = llm_client.classify_all_steps_coverage("draft", "q", steps, [s.step for s in steps])
+    assert "Introduction" in result
+    assert "Severity - impact" not in result  # dropped, not credited to the misspelled entry
+    assert "Severty - impact" not in result  # and not accepted under its wrong name either
+
+
+# Strict format comes from a forced tool whose schema pins step names and
+# coverage values to exact enums.
+def test_classify_all_steps_coverage_forces_a_tool_with_exact_enums(monkeypatch):
+    seen = {}
+
+    def _fake_post(url, json, headers, timeout):
+        seen["payload"] = json
+        return _tool_response('{"results": [{"step": "Introduction", "coverage": "partial", "section_index": 1}]}')
+
+    monkeypatch.setattr(llm_client, "_post", _fake_post)
+    steps = [ReferenceStep(sl_no=1, step="Introduction", example="ex"), ReferenceStep(sl_no=2, step="Conclusion", example="ex")]
+    result = llm_client.classify_all_steps_coverage("draft", "q", steps, [s.step for s in steps])
+
+    assert result == {"Introduction": (StepCoverage.PARTIAL, 1)}
+    tool = seen["payload"]["tools"][0]["function"]
+    assert seen["payload"]["tool_choice"]["function"]["name"] == tool["name"]
+    item = tool["parameters"]["properties"]["results"]["items"]["properties"]
+    assert item["step"]["enum"] == ["Introduction", "Conclusion"]
+    assert item["coverage"]["enum"] == ["covered", "partial", "missing"]
+
+
+# A partial verdict resting on the sentence another step is covered by is
+# borrowed credit (the live decision/chemical-control mix-up) - missing.
+def test_evidence_rules_downgrade_partial_credit_borrowed_from_another_step():
+    items = [
+        {"step": "Chemical", "evidence": "Once the threshold is crossed, spray Mancozeb.", "coverage": "covered", "section_index": 3},
+        {"step": "Decision", "evidence": "once the threshold is crossed, spray Mancozeb", "coverage": "partial", "section_index": 3},
+    ]
+    out = {i["step"]: i["coverage"] for i in llm_client._apply_evidence_rules(items)}
+    assert out == {"Chemical": "covered", "Decision": "missing"}
+
+
+def test_evidence_rules_downgrade_a_verdict_with_no_evidence():
+    items = [{"step": "Safety", "evidence": "  ", "coverage": "partial", "section_index": 2}]
+    assert llm_client._apply_evidence_rules(items)[0]["coverage"] == "missing"
+
+
+# Two steps sharing one section legitimately, each with its own sentence,
+# and a thin step with its own sentence, must be left alone.
+def test_evidence_rules_leave_distinct_evidence_alone():
+    items = [
+        {"step": "Cultural", "evidence": "Remove weeds that host aphids.", "coverage": "covered", "section_index": 5},
+        {"step": "Biological", "evidence": "Ladybird beetles help.", "coverage": "partial", "section_index": 5},
+        {"step": "Decision", "evidence": "Move to chemical control only when more than 20 percent of plants are hit.", "coverage": "covered", "section_index": 4},
+        {"step": "Chemical", "evidence": "Spray Imidacloprid 17.8% SL at 0.3 ml per litre.", "coverage": "covered", "section_index": 4},
+    ]
+    out = {i["step"]: i["coverage"] for i in llm_client._apply_evidence_rules(items)}
+    assert out == {"Cultural": "covered", "Biological": "partial", "Decision": "covered", "Chemical": "covered"}
+
+
+# The model sometimes skips the tool; a plain-content reply with no
+# evidence field is taken as given, not downgraded wholesale.
+def test_evidence_rules_ignore_items_without_an_evidence_field():
+    items = [{"step": "Intro", "coverage": "partial", "section_index": 1}]
+    assert llm_client._apply_evidence_rules(items)[0]["coverage"] == "partial"
+
+
+# The model defaults to its slowest thinking depth ("max") - every call
+# type must send its own lower effort, or speed silently regresses.
+def test_every_call_type_sends_its_reasoning_effort(monkeypatch):
+    sent = {}
+
+    def _fake_post(url, json, headers, timeout):
+        user = _user_content(json)
+        if "pairs" in user:
+            sent["meaning"] = json["reasoning_effort"]
+            return _tool_response('{"results": [{"index": 0, "changed": false, "explanation": ""}]}')
+        if "steps_to_score" in user:
+            sent["coverage"] = json["reasoning_effort"]
+            return _tool_response('{"results": [{"step": "Intro", "coverage": "covered", "section_index": 1}]}')
+        sent["polish"] = json["reasoning_effort"]
+        return _minimax_response("polished")
+
+    monkeypatch.setattr(llm_client, "_post", _fake_post)
+    llm_client.generate_polish("draft")
+    llm_client.check_meaning_preserved_batch([("o", "r")])
+    step = ReferenceStep(sl_no=1, step="Intro", example="ex")
+    llm_client.classify_all_steps_coverage("draft", "q", [step], ["Intro"])
+    assert sent == {"polish": "high", "meaning": "medium", "coverage": "medium"}
+
+
+def test_check_meaning_preserved_batch_forces_a_tool_and_reads_its_arguments(monkeypatch):
+    seen = {}
+
+    def _fake_post(url, json, headers, timeout):
+        seen["payload"] = json
+        return _tool_response('{"results": [{"index": 0, "changed": true, "explanation": "dose changed"}]}')
+
+    monkeypatch.setattr(llm_client, "_post", _fake_post)
+    assert llm_client.check_meaning_preserved_batch([("o", "r")]) == [(True, "dose changed")]
+    assert "tool_choice" in seen["payload"]
 
 
 # generate_polish and check_meaning_preserved_batch each run once per
@@ -479,12 +680,12 @@ def test_generate_polish_uses_the_polish_timeout_budget(monkeypatch):
 
     def _fake_post(url, json, headers, timeout):
         seen["timeout"] = timeout
-        return _gemini_response("polished text")
+        return _minimax_response("polished text")
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     llm_client.generate_polish("draft text")
-    assert seen["timeout"] == config.GEMINI_POLISH_TIMEOUT_SECONDS
-    assert seen["timeout"] != config.GEMINI_TIMEOUT_SECONDS
+    assert seen["timeout"] == config.MINIMAX_POLISH_TIMEOUT_SECONDS
+    assert seen["timeout"] != config.MINIMAX_TIMEOUT_SECONDS
 
 
 def test_check_meaning_preserved_batch_uses_the_polish_timeout_budget(monkeypatch):
@@ -492,12 +693,12 @@ def test_check_meaning_preserved_batch_uses_the_polish_timeout_budget(monkeypatc
 
     def _fake_post(url, json, headers, timeout):
         seen["timeout"] = timeout
-        return _gemini_response('[{"index": 0, "changed": false, "explanation": ""}]')
+        return _minimax_response('[{"index": 0, "changed": false, "explanation": ""}]')
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     llm_client.check_meaning_preserved_batch([("original", "rewrite")])
-    assert seen["timeout"] == config.GEMINI_POLISH_TIMEOUT_SECONDS
-    assert seen["timeout"] != config.GEMINI_TIMEOUT_SECONDS
+    assert seen["timeout"] == config.MINIMAX_POLISH_TIMEOUT_SECONDS
+    assert seen["timeout"] != config.MINIMAX_TIMEOUT_SECONDS
 
 
 def test_check_meaning_preserved_batch_returns_empty_for_no_pairs():
@@ -508,7 +709,7 @@ def test_check_meaning_preserved_batch_reorders_by_index(monkeypatch):
     # The model's own JSON array order isn't trusted - results are
     # re-indexed from each item's own "index" field.
     def _fake_post(url, json, headers, timeout):
-        return _gemini_response(
+        return _minimax_response(
             '[{"index": 1, "changed": true, "explanation": "b"}, '
             '{"index": 0, "changed": false, "explanation": "a"}]'
         )
@@ -520,47 +721,49 @@ def test_check_meaning_preserved_batch_reorders_by_index(monkeypatch):
 
 def test_check_meaning_preserved_batch_raises_when_an_index_is_missing(monkeypatch):
     def _fake_post(url, json, headers, timeout):
-        return _gemini_response('[{"index": 0, "changed": false, "explanation": ""}]')
+        return _minimax_response('[{"index": 0, "changed": false, "explanation": ""}]')
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     with pytest.raises(LLMUnavailableError):
         llm_client.check_meaning_preserved_batch([("o1", "r1"), ("o2", "r2")])
 
 
-# The system message is translated into Gemini's own systemInstruction
-# field; the user message is the only entry in "contents".
-def test_chat_completion_translates_system_and_user_messages_to_gemini_shape(monkeypatch):
+# messages passes straight through as the request body's own "messages"
+# field (OpenAI-compatible shape) - no translation needed, unlike
+# Gemini's separate systemInstruction/contents split.
+def test_chat_completion_sends_messages_unchanged_and_auth_as_a_bearer_header(monkeypatch):
     seen = {}
 
     def _fake_post(url, json, headers, timeout):
         seen["payload"] = json
         seen["headers"] = headers
-        return _gemini_response("ok")
+        return _minimax_response("ok")
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     llm_client._chat_completion([{"role": "system", "content": "be nice"}, {"role": "user", "content": "hi"}])
-    assert seen["payload"]["systemInstruction"]["parts"][0]["text"] == "be nice"
-    assert seen["payload"]["contents"] == [{"role": "user", "parts": [{"text": "hi"}]}]
-    # The key travels in a header, never in the URL/query string.
-    assert seen["headers"]["x-goog-api-key"] == config.GEMINI_API_KEY
+    assert seen["payload"]["messages"] == [
+        {"role": "system", "content": "be nice"},
+        {"role": "user", "content": "hi"},
+    ]
+    assert seen["payload"]["model"] == config.MINIMAX_MODEL
+    # Required by this exact proxy - keeps reasoning out of `content`
+    # (apis/answer-check's own comment: "reasoning_split must stay on").
+    assert seen["payload"]["reasoning_split"] is True
+    assert seen["headers"]["Authorization"] == f"Bearer {config.MINIMAX_API_KEY}"
 
 
-# generate_polish now tries ONE whole-document call first - Gemini's
-# larger context and better instruction-following make this reliable
-# (live-confirmed: exact heading/fact preservation across a 10-section
-# draft in one call), unlike the self-hosted MiniMax model this service
-# used before, where the whole-document version reliably stalled/timed
-# out and per-section calls were required. The per-section path
-# (_generate_polish_per_section) still exists as a fallback - see the
-# tests further below.
+# generate_polish tries ONE whole-document call first - unverified
+# against MiniMax-M3.1-Flash whether this is as reliable as it was
+# against Gemini; the per-section path (_generate_polish_per_section)
+# exists as a fallback either way - see the tests further below.
 def test_generate_polish_whole_document_makes_one_call(monkeypatch):
     calls = {"n": 0}
 
     def _fake_post(url, json, headers, timeout):
         calls["n"] += 1
-        content = json["contents"][0]["parts"][0]["text"]
+        content = _user_content(json)
         assert content == "First section.\n\nSecond section."
-        return _gemini_response("FIRST SECTION.\n\nSECOND SECTION.")
+        return _minimax_response("FIRST SECTION.\n\nSECOND SECTION.")
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     result, failed_sections = llm_client.generate_polish("First section.\n\nSecond section.")
@@ -576,7 +779,7 @@ def test_generate_polish_single_section_draft_makes_one_call(monkeypatch):
     def _fake_post(url, json, headers, timeout):
         with lock:
             calls["n"] += 1
-        return _gemini_response("polished")
+        return _minimax_response("polished")
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     result, failed_sections = llm_client.generate_polish("Just one paragraph, no blank lines.")
@@ -590,11 +793,11 @@ def test_generate_polish_single_section_draft_makes_one_call(monkeypatch):
 # falls back to the per-section path, rather than returned as-is.
 def test_generate_polish_falls_back_when_section_count_mismatches(monkeypatch):
     def _fake_post(url, json, headers, timeout):
-        content = json["contents"][0]["parts"][0]["text"]
+        content = _user_content(json)
         if content == "Good section.\n\nAnother good one.":
             # The whole-document attempt merges the two sections into one.
-            return _gemini_response("GOOD SECTION. ANOTHER GOOD ONE.")
-        return _gemini_response(content.upper())
+            return _minimax_response("GOOD SECTION. ANOTHER GOOD ONE.")
+        return _minimax_response(content.upper())
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     result, failed_sections = llm_client.generate_polish("Good section.\n\nAnother good one.")
@@ -605,10 +808,10 @@ def test_generate_polish_falls_back_when_section_count_mismatches(monkeypatch):
 
 def test_generate_polish_falls_back_to_per_section_when_whole_document_call_fails(monkeypatch):
     def _fake_post(url, json, headers, timeout):
-        content = json["contents"][0]["parts"][0]["text"]
+        content = _user_content(json)
         if content in ("Good section.\n\nBad section.\n\nAnother good one.", "Bad section."):
             raise httpx.ReadTimeout("The read operation timed out")
-        return _gemini_response(content.upper())
+        return _minimax_response(content.upper())
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     result, failed_sections = llm_client.generate_polish("Good section.\n\nBad section.\n\nAnother good one.")
@@ -628,10 +831,10 @@ def test_per_section_fallback_makes_one_call_per_section_and_reassembles(monkeyp
     lock = threading.Lock()
 
     def _fake_post(url, json, headers, timeout):
-        content = json["contents"][0]["parts"][0]["text"]
+        content = _user_content(json)
         with lock:
             seen_inputs.append(content)
-        return _gemini_response(content.upper())
+        return _minimax_response(content.upper())
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     result, failed_sections = llm_client._generate_polish_per_section("First section.\n\nSecond section.")
@@ -645,10 +848,10 @@ def test_per_section_fallback_makes_one_call_per_section_and_reassembles(monkeyp
 
 def test_per_section_fallback_one_failed_section_falls_back_to_original_text(monkeypatch):
     def _fake_post(url, json, headers, timeout):
-        content = json["contents"][0]["parts"][0]["text"]
+        content = _user_content(json)
         if content == "Bad section.":
             raise httpx.ReadTimeout("The read operation timed out")
-        return _gemini_response(content.upper())
+        return _minimax_response(content.upper())
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     result, failed_sections = llm_client._generate_polish_per_section(
@@ -680,7 +883,7 @@ def test_per_section_fallback_recovers_a_failed_section_via_sequential_retry(mon
     attempts = {"n": 0}
 
     def _fake_post(url, json, headers, timeout):
-        content = json["contents"][0]["parts"][0]["text"]
+        content = _user_content(json)
         if content == "Bad section.":
             with lock:
                 attempts["n"] += 1
@@ -692,7 +895,7 @@ def test_per_section_fallback_recovers_a_failed_section_via_sequential_retry(mon
                 # immediately rather than waiting out the hedge delay).
                 raise httpx.ReadTimeout("The read operation timed out")
             # Succeeds once it's retried on its own, sequentially.
-        return _gemini_response(content.upper())
+        return _minimax_response(content.upper())
 
     monkeypatch.setattr(llm_client, "_post", _fake_post)
     result, failed_sections = llm_client._generate_polish_per_section(
