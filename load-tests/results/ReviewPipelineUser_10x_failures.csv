@@ -1,0 +1,4 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+POST,/api/answers/review [accept],HTTPError('500 Server Error: Internal Server Error for url: /api/answers/review [accept]'),142,2026-12-08T15:14:24Z,2026-12-08T15:15:46Z
+POST,/api/answers/review [submit answer],HTTPError('500 Server Error: Internal Server Error for url: /api/answers/review [submit answer]'),7,2026-12-08T15:14:33Z,2026-12-08T15:15:44Z
+VERIFY,pipeline:verify 3-approval promotion,AssertionError('only 2/3 accept calls succeeded; accepted docs=2 distinct reviewers=2 (want 3/3); status=in-review (want pending-with-moderator)'),142,2026-12-08T15:14:24Z,2026-12-08T15:15:46Z
