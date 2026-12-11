@@ -13,16 +13,22 @@ import {
   Globe,
   UserRound,
   ExternalLink,
+  MessageSquare,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { plivoApi } from "@/hooks/api/plivo/api";
 import type { CallHistoryItem } from "@/hooks/api/plivo/api";
 import { UserService } from "@/hooks/services/userService";
+import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
 import type { IUser } from "@/types";
 import { format } from "date-fns";
 import { FarmerDetails } from "./FarmerDetails";
 import { AudioPlayer } from "./atoms/AudioPlayer";
 import { CallTimelineBox } from "./CallTimelineBox";
+import { SupervisorCommentsSection } from "./SupervisorCommentsSection";
 import {
 
   Accordion,
@@ -291,6 +297,12 @@ interface CallLogProps {
   headerControls?: React.ReactNode;
   presetAgentFilter?: CallLogPresetAgentFilter | null;
   onPresetApplied?: () => void;
+  queryJumpTarget?: {
+    callUuid: string;
+    queryId?: string;
+    nonce: number;
+  } | null;
+  onQueryJumpHandled?: () => void;
 }
 
 export const CallLog = ({
@@ -298,7 +310,11 @@ export const CallLog = ({
   headerControls,
   presetAgentFilter,
   onPresetApplied,
+  queryJumpTarget,
+  onQueryJumpHandled,
 }: CallLogProps) => {
+  const { data: currentUser } = useGetCurrentUser();
+  const isSupervisor = currentUser?.role === "supervisor";
   const [calls, setCalls] = useState<CallHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -311,6 +327,78 @@ export const CallLog = ({
   const [selectedCallForDetails, setSelectedCallForDetails] = useState<
     string | null
   >(null);
+  const callsRef = useRef<CallHistoryItem[]>([]);
+  callsRef.current = calls;
+  const pinnedCallRef = useRef<CallHistoryItem | null>(null);
+
+  useEffect(() => {
+    const pinned = pinnedCallRef.current;
+    if (!pinned || selectedCallForDetails !== pinned.uuid) return;
+    if (!calls.some((c) => c.uuid === pinned.uuid)) {
+      setCalls((prev) =>
+        prev.some((c) => c.uuid === pinned.uuid) ? prev : [pinned, ...prev]
+      );
+    }
+  }, [calls, selectedCallForDetails]);
+
+  useEffect(() => {
+    const targetCallUuid = queryJumpTarget?.callUuid;
+    if (!targetCallUuid) return;
+
+    let cancelled = false;
+    const targetQueryId = queryJumpTarget.queryId;
+
+    const jump = async () => {
+      setSelectedCallForDetails(targetCallUuid);
+
+      const existing = callsRef.current.find((c) => c.uuid === targetCallUuid);
+      const existingQuery = targetQueryId
+        ? existing?.callDetails?.queries?.find((q) => String(q._id) === String(targetQueryId))
+        : undefined;
+      const needsRefresh =
+        !existing ||
+        (Boolean(targetQueryId) &&
+          (!existingQuery ||
+            (existingQuery.reviewStatus !== "approved" && existingQuery.reviewStatus !== "rejected")));
+
+      if (needsRefresh) {
+        try {
+          const fetched = await plivoApi.getCallHistory({
+            callUuid: targetCallUuid,
+            limit: 1,
+          });
+          if (!cancelled && fetched && fetched.length > 0) {
+            const freshCall = fetched[0];
+            pinnedCallRef.current = freshCall;
+            setCalls((prev) => {
+              const idx = prev.findIndex((c) => c.uuid === targetCallUuid);
+              if (idx === -1) return [freshCall, ...prev];
+              const next = [...prev];
+              next[idx] = freshCall;
+              return next;
+            });
+          }
+        } catch (err) {
+          console.error("Failed to fetch call for reviewed query in CallLog:", err);
+        }
+      }
+
+      if (!cancelled) {
+        setTimeout(() => {
+          const el = targetQueryId
+            ? document.getElementById(`call-query-${targetQueryId}`)
+            : null;
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 250);
+        onQueryJumpHandled?.();
+      }
+    };
+
+    jump();
+    return () => {
+      cancelled = true;
+    };
+  }, [queryJumpTarget?.nonce, queryJumpTarget?.callUuid, queryJumpTarget?.queryId]);
 
   // Filters
   const [showFilters, setShowFilters] = useState(Boolean(presetAgentFilter?.agentId));
@@ -803,7 +891,7 @@ export const CallLog = ({
                               {formatDuration(call.duration)}
                             </td>
                             <td className="px-4 py-3">
-                              <div className="flex gap-2">
+                              <div className="flex flex-wrap gap-2">
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -821,6 +909,34 @@ export const CallLog = ({
                                     ? "Hide"
                                     : "View"}
                                 </Button>
+                                {(isSupervisor || (call.callDetails?.supervisorComments?.length || 0) > 0) && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      setSelectedCallForDetails(call.uuid);
+                                      setTimeout(() => {
+                                        const el = document.getElementById(
+                                          `supervisor-comments-${call.uuid}`
+                                        );
+                                        el?.scrollIntoView({
+                                          behavior: "smooth",
+                                          block: "center",
+                                        });
+                                      }, 120);
+                                    }}
+                                    className="gap-1.5"
+                                    title={isSupervisor ? "Add or view supervisor comments" : "View supervisor comments"}
+                                  >
+                                    <MessageSquare className="h-3.5 w-3.5 text-indigo-500" />
+                                    <span>{isSupervisor ? "Comment" : "Comments"}</span>
+                                    {(call.callDetails?.supervisorComments?.length || 0) > 0 && (
+                                      <Badge className="ml-0.5 px-1.5 py-0 text-[10px] bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30">
+                                        {call.callDetails?.supervisorComments?.length}
+                                      </Badge>
+                                    )}
+                                  </Button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1038,6 +1154,7 @@ export const CallLog = ({
                                                 <AccordionItem
                                                   key={typeof qItem._id === "string" ? qItem._id : `query-${index}`}
                                                   value={`query-${index}`}
+                                                  id={qItem._id ? `call-query-${qItem._id}` : undefined}
                                                   className="border-b border-zinc-100 dark:border-zinc-800/80 last:border-b-0"
                                                 >
                                                   <AccordionTrigger className="text-left hover:no-underline py-3.5 w-full flex items-center justify-between group gap-2">
@@ -1049,6 +1166,30 @@ export const CallLog = ({
                                                         <div className="font-semibold text-[13.5px] text-foreground leading-normal">
                                                           {renderMarkdown(qItem.question)}
                                                         </div>
+                                                        {qItem.type === "AI-drafted" && (
+                                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                                            {qItem.reviewStatus === "approved" ? (
+                                                              <Badge className="h-5 px-2 text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-700 flex items-center gap-1">
+                                                                <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                                                <span>Approved by Moderator</span>
+                                                              </Badge>
+                                                            ) : qItem.reviewStatus === "rejected" ? (
+                                                              <Badge className="h-5 px-2 text-[10px] font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-700 flex items-center gap-1">
+                                                                <AlertCircle className="h-3 w-3 text-rose-600" />
+                                                                <span>Rejected by Moderator</span>
+                                                              </Badge>
+                                                            ) : qItem.reviewStatus === "pending_review" ? (
+                                                              <Badge className="h-5 px-2 text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700 flex items-center gap-1">
+                                                                <Clock className="h-3 w-3 animate-pulse text-amber-600" />
+                                                                <span>Under Review (2h SLA)</span>
+                                                              </Badge>
+                                                            ) : qItem.reviewStatus === "submission_failed" ? (
+                                                              <Badge className="h-5 px-2 text-[10px] font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-700 flex items-center gap-1">
+                                                                <span>Submission Failed</span>
+                                                              </Badge>
+                                                            ) : null}
+                                                          </div>
+                                                        )}
                                                         {/* All Metadata Badges visible directly under question */}
                                                         <div className="flex flex-wrap items-center gap-2 pt-1">
                                                           {qMeta.specialist && (
@@ -1218,6 +1359,28 @@ export const CallLog = ({
                                       </div>
                                     </div>
                                   )}
+
+                                  {/* Supervisor Comments Section */}
+                                  <SupervisorCommentsSection
+                                    callUuid={call.uuid}
+                                    comments={call.callDetails?.supervisorComments || []}
+                                    canComment={isSupervisor}
+                                    onCommentsUpdated={(updatedComments) => {
+                                      setCalls((prev) =>
+                                        prev.map((c) =>
+                                          c.uuid === call.uuid
+                                            ? {
+                                                ...c,
+                                                callDetails: {
+                                                  ...c.callDetails,
+                                                  supervisorComments: updatedComments,
+                                                },
+                                              }
+                                            : c
+                                        )
+                                      );
+                                    }}
+                                  />
                                 </div>
                               </td>
                             </tr>

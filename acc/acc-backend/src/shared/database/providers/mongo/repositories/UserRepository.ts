@@ -139,6 +139,24 @@ export class UserRepository implements IUserRepository {
     })) as IUser[];
   }
 
+  async findOnlineSupervisors(session?: ClientSession): Promise<IUser[]> {
+    await this.init();
+    const supervisors = await this.usersCollection
+      .find(
+        {
+          role: 'supervisor',
+          isCallAgentActive: true,
+        },
+        { session },
+      )
+      .toArray();
+
+    return supervisors.map((s) => ({
+      ...s,
+      _id: s._id.toString(),
+    })) as IUser[];
+  }
+
   async findCallAgentsAndSupervisors(session?: ClientSession): Promise<IUser[]> {
     await this.init();
     const users = await this.usersCollection

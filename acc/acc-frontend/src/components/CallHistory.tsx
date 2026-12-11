@@ -22,6 +22,7 @@ import {
   Clock,
   Check,
   Sparkles,
+  AlertCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { plivoApi } from "@/hooks/api/plivo/api";
@@ -30,6 +31,7 @@ import { format } from "date-fns";
 import { FarmerDetails } from "./FarmerDetails";
 import { AudioPlayer } from "./atoms/AudioPlayer";
 import { CallTimelineBox } from "./CallTimelineBox";
+import { SupervisorCommentsSection } from "./SupervisorCommentsSection";
 import { usePlivo } from "@/context/PlivoContext";
 import { anaraService } from "@/hooks/services/anaraService";
 
@@ -302,9 +304,30 @@ interface CallHistoryProps {
   agentId?: string;
   title?: string;
   headerControls?: React.ReactNode;
+  queryJumpTarget?: {
+    callUuid: string;
+    queryId?: string;
+    nonce: number;
+  } | null;
+  onQueryJumpHandled?: () => void;
+  commentJumpTarget?: {
+    callUuid: string;
+    commentId?: string;
+    nonce: number;
+  } | null;
+  onCommentJumpHandled?: () => void;
 }
 
-export const CallHistory = ({ onRedial, agentId, title, headerControls }: CallHistoryProps) => {
+export const CallHistory = ({
+  onRedial,
+  agentId,
+  title,
+  headerControls,
+  queryJumpTarget,
+  onQueryJumpHandled,
+  commentJumpTarget,
+  onCommentJumpHandled,
+}: CallHistoryProps) => {
   const { initiateRedial } = usePlivo();
   const [calls, setCalls] = useState<CallHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -318,24 +341,144 @@ export const CallHistory = ({ onRedial, agentId, title, headerControls }: CallHi
   const [selectedCallForDetails, setSelectedCallForDetails] = useState<
     string | null
   >(null);
+  const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(
+    null
+  );
+  const callsRef = useRef<CallHistoryItem[]>([]);
+  callsRef.current = calls;
+  const pinnedCallRef = useRef<CallHistoryItem | null>(null);
 
-  // Listen for view-call-query event from Review Notifications Bell
+  // Keep pinned call from notification jump if initial page fetch completes afterwards
   useEffect(() => {
-    const handleViewCallQuery = (e: any) => {
-      const { callUuid, queryId } = e.detail || {};
-      if (callUuid) {
-        setSelectedCallForDetails(callUuid);
-        setTimeout(() => {
-          const el = document.getElementById(`call-query-${queryId}`);
-          if (el) {
-            el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const pinned = pinnedCallRef.current;
+    if (!pinned || selectedCallForDetails !== pinned.uuid) return;
+    if (!calls.some((c) => c.uuid === pinned.uuid)) {
+      setCalls((prev) =>
+        prev.some((c) => c.uuid === pinned.uuid) ? prev : [pinned, ...prev]
+      );
+    }
+  }, [calls, selectedCallForDetails]);
+
+  // Jump to a reviewed query when opened from Review Notifications Bell or live SSE toast
+  useEffect(() => {
+    const targetCallUuid = queryJumpTarget?.callUuid;
+    if (!targetCallUuid) return;
+
+    let cancelled = false;
+    const targetQueryId = queryJumpTarget.queryId;
+
+    const jump = async () => {
+      setSelectedCallForDetails(targetCallUuid);
+
+      const existing = callsRef.current.find((c) => c.uuid === targetCallUuid);
+      const existingQuery = targetQueryId
+        ? existing?.callDetails?.queries?.find((q) => String(q._id) === String(targetQueryId))
+        : undefined;
+      const needsRefresh =
+        !existing ||
+        (Boolean(targetQueryId) &&
+          (!existingQuery ||
+            (existingQuery.reviewStatus !== "approved" && existingQuery.reviewStatus !== "rejected")));
+
+      if (needsRefresh) {
+        try {
+          const fetched = await plivoApi.getCallHistory({
+            callUuid: targetCallUuid,
+            limit: 1,
+          });
+          if (!cancelled && fetched && fetched.length > 0) {
+            const freshCall = fetched[0];
+            pinnedCallRef.current = freshCall;
+            setCalls((prev) => {
+              const idx = prev.findIndex((c) => c.uuid === targetCallUuid);
+              if (idx === -1) return [freshCall, ...prev];
+              const next = [...prev];
+              next[idx] = freshCall;
+              return next;
+            });
           }
-        }, 350);
+        } catch (err) {
+          console.error("Failed to fetch call for reviewed query:", err);
+        }
+      }
+
+      if (!cancelled) {
+        setTimeout(() => {
+          const el = targetQueryId
+            ? document.getElementById(`call-query-${targetQueryId}`)
+            : null;
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 250);
+        onQueryJumpHandled?.();
       }
     };
-    window.addEventListener("acc:view-call-query", handleViewCallQuery);
-    return () => window.removeEventListener("acc:view-call-query", handleViewCallQuery);
-  }, []);
+
+    jump();
+    return () => {
+      cancelled = true;
+    };
+  }, [queryJumpTarget?.nonce, queryJumpTarget?.callUuid, queryJumpTarget?.queryId]);
+
+  // Jump to and highlight a supervisor comment when opened from Notifications Bell or live toast
+  useEffect(() => {
+    const targetCallUuid = commentJumpTarget?.callUuid;
+    if (!targetCallUuid) return;
+
+    let cancelled = false;
+    const targetCommentId = commentJumpTarget.commentId || null;
+
+    const jump = async () => {
+      setSelectedCallForDetails(targetCallUuid);
+      setHighlightedCommentId(targetCommentId);
+
+      const existing = callsRef.current.find((c) => c.uuid === targetCallUuid);
+      const hasTargetComment =
+        !targetCommentId ||
+        Boolean(
+          existing?.callDetails?.supervisorComments?.some(
+            (c) => c.commentId === targetCommentId
+          )
+        );
+
+      if (!existing || !hasTargetComment) {
+        try {
+          const fetched = await plivoApi.getCallHistory({
+            callUuid: targetCallUuid,
+            limit: 1,
+          });
+          if (!cancelled && fetched && fetched.length > 0) {
+            const freshCall = fetched[0];
+            pinnedCallRef.current = freshCall;
+            setCalls((prev) => {
+              const idx = prev.findIndex((c) => c.uuid === targetCallUuid);
+              if (idx === -1) return [freshCall, ...prev];
+              const next = [...prev];
+              next[idx] = freshCall;
+              return next;
+            });
+          }
+        } catch (err) {
+          console.error("Failed to fetch call for supervisor comment:", err);
+        }
+      }
+
+      if (!cancelled) {
+        setTimeout(() => {
+          const el =
+            (targetCommentId &&
+              document.getElementById(`supervisor-comment-${targetCommentId}`)) ||
+            document.getElementById(`supervisor-comments-${targetCallUuid}`);
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 200);
+        onCommentJumpHandled?.();
+      }
+    };
+
+    jump();
+    return () => {
+      cancelled = true;
+    };
+  }, [commentJumpTarget?.nonce, commentJumpTarget?.callUuid, commentJumpTarget?.commentId]);
 
   // Message
   const [messageRow, setMessageRow] = useState<string | null>(null);
@@ -1034,9 +1177,12 @@ export const CallHistory = ({ onRedial, agentId, title, headerControls }: CallHi
                                   size="sm"
                                   variant="outline"
                                   onClick={() => {
-                                    setSelectedCallForDetails(
-                                      selectedCallForDetails === call.uuid ? null : call.uuid
-                                    );
+                                    if (selectedCallForDetails === call.uuid) {
+                                      pinnedCallRef.current = null;
+                                      setSelectedCallForDetails(null);
+                                    } else {
+                                      setSelectedCallForDetails(call.uuid);
+                                    }
                                   }}
                                   className="gap-1.5 h-8 px-3 text-xs"
                                 >
@@ -1045,6 +1191,31 @@ export const CallHistory = ({ onRedial, agentId, title, headerControls }: CallHi
                                     ? "Hide"
                                     : "View"}
                                 </Button>
+                                {(call.callDetails?.supervisorComments?.length || 0) > 0 && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      setSelectedCallForDetails(call.uuid);
+                                      setTimeout(() => {
+                                        const el = document.getElementById(
+                                          `supervisor-comments-${call.uuid}`
+                                        );
+                                        el?.scrollIntoView({
+                                          behavior: "smooth",
+                                          block: "center",
+                                        });
+                                      }, 120);
+                                    }}
+                                    className="gap-1.5 h-8 px-2.5 text-xs"
+                                    title="View supervisor comments"
+                                  >
+                                    <MessageSquare className="h-3.5 w-3.5 text-indigo-500" />
+                                    <Badge className="px-1.5 py-0 text-[10px] bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30">
+                                      {call.callDetails?.supervisorComments?.length}
+                                    </Badge>
+                                  </Button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1282,6 +1453,11 @@ export const CallHistory = ({ onRedial, agentId, title, headerControls }: CallHi
                                                                 <CheckCircle2 className="h-3 w-3 text-emerald-600" />
                                                                 <span>Approved by Moderator</span>
                                                               </Badge>
+                                                            ) : qItem.reviewStatus === "rejected" ? (
+                                                              <Badge className="h-5 px-2 text-[10px] font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-700 flex items-center gap-1">
+                                                                <AlertCircle className="h-3 w-3 text-rose-600" />
+                                                                <span>Rejected by Moderator</span>
+                                                              </Badge>
                                                             ) : qItem.reviewStatus === "pending_review" ? (
                                                               <Badge className="h-5 px-2 text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700 flex items-center gap-1">
                                                                 <Clock className="h-3 w-3 animate-pulse text-amber-600" />
@@ -1516,6 +1692,14 @@ export const CallHistory = ({ onRedial, agentId, title, headerControls }: CallHi
                                       </div>
                                     </div>
                                   )}
+
+                                  {/* Read-only Supervisor Comments */}
+                                  <SupervisorCommentsSection
+                                    callUuid={call.uuid}
+                                    comments={call.callDetails?.supervisorComments || []}
+                                    canComment={false}
+                                    highlightedCommentId={highlightedCommentId}
+                                  />
                                 </div>
                               </td>
                             </tr>

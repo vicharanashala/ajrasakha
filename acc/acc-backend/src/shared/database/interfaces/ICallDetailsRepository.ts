@@ -58,6 +58,7 @@ export interface CallQuery {
   reviewedSources?: any[];
   reviewedBy?: string;
   reviewedAt?: Date;
+  reviewNotifiedUserIds?: string[];
 
   // Follow-up tracking
   farmerFollowUpStatus?: FarmerFollowUpStatus;
@@ -172,6 +173,32 @@ export interface PendingCallAction {
   initiatedAt: Date;
 }
 
+export interface CallSupervisorComment {
+  commentId: string;
+  comment: string;
+  authorUserId: string;
+  authorName: string;
+  authorEmail?: string;
+  authorRole?: string;
+  notifiedUserIds: string[];
+  readByUserIds: string[];
+  createdAt: Date;
+}
+
+export interface SupervisorCommentNotificationItem {
+  callUuid: string;
+  commentId: string;
+  comment: string;
+  authorUserId: string;
+  authorName: string;
+  authorEmail?: string;
+  direction?: string;
+  from?: string;
+  to?: string;
+  createdAt: Date;
+  isRead: boolean;
+}
+
 export interface CallDetails {
   _id?: string | ObjectId;
   callUuid: string;
@@ -196,6 +223,7 @@ export interface CallDetails {
   escalatedTo?: string;
   pendingAction?: PendingCallAction | null;
   conversations?: CallTranscriptMessage[];
+  supervisorComments?: CallSupervisorComment[];
   recording?: CallRecording;
   recordings?: CallRecording[];
   QA_pairs?: QAPairs;
@@ -262,9 +290,25 @@ export interface ICallDetailsRepository {
       agentId?: string;
       escalatedOnly?: boolean;
       divertedOnly?: boolean;
+      callUuid?: string;
     },
     session?: ClientSession
   ): Promise<CallDetails[]>;
+  addSupervisorComment(
+    callUuid: string,
+    commentEntry: CallSupervisorComment,
+    session?: ClientSession
+  ): Promise<CallSupervisorComment[]>;
+  getSupervisorCommentNotifications(
+    userId: string,
+    limit?: number,
+    session?: ClientSession
+  ): Promise<{ notifications: SupervisorCommentNotificationItem[]; unreadCount: number }>;
+  markSupervisorCommentRead(
+    userId: string,
+    params: { callUuid?: string; commentId?: string; markAll?: boolean },
+    session?: ClientSession
+  ): Promise<void>;
   addQueryToCall(callUuid: string, queryData: Partial<CallQuery>, session?: ClientSession): Promise<string>;
   getQueriesByCallUuid(callUuid: string, session?: ClientSession): Promise<CallQuery[]>;
   getQueriesByIds(queryIds?: (string | ObjectId)[], fallbackCallUuid?: string, session?: ClientSession): Promise<CallQuery[]>;
@@ -329,6 +373,10 @@ export interface ICallDetailsRepository {
     },
     session?: ClientSession
   ): Promise<{ queries: any[]; total: number }>;
+  getQueryByReviewQuestionId(
+    reviewQuestionId: string,
+    session?: ClientSession
+  ): Promise<CallQuery | null>;
   updateQueryByReviewQuestionId(
     reviewQuestionId: string,
     updateData: Partial<CallQuery>,
@@ -343,6 +391,7 @@ export interface ICallDetailsRepository {
     filter?: {
       reviewStatus?: ReviewStatus | ReviewStatus[];
       farmerFollowUpStatus?: FarmerFollowUpStatus | FarmerFollowUpStatus[];
+      forUserId?: string;
       limit?: number;
       offset?: number;
     },

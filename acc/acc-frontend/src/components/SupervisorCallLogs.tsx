@@ -11,6 +11,19 @@ interface SupervisorCallLogsProps {
   onRedial?: (phoneNumber: string) => void;
   presetAgentFilter?: CallLogPresetAgentFilter | null;
   onPresetApplied?: () => void;
+  queryJumpTarget?: {
+    callUuid: string;
+    queryId?: string;
+    submittedByAgentId?: string;
+    nonce: number;
+  } | null;
+  onQueryJumpHandled?: () => void;
+  commentJumpTarget?: {
+    callUuid: string;
+    commentId?: string;
+    nonce: number;
+  } | null;
+  onCommentJumpHandled?: () => void;
 }
 
 /**
@@ -23,9 +36,20 @@ export const SupervisorCallLogs = ({
   onRedial,
   presetAgentFilter,
   onPresetApplied,
+  queryJumpTarget,
+  onQueryJumpHandled,
+  commentJumpTarget,
+  onCommentJumpHandled,
 }: SupervisorCallLogsProps) => {
+  const isForeignQueryJump =
+    Boolean(queryJumpTarget?.callUuid) &&
+    Boolean(queryJumpTarget?.submittedByAgentId) &&
+    queryJumpTarget?.submittedByAgentId !== supervisorUserId;
+
   const [scope, setScope] = useState<SupervisorLogScope>(
-    presetAgentFilter?.agentId ? "team" : "my"
+    (presetAgentFilter?.agentId && !commentJumpTarget?.callUuid) || isForeignQueryJump
+      ? "team"
+      : "my"
   );
 
   useEffect(() => {
@@ -33,6 +57,24 @@ export const SupervisorCallLogs = ({
       setScope("team");
     }
   }, [presetAgentFilter?.nonce, presetAgentFilter?.agentId]);
+
+  useEffect(() => {
+    if (!queryJumpTarget?.callUuid) return;
+    if (
+      queryJumpTarget.submittedByAgentId &&
+      queryJumpTarget.submittedByAgentId !== supervisorUserId
+    ) {
+      setScope("team");
+    } else {
+      setScope("my");
+    }
+  }, [queryJumpTarget?.nonce, queryJumpTarget?.callUuid, queryJumpTarget?.submittedByAgentId, supervisorUserId]);
+
+  useEffect(() => {
+    if (commentJumpTarget?.callUuid) {
+      setScope("my");
+    }
+  }, [commentJumpTarget?.nonce, commentJumpTarget?.callUuid]);
 
   const scopeToggle = (
     <div
@@ -80,6 +122,8 @@ export const SupervisorCallLogs = ({
         headerControls={scopeToggle}
         presetAgentFilter={presetAgentFilter}
         onPresetApplied={onPresetApplied}
+        queryJumpTarget={isForeignQueryJump ? queryJumpTarget : null}
+        onQueryJumpHandled={onQueryJumpHandled}
       />
     );
   }
@@ -90,6 +134,10 @@ export const SupervisorCallLogs = ({
       title="My Call History"
       onRedial={onRedial}
       headerControls={scopeToggle}
+      queryJumpTarget={!isForeignQueryJump ? queryJumpTarget : null}
+      onQueryJumpHandled={onQueryJumpHandled}
+      commentJumpTarget={commentJumpTarget}
+      onCommentJumpHandled={onCommentJumpHandled}
     />
   );
 };

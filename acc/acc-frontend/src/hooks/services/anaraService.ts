@@ -57,6 +57,7 @@ export interface AiDraftFollowUpItem {
   farmerFollowUpStatus?: 'pending' | 'called' | 'resolved';
   farmerFollowUpAt?: string;
   farmerFollowUpNotes?: string;
+  reviewNotifiedUserIds?: string[];
   createdAt?: string;
   from?: string;
   metadata?: {
@@ -66,6 +67,7 @@ export interface AiDraftFollowUpItem {
     extracted_block?: string;
     extracted_village?: string;
     extracted_season?: string;
+    submittedByAgentId?: string;
     [key: string]: any;
   };
 }

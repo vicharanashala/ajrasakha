@@ -143,7 +143,34 @@ export interface CallHistoryItem {
     recordings?: CallRecordingItem[];
     queries?: CallQuery[];
     QA_pairs?: QAPairs;
+    supervisorComments?: CallSupervisorComment[];
   };
+}
+
+export interface CallSupervisorComment {
+  commentId: string;
+  comment: string;
+  authorUserId: string;
+  authorName: string;
+  authorEmail?: string;
+  authorRole?: string;
+  notifiedUserIds: string[];
+  readByUserIds?: string[];
+  createdAt: string;
+}
+
+export interface SupervisorCommentNotification {
+  callUuid: string;
+  commentId: string;
+  comment: string;
+  authorUserId: string;
+  authorName: string;
+  authorEmail?: string;
+  direction?: string;
+  from?: string;
+  to?: string;
+  createdAt: string;
+  isRead: boolean;
 }
 
 
@@ -556,6 +583,7 @@ export class PlivoService {
     status?: string;
     direction?: string;
     agentId?: string;
+    callUuid?: string;
     escalatedOnly?: boolean;
     divertedOnly?: boolean;
   }): Promise<CallHistoryItem[]> {
@@ -568,6 +596,7 @@ export class PlivoService {
     if (params.status) queryParams.append('status', params.status);
     if (params.direction) queryParams.append('direction', params.direction);
     if (params.agentId) queryParams.append('agentId', params.agentId);
+    if (params.callUuid) queryParams.append('callUuid', params.callUuid);
     if (params.escalatedOnly) queryParams.append('escalatedOnly', 'true');
     if (params.divertedOnly) queryParams.append('divertedOnly', 'true');
 
@@ -1049,6 +1078,59 @@ export class PlivoService {
     );
     if (!res) throw new Error('Failed to load agent analytics');
     return res;
+  }
+
+  async addSupervisorComment(
+    callUuid: string,
+    comment: string
+  ): Promise<{
+    success: boolean;
+    callUuid: string;
+    comment: CallSupervisorComment;
+    supervisorComments: CallSupervisorComment[];
+  }> {
+    const res = await apiFetch<{
+      success: boolean;
+      callUuid: string;
+      comment: CallSupervisorComment;
+      supervisorComments: CallSupervisorComment[];
+    }>(`${this._baseUrl}/calls/${encodeURIComponent(callUuid)}/comments`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ comment }),
+    });
+    if (!res) throw new Error('Failed to save supervisor comment');
+    return res;
+  }
+
+  async getSupervisorCommentNotifications(
+    limit: number = 50
+  ): Promise<{ notifications: SupervisorCommentNotification[]; unreadCount: number }> {
+    const res = await apiFetch<{
+      notifications: SupervisorCommentNotification[];
+      unreadCount: number;
+    }>(`${this._baseUrl}/comments/notifications?limit=${encodeURIComponent(String(limit))}`);
+    return res || { notifications: [], unreadCount: 0 };
+  }
+
+  async markSupervisorCommentNotificationsRead(payload: {
+    callUuid?: string;
+    commentId?: string;
+    markAll?: boolean;
+  }): Promise<{ success: boolean }> {
+    const res = await apiFetch<{ success: boolean }>(
+      `${this._baseUrl}/comments/notifications/read`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+    return res || { success: true };
   }
 }
 

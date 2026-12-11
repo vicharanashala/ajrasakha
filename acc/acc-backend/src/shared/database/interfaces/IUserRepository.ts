@@ -8,6 +8,7 @@ export interface IUserRepository {
   edit(userId: string, userData: Partial<IUser>, session?: ClientSession): Promise<IUser>;
   findCallAgents(session?: ClientSession): Promise<IUser[]>;
   findSupervisors(session?: ClientSession): Promise<IUser[]>;
+  findOnlineSupervisors(session?: ClientSession): Promise<IUser[]>;
   findCallAgentsAndSupervisors(session?: ClientSession): Promise<IUser[]>;
   findActiveCallAgents(session?: ClientSession): Promise<IUser[]>;
   findActiveVoiceUsers(session?: ClientSession): Promise<IUser[]>;

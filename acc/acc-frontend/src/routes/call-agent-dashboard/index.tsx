@@ -61,6 +61,17 @@ function DashboardComponent() {
   const { isNetworkWeak, triggerUndeliveredAlert } = usePlivo();
   const [activeTab, setActiveTab] = useState("call_dashboard");
   const [callLogPreset, setCallLogPreset] = useState<CallLogPresetAgentFilter | null>(null);
+  const [queryJumpTarget, setQueryJumpTarget] = useState<{
+    callUuid: string;
+    queryId?: string;
+    submittedByAgentId?: string;
+    nonce: number;
+  } | null>(null);
+  const [commentJumpTarget, setCommentJumpTarget] = useState<{
+    callUuid: string;
+    commentId?: string;
+    nonce: number;
+  } | null>(null);
   const [isTogglingStatus, setIsTogglingStatus] = useState(false);
   const [networkLatency, setNetworkLatency] = useState<NetworkQualityResult | null>(null);
 
@@ -70,13 +81,36 @@ function DashboardComponent() {
     }
   }, [authUser, navigate]);
 
-  // Listen for View Details event from Review Notifications Bell
+  // Listen for View Details / Supervisor Comment events from Review Notifications Bell or live toast
   useEffect(() => {
-    const handleViewCallQuery = () => {
+    const handleViewCallQuery = (e: any) => {
+      const { callUuid, queryId, submittedByAgentId } = e.detail || {};
+      if (callUuid) {
+        setQueryJumpTarget({
+          callUuid,
+          queryId,
+          submittedByAgentId,
+          nonce: Date.now(),
+        });
+      }
+      setActiveTab("call_history");
+    };
+    const handleViewCallComment = (e: any) => {
+      const { callUuid, commentId } = e.detail || {};
+      if (!callUuid) return;
+      setCommentJumpTarget({
+        callUuid,
+        commentId,
+        nonce: Date.now(),
+      });
       setActiveTab("call_history");
     };
     window.addEventListener("acc:view-call-query", handleViewCallQuery);
-    return () => window.removeEventListener("acc:view-call-query", handleViewCallQuery);
+    window.addEventListener("acc:view-call-comment", handleViewCallComment);
+    return () => {
+      window.removeEventListener("acc:view-call-query", handleViewCallQuery);
+      window.removeEventListener("acc:view-call-comment", handleViewCallComment);
+    };
   }, []);
 
   // Heartbeat for Call Agents & Supervisors
@@ -299,7 +333,7 @@ function DashboardComponent() {
                 </span>
               )}
 
-              <ReviewNotificationsBell />
+              {isVoiceHandler && <ReviewNotificationsBell />}
 
               <ThemeToggleCompact />
 
@@ -337,10 +371,18 @@ function DashboardComponent() {
                         onRedial={() => setActiveTab("call_interface")}
                         presetAgentFilter={callLogPreset}
                         onPresetApplied={() => setCallLogPreset(null)}
+                        queryJumpTarget={queryJumpTarget}
+                        onQueryJumpHandled={() => setQueryJumpTarget(null)}
+                        commentJumpTarget={commentJumpTarget}
+                        onCommentJumpHandled={() => setCommentJumpTarget(null)}
                       />
                     ) : (
                       <CallHistory
                         onRedial={() => setActiveTab("call_interface")}
+                        queryJumpTarget={queryJumpTarget}
+                        onQueryJumpHandled={() => setQueryJumpTarget(null)}
+                        commentJumpTarget={commentJumpTarget}
+                        onCommentJumpHandled={() => setCommentJumpTarget(null)}
                       />
                     )}
                   </div>

@@ -75,7 +75,18 @@ export interface IAnaraService {
   submitForReview(dto: SubmitForReviewDto, agentUserId?: string): Promise<SubmitForReviewResponse>;
   retryReviewSubmission(queryId: string): Promise<SubmitForReviewResponse>;
   handleReviewWebhook(payload: ReviewWebhookPayload, webhookSecretHeader?: string): Promise<{ success: boolean; message: string }>;
-  getFollowUps(status?: string, followUpStatus?: string, limit?: number, offset?: number): Promise<{ queries: CallQuery[]; total: number }>;
-  updateFollowUpStatus(queryId: string, status: FarmerFollowUpStatus, notes?: string): Promise<CallQuery | null>;
+  getFollowUps(
+    status?: string,
+    followUpStatus?: string,
+    limit?: number,
+    offset?: number,
+    forUserId?: string,
+  ): Promise<{ queries: CallQuery[]; total: number }>;
+  updateFollowUpStatus(
+    queryId: string,
+    status: FarmerFollowUpStatus,
+    notes?: string,
+    actorUserId?: string,
+  ): Promise<CallQuery | null>;
 }
 

@@ -3,6 +3,7 @@ import {
   Post,
   Get,
   Put,
+  Patch,
   Delete,
   HttpCode,
   Body,
@@ -13,6 +14,7 @@ import {
   Authorized,
   BadRequestError,
   ForbiddenError,
+  NotFoundError,
   InternalServerError,
   JsonController,
   CurrentUser,
@@ -20,13 +22,14 @@ import {
 } from 'routing-controllers';
 import { OpenAPI } from 'routing-controllers-openapi';
 import { Request, Response, urlencoded } from 'express';
+import { randomUUID } from 'crypto';
 import { appConfig } from '#root/config/app.js';
 import { inject, injectable } from 'inversify';
 import plivo from 'plivo';
 import { ObjectId } from 'mongodb';
 import { PLIVO_TYPES } from '../types.js';
 import { GLOBAL_TYPES } from '#root/types.js';
-import type { ICallDetailsRepository, CallDetails, CallTimelineEvent, AgentAnalytics, ACCAnalytics, CallRecording } from '#shared/database/interfaces/ICallDetailsRepository.js';
+import type { ICallDetailsRepository, CallDetails, CallTimelineEvent, CallSupervisorComment, AgentAnalytics, ACCAnalytics, CallRecording } from '#shared/database/interfaces/ICallDetailsRepository.js';
 import type { ICallFarmerRepository } from '#shared/database/interfaces/IFarmerRepository.js';
 import type { IPlivoCredentialsRepository } from '#shared/database/interfaces/IPlivoCredentialsRepository.js';
 import type { IUser } from '#shared/interfaces/models.js';
@@ -40,6 +43,7 @@ import { logger, maskPhone } from '#root/utils/logger.js';
 import { sendEmailNotification, getCronNotificationEmails } from '#root/utils/mailer.js';
 import { buildCronTestEmailTemplate } from '#root/utils/cronEmailTemplates.js';
 import { broadcastToSupervisors, registerSupervisorSse } from '#root/utils/supervisorEvents.js';
+import { registerAgentSse, sendSseAlertToAgent } from '#root/utils/agentEvents.js';
 import { isVoiceHandlerRole } from '#shared/interfaces/models.js';
 
 function stripMarkdown(text: string): string {
@@ -55,26 +59,7 @@ function stripMarkdown(text: string): string {
     .trim();
 }
 
-// Thread-safe map of active agent SSE streams: Map<agentUserId, Set<Response>>
-const agentSseConnections = new Map<string, Set<Response>>();
-
-export const sendSseAlertToAgent = (agentUserId: string, payload: any): number => {
-  if (!agentUserId) return 0;
-  const clientSet = agentSseConnections.get(agentUserId);
-  if (!clientSet || clientSet.size === 0) return 0;
-
-  let deliveredCount = 0;
-  const dataString = `data: ${JSON.stringify(payload)}\n\n`;
-  clientSet.forEach((res) => {
-    try {
-      res.write(dataString);
-      deliveredCount++;
-    } catch (err) {
-      console.warn(`[SSE] Failed to write alert to agent ${agentUserId}:`, err);
-    }
-  });
-  return deliveredCount;
-};
+export { sendSseAlertToAgent };
 
 @OpenAPI({
   tags: ['plivo'],
@@ -1925,11 +1910,7 @@ export class PlivoController {
     res.flushHeaders();
 
     // Register active stream
-    if (!agentSseConnections.has(userId)) {
-      agentSseConnections.set(userId, new Set());
-    }
-    agentSseConnections.get(userId)!.add(res);
-    // console.log(`📡 [SSE] Agent ${userId} connected to alerts stream (active connections: ${agentSseConnections.get(userId)!.size})`);
+    const unregisterSse = registerAgentSse(userId, res);
 
     // Send initial handshake
     res.write(`data: ${JSON.stringify({ type: 'connected', timestamp: new Date().toISOString() })}\n\n`);
@@ -1946,14 +1927,7 @@ export class PlivoController {
     // Cleanup when connection closes
     req.on('close', () => {
       clearInterval(pingInterval);
-      const set = agentSseConnections.get(userId);
-      if (set) {
-        set.delete(res);
-        if (set.size === 0) {
-          agentSseConnections.delete(userId);
-        }
-      }
-      // console.log(` [SSE] Agent ${userId} disconnected from alerts stream`);
+      unregisterSse();
     });
 
     return res;
@@ -3453,7 +3427,8 @@ export class PlivoController {
     @QueryParam('direction') direction?: string,
     @QueryParam('agentId') agentId?: string,
     @QueryParam('escalatedOnly') escalatedOnly?: boolean,
-    @QueryParam('divertedOnly') divertedOnly?: boolean
+    @QueryParam('divertedOnly') divertedOnly?: boolean,
+    @QueryParam('callUuid') callUuid?: string
   ): Promise<Array<{
     uuid: string;
     from: string;
@@ -3479,6 +3454,7 @@ export class PlivoController {
         agentId,
         escalatedOnly,
         divertedOnly,
+        callUuid,
       });
 
       const myPlivoNumber = appConfig.plivo.plivo_number || '+918031150392';
@@ -3535,6 +3511,7 @@ export class PlivoController {
             currentAgent: call.currentAgent,
             participants: call.participants || [],
             timelineEvents: call.timelineEvents || [],
+            supervisorComments: call.supervisorComments || [],
             wasEscalated: Boolean(call.wasEscalated),
             wasDiverted: Boolean(call.wasDiverted),
             supervisorJoined: Boolean(call.supervisorJoined),
@@ -3548,6 +3525,106 @@ export class PlivoController {
       console.error('❌ Error fetching call history:', error);
       throw new InternalServerError('Failed to fetch call history');
     }
+  }
+
+  @Post('/calls/:callUuid/comments')
+  @Authorized(['supervisor'])
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Add a supervisor comment to a call and notify other participants' })
+  async addCallComment(
+    @Param('callUuid') callUuid: string,
+    @Body() body: { comment?: string },
+    @CurrentUser() currentUser: IUser
+  ) {
+    const commentText = String(body?.comment || '').trim();
+    if (!commentText) {
+      throw new BadRequestError('Comment cannot be empty');
+    }
+    if (commentText.length > 2000) {
+      throw new BadRequestError('Comment cannot exceed 2000 characters');
+    }
+
+    const callDoc = await this.callDetailsRepository.getByCallUuid(callUuid);
+    if (!callDoc) {
+      throw new NotFoundError(`Call ${callUuid} not found`);
+    }
+
+    const authorUserId = currentUser?._id?.toString();
+    if (!authorUserId) {
+      throw new ForbiddenError('Authenticated supervisor user is required');
+    }
+
+    const authorName = this.formatUserName(currentUser);
+    // Notify every participant on the call (agents & any other joined supervisors) excluding the commenting supervisor
+    const notifiedUserIds = this.collectParticipantUserIds(callDoc).filter(
+      (uid) => uid && uid !== authorUserId && uid !== 'unknown' && uid !== 'agent'
+    );
+
+    const now = new Date();
+    const commentEntry: CallSupervisorComment = {
+      commentId: randomUUID(),
+      comment: commentText,
+      authorUserId,
+      authorName,
+      authorEmail: currentUser.email,
+      authorRole: currentUser.role,
+      notifiedUserIds,
+      readByUserIds: [],
+      createdAt: now,
+    };
+
+    const supervisorComments = await this.callDetailsRepository.addSupervisorComment(callUuid, commentEntry);
+
+    const preview = commentText.length > 140 ? `${commentText.slice(0, 140)}...` : commentText;
+    for (const recipientId of notifiedUserIds) {
+      sendSseAlertToAgent(recipientId, {
+        type: 'supervisor_comment_added',
+        callUuid,
+        commentId: commentEntry.commentId,
+        authorUserId,
+        authorName,
+        commentPreview: preview,
+        createdAt: now.toISOString(),
+      });
+    }
+
+    return {
+      success: true,
+      callUuid,
+      comment: commentEntry,
+      supervisorComments,
+    };
+  }
+
+  @Get('/comments/notifications')
+  @Authorized()
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Get supervisor comment notifications for the authenticated user' })
+  async getSupervisorCommentNotifications(
+    @QueryParam('limit') limit: number = 50,
+    @CurrentUser() currentUser: IUser
+  ) {
+    const userId = currentUser?._id?.toString();
+    if (!userId) {
+      return { notifications: [], unreadCount: 0 };
+    }
+    return await this.callDetailsRepository.getSupervisorCommentNotifications(userId, Number(limit) || 50);
+  }
+
+  @Patch('/comments/notifications/read')
+  @Authorized()
+  @HttpCode(200)
+  @OpenAPI({ summary: 'Mark supervisor comment notifications as read for the authenticated user' })
+  async markSupervisorCommentNotificationsRead(
+    @Body() body: { callUuid?: string; commentId?: string; markAll?: boolean },
+    @CurrentUser() currentUser: IUser
+  ) {
+    const userId = currentUser?._id?.toString();
+    if (!userId) {
+      return { success: true };
+    }
+    await this.callDetailsRepository.markSupervisorCommentRead(userId, body || {});
+    return { success: true };
   }
 
   @Post('/send-message')

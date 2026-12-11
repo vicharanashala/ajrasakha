@@ -536,6 +536,8 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const agentId = currentUser?.agent;
   const isAgentActive = currentUser?.isCallAgentActive;
   const userRole = currentUser?.role;
+  const isAgentActiveRef = useRef<boolean>(false);
+  isAgentActiveRef.current = Boolean(isAgentActive);
 
   // Initialize and maintain Plivo Browser SDK Session
   useEffect(() => {
@@ -839,9 +841,9 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     initializeClient();
   }, [agentId, isAgentActive, userRole, isUserLoading, handleMarkAgentAsAvailable, connectWebSocket, disconnectWebSocket, refetchCurrentUser]);
 
-  // Real-time out-of-band undelivered call alerts via Server-Sent Events (SSE)
+  // Real-time Server-Sent Events (SSE) for call alerts, supervisor comments, and reviewed questions
   useEffect(() => {
-    if (!SHOW_UNDELIVERED_CALL_ALERTS || (userRole !== "call_agent" && userRole !== "supervisor") || !isAgentActive) return;
+    if (userRole !== "call_agent" && userRole !== "supervisor") return;
 
     let eventSource: EventSource | null = null;
     let isDisposed = false;
@@ -877,7 +879,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               // If the softphone is ALREADY disconnected (e.g. 2G/3G throttled or socket closed), alert IMMEDIATELY!
               if (!isPlivoConnectedRef.current) {
                 console.warn(`🚨 [PlivoContext] Softphone is disconnected while call ${incomingId} is incoming.`);
-                if (SHOW_UNDELIVERED_CALL_ALERTS) {
+                if (SHOW_UNDELIVERED_CALL_ALERTS && isAgentActiveRef.current) {
                   triggerUndeliveredAlertRef.current({
                     callUuid: incomingId,
                     number: callerNumber,
@@ -896,7 +898,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               if (incomingWatchdogRef.current) {
                 clearTimeout(incomingWatchdogRef.current);
               }
-              if (SHOW_UNDELIVERED_CALL_ALERTS) {
+              if (SHOW_UNDELIVERED_CALL_ALERTS && isAgentActiveRef.current) {
                 incomingWatchdogRef.current = setTimeout(() => {
                   if (activeCallUuidRef.current !== incomingId && callStatusRef.current !== "incoming" && callStatusRef.current !== "connected") {
                     console.warn(`🚨 [PlivoContext] Call ${incomingId} did not reach softphone within 20s. Triggering undelivered alert.`);
@@ -922,7 +924,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               const incomingId = data.callUuid || data.callId || "";
               const callerNumber = data.callerNumber || "Unknown Caller";
 
-              if (SHOW_UNDELIVERED_CALL_ALERTS) {
+              if (SHOW_UNDELIVERED_CALL_ALERTS && isAgentActiveRef.current) {
                 triggerUndeliveredAlertRef.current({
                   callUuid: incomingId,
                   number: callerNumber,
@@ -933,6 +935,74 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   { duration: 5000 }
                 );
               }
+            } else if (data.type === "question_reviewed") {
+              console.log("📝 [PlivoContext] SSE question_reviewed:", data);
+              const isApproved = data.reviewStatus === "approved";
+              const reviewerLabel = data.reviewedBy || "Moderator";
+              const questionSnippet = data.question
+                ? data.question.length > 80
+                  ? `${data.question.slice(0, 80)}...`
+                  : data.question
+                : "Submitted question";
+              const action = data.callUuid
+                ? {
+                    label: "View",
+                    onClick: () => {
+                      window.dispatchEvent(
+                        new CustomEvent("acc:view-call-query", {
+                          detail: {
+                            callUuid: data.callUuid,
+                            queryId: data.queryId,
+                            submittedByAgentId: data.submittedByAgentId,
+                          },
+                        })
+                      );
+                    },
+                  }
+                : undefined;
+
+              if (isApproved) {
+                toast.success(`Question approved by ${reviewerLabel}`, {
+                  description: questionSnippet,
+                  duration: 7000,
+                  action,
+                });
+              } else {
+                toast.warning(`Question rejected by ${reviewerLabel}`, {
+                  description: questionSnippet,
+                  duration: 7000,
+                  action,
+                });
+              }
+
+              window.dispatchEvent(
+                new CustomEvent("acc:question-reviewed", { detail: data })
+              );
+            } else if (data.type === "supervisor_comment_added") {
+              console.log("💬 [PlivoContext] SSE supervisor_comment_added:", data);
+              const authorName = data.authorName || "Supervisor";
+              const preview = data.commentPreview ? `: "${data.commentPreview}"` : "";
+              toast.info(`New supervisor comment from ${authorName}${preview}`, {
+                duration: 6000,
+                action: data.callUuid
+                  ? {
+                      label: "View",
+                      onClick: () => {
+                        window.dispatchEvent(
+                          new CustomEvent("acc:view-call-comment", {
+                            detail: {
+                              callUuid: data.callUuid,
+                              commentId: data.commentId,
+                            },
+                          })
+                        );
+                      },
+                    }
+                  : undefined,
+              });
+              window.dispatchEvent(
+                new CustomEvent("acc:supervisor-comment-received", { detail: data })
+              );
             }
           } catch (parseErr) {
             // Ignore keepalive comments or non-JSON pings
@@ -967,7 +1037,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         console.log("🔌 [PlivoContext] SSE agent alert stream disconnected");
       }
     };
-  }, [userRole, isAgentActive]);
+  }, [userRole]);
 
   const joinCallAsSupervisor = useCallback(
     async (targetCallUuid: string, farmerNumber?: string): Promise<boolean> => {

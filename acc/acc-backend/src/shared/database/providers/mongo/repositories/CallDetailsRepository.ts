@@ -130,6 +130,18 @@ export class CallDetailsRepository implements ICallDetailsRepository {
       this.callDetailsCollection
         .createIndex({ createdAt: -1 })
         .catch(() => {});
+      this.callDetailsCollection
+        .createIndex({ 'supervisorComments.notifiedUserIds': 1, 'supervisorComments.createdAt': -1 })
+        .catch(() => {});
+      this.callQueriesCollection
+        .createIndex({ reviewQuestionId: 1 })
+        .catch(() => {});
+      this.callQueriesCollection
+        .createIndex({ type: 1, reviewNotifiedUserIds: 1, createdAt: -1 })
+        .catch(() => {});
+      this.callQueriesCollection
+        .createIndex({ type: 1, 'metadata.submittedByAgentId': 1, createdAt: -1 })
+        .catch(() => {});
     }
   }
 
@@ -269,6 +281,7 @@ export class CallDetailsRepository implements ICallDetailsRepository {
         reviewedSources: queryData.reviewedSources,
         reviewedBy: queryData.reviewedBy,
         reviewedAt: queryData.reviewedAt,
+        ...(queryData.reviewNotifiedUserIds ? { reviewNotifiedUserIds: queryData.reviewNotifiedUserIds } : {}),
         farmerFollowUpStatus: queryData.farmerFollowUpStatus || (queryData.type === 'AI-drafted' ? 'pending' : undefined),
         farmerFollowUpAt: queryData.farmerFollowUpAt,
         farmerFollowUpNotes: queryData.farmerFollowUpNotes,
@@ -463,13 +476,14 @@ export class CallDetailsRepository implements ICallDetailsRepository {
       agentId?: string;
       escalatedOnly?: boolean;
       divertedOnly?: boolean;
+      callUuid?: string;
     },
     session?: ClientSession
   ): Promise<CallDetails[]> {
     try {
       await this.init();
       const filter: any = {
-        callUuid: { $not: /^testing_/ },
+        callUuid: params.callUuid ? params.callUuid : { $not: /^testing_/ },
         $or: [
           { from: { $exists: true, $nin: [null, '', 'unknown', 'undefined', 'Unknown'] } },
           { to: { $exists: true, $nin: [null, '', 'unknown', 'undefined', 'Unknown'] } }
@@ -1737,6 +1751,20 @@ export class CallDetailsRepository implements ICallDetailsRepository {
     }
   }
 
+  async getQueryByReviewQuestionId(
+    reviewQuestionId: string,
+    session?: ClientSession
+  ): Promise<CallQuery | null> {
+    try {
+      await this.init();
+      const doc = await this.callQueriesCollection.findOne({ reviewQuestionId }, { session });
+      return (doc as any) || null;
+    } catch (error: any) {
+      console.error(`[CallDetailsRepository] getQueryByReviewQuestionId error for ${reviewQuestionId}:`, error.stack || error);
+      throw new InternalServerError(`Failed to get query by reviewQuestionId: ${error}`);
+    }
+  }
+
   async updateQueryByReviewQuestionId(
     reviewQuestionId: string,
     updateData: Partial<CallQuery>,
@@ -1792,6 +1820,7 @@ export class CallDetailsRepository implements ICallDetailsRepository {
     filter?: {
       reviewStatus?: any;
       farmerFollowUpStatus?: any;
+      forUserId?: string;
       limit?: number;
       offset?: number;
     },
@@ -1814,6 +1843,27 @@ export class CallDetailsRepository implements ICallDetailsRepository {
         matchCriteria.farmerFollowUpStatus = Array.isArray(filter.farmerFollowUpStatus)
           ? { $in: filter.farmerFollowUpStatus }
           : filter.farmerFollowUpStatus;
+      }
+
+      if (filter?.forUserId) {
+        matchCriteria.$or = [
+          // Pre-review / failed states are visible only to the submitting user
+          {
+            reviewStatus: { $in: ['pending_review', 'submission_failed', 'not_submitted'] },
+            'metadata.submittedByAgentId': filter.forUserId,
+          },
+          // Reviewed states (approved / rejected) are visible only to webhook snapshot recipients
+          {
+            reviewStatus: { $in: ['approved', 'rejected'] },
+            reviewNotifiedUserIds: filter.forUserId,
+          },
+          // Legacy reviewed docs without reviewNotifiedUserIds fall back to submitting agent only
+          {
+            reviewStatus: { $in: ['approved', 'rejected'] },
+            reviewNotifiedUserIds: { $exists: false },
+            'metadata.submittedByAgentId': filter.forUserId,
+          },
+        ];
       }
 
       const total = await this.callQueriesCollection.countDocuments(matchCriteria, { session });
@@ -1853,6 +1903,144 @@ export class CallDetailsRepository implements ICallDetailsRepository {
     } catch (error: any) {
       console.error(`[CallDetailsRepository] getFollowUps error:`, error.stack || error);
       throw new InternalServerError(`Failed to get follow-ups: ${error}`);
+    }
+  }
+
+  async addSupervisorComment(
+    callUuid: string,
+    commentEntry: import('#shared/database/interfaces/ICallDetailsRepository.js').CallSupervisorComment,
+    session?: ClientSession
+  ): Promise<import('#shared/database/interfaces/ICallDetailsRepository.js').CallSupervisorComment[]> {
+    try {
+      await this.init();
+      const updated = await this.callDetailsCollection.findOneAndUpdate(
+        { callUuid },
+        {
+          $push: { supervisorComments: commentEntry as any },
+          $set: { updatedAt: new Date() },
+        },
+        {
+          returnDocument: 'after',
+          projection: { supervisorComments: 1 },
+          session,
+        }
+      );
+      return (updated as any)?.supervisorComments || [commentEntry];
+    } catch (error: any) {
+      console.error(`[CallDetailsRepository] addSupervisorComment error for ${callUuid}:`, error.stack || error);
+      throw new InternalServerError(`Failed to add supervisor comment: ${error}`);
+    }
+  }
+
+  async getSupervisorCommentNotifications(
+    userId: string,
+    limit: number = 50,
+    session?: ClientSession
+  ): Promise<{
+    notifications: import('#shared/database/interfaces/ICallDetailsRepository.js').SupervisorCommentNotificationItem[];
+    unreadCount: number;
+  }> {
+    try {
+      await this.init();
+      const docs = await this.callDetailsCollection
+        .find(
+          {
+            callUuid: { $not: /^testing_/ },
+            'supervisorComments.notifiedUserIds': userId,
+          },
+          {
+            projection: {
+              callUuid: 1,
+              from: 1,
+              to: 1,
+              direction: 1,
+              createdAt: 1,
+              supervisorComments: 1,
+            },
+            session,
+          }
+        )
+        .sort({ updatedAt: -1 })
+        .limit(Math.max(limit * 2, 100))
+        .toArray();
+
+      const flattened: import('#shared/database/interfaces/ICallDetailsRepository.js').SupervisorCommentNotificationItem[] = [];
+      let unreadCount = 0;
+
+      for (const doc of docs) {
+        const comments = Array.isArray(doc.supervisorComments) ? doc.supervisorComments : [];
+        for (const c of comments) {
+          if (!Array.isArray(c.notifiedUserIds) || !c.notifiedUserIds.includes(userId)) {
+            continue;
+          }
+          const isRead = Array.isArray(c.readByUserIds) && c.readByUserIds.includes(userId);
+          if (!isRead) unreadCount++;
+          flattened.push({
+            callUuid: doc.callUuid,
+            commentId: c.commentId,
+            comment: c.comment,
+            authorUserId: c.authorUserId,
+            authorName: c.authorName,
+            authorEmail: c.authorEmail,
+            direction: doc.direction,
+            from: doc.from,
+            to: doc.to,
+            createdAt: c.createdAt ? new Date(c.createdAt) : new Date(doc.createdAt || Date.now()),
+            isRead,
+          });
+        }
+      }
+
+      flattened.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+      return {
+        notifications: flattened.slice(0, limit),
+        unreadCount,
+      };
+    } catch (error: any) {
+      console.error(`[CallDetailsRepository] getSupervisorCommentNotifications error:`, error.stack || error);
+      throw new InternalServerError(`Failed to get supervisor comment notifications: ${error}`);
+    }
+  }
+
+  async markSupervisorCommentRead(
+    userId: string,
+    params: { callUuid?: string; commentId?: string; markAll?: boolean },
+    session?: ClientSession
+  ): Promise<void> {
+    try {
+      await this.init();
+      if (params.markAll) {
+        await this.callDetailsCollection.updateMany(
+          { 'supervisorComments.notifiedUserIds': userId },
+          { $addToSet: { 'supervisorComments.$[c].readByUserIds': userId } as any },
+          { arrayFilters: [{ 'c.notifiedUserIds': userId }], session }
+        );
+        return;
+      }
+
+      if (params.callUuid && params.commentId) {
+        await this.callDetailsCollection.updateOne(
+          {
+            callUuid: params.callUuid,
+            'supervisorComments.commentId': params.commentId,
+          },
+          { $addToSet: { 'supervisorComments.$[c].readByUserIds': userId } as any },
+          { arrayFilters: [{ 'c.commentId': params.commentId }], session }
+        );
+        return;
+      }
+
+      if (params.callUuid) {
+        await this.callDetailsCollection.updateOne(
+          { callUuid: params.callUuid },
+          { $addToSet: { 'supervisorComments.$[c].readByUserIds': userId } as any },
+          { arrayFilters: [{ 'c.notifiedUserIds': userId }], session }
+        );
+      }
+    } catch (error: any) {
+      console.error(`[CallDetailsRepository] markSupervisorCommentRead error:`, error.stack || error);
+      throw new InternalServerError(`Failed to mark supervisor comment read: ${error}`);
     }
   }
 }
