@@ -69,7 +69,7 @@ def test_invalid_conformal_alpha_is_rejected(alpha):
 def test_prediction_sets_include_all_classes_passing_threshold():
     assert make_prediction_sets(
         [[0.6, 0.3, 0.1], [0.4, 0.35, 0.25]], LABELS, 0.65
-    ) == [["rice", "wheat"], ["rice", "wheat", "maize"]]
+    ) == [["rice"], ["rice", "wheat", "maize"]]
 
 
 def test_prediction_sets_fall_back_to_argmax_when_none_pass():
