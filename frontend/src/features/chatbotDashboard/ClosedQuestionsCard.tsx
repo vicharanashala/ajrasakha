@@ -22,6 +22,7 @@ import { QueryCategoryQuestionsModal } from "./components/QueryCategoryQuestions
 import { cn } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
 import { formatCount } from "./utils/dashboardHelpers";
+import { getISOStringsForDateRange } from "./utils/dateUtils";
 
 type ClosedQuestionsCardProps = {
   closedQuestions: number;
@@ -91,6 +92,7 @@ export function ClosedQuestionsCard({
   const [sourcePopoverOpen, setSourcePopoverOpen] = useState(false);
   const [isPassed, setIsPassed] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const normalizedRange = getISOStringsForDateRange(dateRange);
   const handleClick = (statusValue: string) => {
     setStatus(statusValue);
   };
@@ -421,8 +423,8 @@ export function ClosedQuestionsCard({
           status={status}
           source={source}
           userType={userType}
-          startDate={dateRange?.from}
-          endDate={dateRange?.to}
+          startDate={normalizedRange.startTime}
+          endDate={normalizedRange.endTime}
           isPassed={isPassed}
           onClose={() => {
             setStatus(null);
