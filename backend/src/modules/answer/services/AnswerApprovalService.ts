@@ -190,6 +190,7 @@ export class AnswerApprovalService extends BaseService implements IAnswerApprova
       const hasDuplicateRef = !!(question as any).referenceQuestionId;
       const isDynamicClose =
         question.status === 'dynamic' ||
+        question.status === 'static_dynamic' ||
         question.tag === 'static_dynamic' ||
         (question.status === 'auditor_review' &&
           (question.auditorReviewType === 'dynamic' ||
@@ -214,7 +215,8 @@ export class AnswerApprovalService extends BaseService implements IAnswerApprova
       if (
         question.status === 'duplicate' ||
         ((question.status === 'auditor_review' ||
-          question.status === 'dynamic') &&
+          question.status === 'dynamic' ||
+          question.status === 'static_dynamic') &&
           !answerId)
       ) {
         const [answerEmbedding, questionEmbedding] = await Promise.all([

@@ -112,6 +112,7 @@ const STATUS_TAB_COLOR: Record<
   "re-routed": { dot: "bg-violet-500",  active: "text-violet-600 dark:text-violet-400",    badge: "bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300" },
   draft:       { dot: "bg-slate-400",   active: "text-slate-600 dark:text-slate-400",      badge: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400" },
   dynamic:     { dot: "bg-slate-400",   active: "text-slate-600 dark:text-slate-400",      badge: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400" },
+  static_dynamic: { dot: "bg-blue-400", active: "text-blue-600 dark:text-blue-400",          badge: "bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300" },
   all:         { dot: "bg-blue-400",    active: "text-blue-600 dark:text-blue-400",        badge: "bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300" },
 };
 const defaultStatusTabColor = { dot: "bg-purple-400", active: "text-purple-600 dark:text-purple-400", badge: "bg-purple-100 text-purple-700 dark:bg-purple-500/15 dark:text-purple-300" };
@@ -669,7 +670,7 @@ function QueueColumn({
           (g.receivedStatusCounts ?? []).map(({ status, count }) => [status.toLowerCase(), count]),
         );
         const totalCount = g.received.count;
-        const ORDER = ["open", "delayed", "duplicate", "in-review", "closed", "pass", "hold", "re-routed", "draft", "dynamic"];
+        const ORDER = ["open", "delayed", "duplicate", "in-review", "closed", "pass", "hold", "re-routed", "draft", "dynamic", "static_dynamic"];
         const backendStatuses = new Set((g.receivedStatusCounts ?? []).map((r) => r.status.toLowerCase()));
         const tabs = ["all", ...ORDER.filter((s) => backendStatuses.has(s)), ...[...backendStatuses].filter((s) => !ORDER.includes(s) && s)];
         const tabStrip = (

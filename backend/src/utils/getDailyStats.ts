@@ -42,6 +42,7 @@ export interface DailyStats {
   pending?: number;
   closed?: number;
   dynamic?: number;
+  staticDynamic?: number;
   duplicate?: number;
   delayed?: number;
   hold?: number;
@@ -374,6 +375,7 @@ export const getDailyStats = async (
   const pending = statusCount.find(s => s._id === 'pending')?.count ?? 0;
   const nonAgri = statusCount.find(s => s._id === 'non_agri')?.count ?? 0;
   const dynamic = statusCount.find(s => s._id === 'dynamic')?.count ?? 0;
+  const staticDynamic = statusCount.find(s => s._id === 'static_dynamic')?.count ?? 0;
   const duplicate = statusCount.find(s => s._id === 'duplicate')?.count ?? 0;
   const open = statusCount.find(s => s._id === 'open')?.count ?? 0;
   const delayed = statusCount.find(s => s._id === 'delayed')?.count ?? 0;
@@ -421,6 +423,7 @@ export const getDailyStats = async (
     pending,
     closed,
     dynamic,
+    staticDynamic,
     duplicate,
     delayed,
     hold,

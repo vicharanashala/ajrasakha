@@ -1018,6 +1018,7 @@ export class ChatbotRepository implements IChatbotRepository {
             pending: [{$match: {status: 'pending'}}, {$count: 'count'}],
             nonAgri: [{$match: {status: 'non_agri'}}, {$count: 'count'}],
             dynamic: [{$match: {status: 'dynamic'}}, {$count: 'count'}],
+            staticDynamic: [{$match: {status: 'static_dynamic'}}, {$count: 'count'}],
             duplicate: [{$match: {status: 'duplicate'}}, {$count: 'count'}],
             hold: [{$match: {status: 'hold'}}, {$count: 'count'}],
             paeSubmited: [
@@ -12511,7 +12512,7 @@ async getAllUserMessageIds(
           $lt: carryForwardWindowEnd,
         },
         status: {
-          $nin: ['closed', 'non_agri', 'dynamic'],
+          $nin: ['closed', 'non_agri', 'dynamic', 'static_dynamic'],
         },
       }),
     ]);

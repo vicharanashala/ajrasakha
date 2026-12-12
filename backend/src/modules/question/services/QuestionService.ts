@@ -1049,10 +1049,12 @@ export class QuestionService extends BaseService implements IQuestionService {
 
           if (isStaticAndDynamic) {
             await this.questionRepo.updateQuestion(questionId, {
-              status: 'dynamic',
+              status: 'static_dynamic',
               tag: 'static_dynamic',
               isAutoAllocate: true,
             });
+            // Entered a gate-keeper status → fill the gate-keeper queue now.
+            this.triggerRoleQueueAllocation('processQuestionInBackground');
             return;
           }
           // AJRASAKHA / WHATSAPP — GDB → embedding → LLM duplicate/non-agri pipeline

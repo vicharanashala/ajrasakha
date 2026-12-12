@@ -87,7 +87,7 @@ export const RoleAssigneeQueue = ({
   // auditor: auditor_review). Outside those, only the auto-allocate toggle shows so
   // a moderator can still turn allocation on/off ahead of time.
   const roleStatuses = isGK
-    ? ["dynamic", "duplicate", "queue_duplicate"]
+    ? ["dynamic", "static_dynamic", "duplicate", "queue_duplicate"]
     : ["auditor_review"];
   const isRoleStatus = roleStatuses.includes(question.status);
 

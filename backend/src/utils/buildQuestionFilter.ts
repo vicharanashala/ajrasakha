@@ -92,10 +92,16 @@ if (feedbackFilter && feedbackFilter !== 'all') {
 }
 
 
-  // --- Status filter with special handling for static_dynamic ---
-  // When status is 'static_dynamic', filter by tag field instead of status field
+  // --- Status filter with handling for static_dynamic ---
+  // Supports both status=static_dynamic and legacy questions tagged static_dynamic
   if (status && status.toLowerCase() === 'static_dynamic') {
-    filter.tag = { $regex: '^static_dynamic$', $options: 'i' };
+    if (!filter.$and) filter.$and = [];
+    filter.$and.push({
+      $or: [
+        { status: { $regex: '^static_dynamic$', $options: 'i' } },
+        { tag: { $regex: '^static_dynamic$', $options: 'i' } },
+      ],
+    });
   } else {
     caseInsensitive("status", status);
   }
