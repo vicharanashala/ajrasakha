@@ -615,7 +615,7 @@ def _apply_reviewer_identity_args(
         return
 
     missing: list[str] = []
-    if user_id and str(user_id).strip():
+    if user_id and re.fullmatch(r"[0-9a-fA-F]{24}", str(user_id).strip()):
         reviewer_args["user_id"] = str(user_id).strip()
     else:
         missing.append("user_id")
