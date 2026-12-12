@@ -72,8 +72,9 @@ def test_prediction_sets_include_all_classes_passing_threshold():
     ) == [["rice"], ["rice", "wheat", "maize"]]
 
 
-def test_prediction_sets_fall_back_to_argmax_when_none_pass():
-    assert make_prediction_sets([[0.6, 0.3, 0.1]], LABELS, 0.1) == [["rice"]]
+def test_conformal_prediction_set_can_be_empty():
+    # Do not force an argmax into the set: that would change the conformal rule.
+    assert make_prediction_sets([[0.6, 0.3, 0.1]], LABELS, 0.1) == [[]]
 
 
 def test_prediction_set_inputs_are_validated():
@@ -81,6 +82,8 @@ def test_prediction_set_inputs_are_validated():
         make_prediction_sets([[0.5, 0.5]], LABELS, 0.5)
     with pytest.raises(ValueError):
         make_prediction_sets([[0.5, 0.3, 0.2]], LABELS, float("nan"))
+    with pytest.raises(ValueError):
+        make_prediction_sets([[True, 0.0, 0.0]], LABELS, 0.5)
 
 
 def test_prediction_set_summary_reports_coverage_and_size():
@@ -97,8 +100,7 @@ def test_prediction_set_summary_rejects_invalid_inputs():
         evaluate_prediction_sets([], [])
     with pytest.raises(ValueError):
         evaluate_prediction_sets(["rice"], [])
-    with pytest.raises(ValueError):
-        evaluate_prediction_sets(["rice"], [[]])
+    assert evaluate_prediction_sets(["rice"], [[]])["empirical_coverage"] == 0.0
 
 
 def test_demo_runs_and_marks_data_as_synthetic():
