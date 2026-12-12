@@ -1,0 +1,91 @@
+name: Ajrasakha Frontend E2E Tests (Playwright)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - 'qa-tests/ace-frontend/**'
+      - '.github/workflows/ace-frontend-e2e.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - 'qa-tests/ace-frontend/**'
+      - '.github/workflows/ace-frontend-e2e.yml'
+  workflow_dispatch:
+
+jobs:
+  ace-frontend-e2e:
+    name: Playwright E2E (Desktop & Mobile Chrome)
+    timeout-minutes: 25
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Install and build Ajrasakha frontend
+        working-directory: frontend
+        run: |
+          cp -n .env.example .env || true
+          pnpm install
+          npx vite build
+
+      - name: Start Ajrasakha frontend preview server
+        working-directory: frontend
+        run: |
+          nohup npx vite preview --port 5173 --strictPort > /tmp/vite.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:5173 >/dev/null; then
+              echo "Ajrasakha preview server ready on port 5173"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/vite.log
+          exit 1
+
+      - name: Install Playwright test framework dependencies
+        working-directory: qa-tests/ace-frontend
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        working-directory: qa-tests/ace-frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Type-check & run Playwright E2E tests
+        working-directory: qa-tests/ace-frontend
+        env:
+          CI: true
+          ACE_BASE_URL: http://localhost:5173
+          USE_MOCK_APP: 'false'
+        run: |
+          npx tsc --noEmit
+          npx playwright test --project="Desktop Chrome" --project="Mobile Chrome"
+
+      - name: Upload Playwright HTML Report
+        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ace-playwright-html-report
+          path: qa-tests/ace-frontend/reports/html-report/
+          retention-days: 30
+
+      - name: Upload Failure Traces & Screenshots
+        uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: ace-playwright-failure-artifacts
+          path: qa-tests/ace-frontend/test-results/
+          retention-days: 14

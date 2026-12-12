@@ -1,0 +1,40 @@
+{
+  "validQueries": [
+    {
+      "id": "EN-01",
+      "category": "Crop Disease",
+      "query": "How can I protect wheat crops from rust disease?",
+      "expectedKeywords": ["wheat", "rust", "fungicide", "crop"]
+    },
+    {
+      "id": "EN-02",
+      "category": "Irrigation",
+      "query": "What is the best time to irrigate rice?",
+      "expectedKeywords": ["rice", "irrigate", "water", "stage"]
+    },
+    {
+      "id": "EN-03",
+      "category": "Pest Management",
+      "query": "How can I identify common pests in cotton crops?",
+      "expectedKeywords": ["cotton", "pest", "bollworm", "inspect"]
+    },
+    {
+      "id": "EN-04",
+      "category": "Post-Harvest Storage",
+      "query": "What precautions should I take before storing wheat?",
+      "expectedKeywords": ["wheat", "moisture", "storage", "clean"]
+    }
+  ],
+  "edgeCases": {
+    "longQuery": "My wheat crop in Punjab is showing yellow-orange powdery pustules on the upper leaf surface after recent unseasonal rains and high humidity. What organic and chemical fungicides should I apply, at what dosage per acre, and what safety precautions are needed before harvesting in three weeks?",
+    "specialCharsQuery": "What is the NPK ratio (19:19:19) & dosage/acre for wheat? #farming @2026!",
+    "whitespaceWrappedQuery": "   How can I protect wheat crops from rust disease?   ",
+    "numericQuery": "1234567890",
+    "mixedLanguageQuery": "Wheat crop mein rust disease se kaise bachav karein?"
+  },
+  "invalidInputs": {
+    "empty": "",
+    "spacesOnly": "     ",
+    "lineBreaksOnly": "\n\n\n"
+  }
+}
