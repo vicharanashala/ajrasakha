@@ -2907,12 +2907,15 @@ export class AllocationService extends BaseService {
             skipped++;
             continue;
           }
-          // openedIdle → reassign but don't penalise the idle expert (skipPenalty).
+          // openedIdle or missing/deleted current expert → reassign without penalising.
+          const isMissingExpert =
+            !currentExpertId ||
+            !allExperts.some((e: any) => e._id.toString() === currentExpertId);
           flatAssignments.push({
             submissionId: submission._id.toString(),
             expertId: assignedExpert,
             appendExpert: false,
-            skipPenalty: type === 'openedIdle',
+            skipPenalty: type === 'openedIdle' || isMissingExpert,
           });
           reallocationInfo.push({
             questionId,

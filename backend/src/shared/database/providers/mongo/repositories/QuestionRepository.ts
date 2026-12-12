@@ -2928,18 +2928,32 @@ export class QuestionRepository implements IQuestionRepository {
             email: !isExpert && usersMap.get(lastRespondedId)?.email,
           }
           : null,
-        queue: submission?.queue?.map(q => ({
-          _id: q.toString(),
-          name: isExpert
-            ? getReviewerQueuePosition(submission.queue, q.toString()) == 0
-              ? 'Author'
-              : `Reviewer ${getReviewerQueuePosition(
-                submission.queue,
-                q.toString(),
-              )}`
-            : usersMap.get(q.toString())?.firstName,
-          email: !isExpert && usersMap.get(q.toString())?.email,
-        })),
+        queue: submission?.queue?.flatMap(q => {
+          const qId = q.toString();
+          const u = usersMap.get(qId);
+          const hasActed = submission?.history?.some(
+            h =>
+              h.updatedBy?.toString() === qId &&
+              (!!h.answer || h.status === 'reviewed' || h.status === 'approved'),
+          );
+          // Skip unsubmitted queue entries whose user record no longer exists
+          // so the timeline doesn't render a blank "Waiting" node.
+          if (!u && !hasActed) return [];
+          return [
+            {
+              _id: qId,
+              name: isExpert
+                ? getReviewerQueuePosition(submission.queue, qId) == 0
+                  ? 'Author'
+                  : `Reviewer ${getReviewerQueuePosition(
+                    submission.queue,
+                    qId,
+                  )}`
+                : u?.firstName || u?.email || 'Unknown Expert',
+              email: !isExpert && u?.email,
+            },
+          ];
+        }),
         authorTimeline: reviewTimeline[0],
         history: combinedHistory,
         // When the current (first-queue) expert was allocated — used by the UI to
