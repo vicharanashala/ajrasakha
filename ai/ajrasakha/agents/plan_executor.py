@@ -23,7 +23,7 @@ from ajrasakha.agents.thread_trace import trace_event
 from ajrasakha.agents.domains import reviewer_upload_domain
 from ajrasakha.agents.state import AjraSakhaState, Location, PlannerPlan
 from ajrasakha.agents.retrieval_sanitizer import gdb_has_usable_answers
-from ajrasakha.agents.tool_registry import get_location_tool, get_main_tool_node, get_reviewer_tool
+from ajrasakha.agents.tool_registry import get_main_tool_node, get_reviewer_tool
 
 logger = logging.getLogger(__name__)
 
@@ -615,7 +615,7 @@ def _apply_reviewer_identity_args(
         return
 
     missing: list[str] = []
-    if user_id and str(user_id).strip():
+    if user_id and re.fullmatch(r"[0-9a-fA-F]{24}", str(user_id).strip()):
         reviewer_args["user_id"] = str(user_id).strip()
     else:
         missing.append("user_id")
@@ -635,7 +635,7 @@ def build_reviewer_upload_calls(
     user_query: str,
     location: Optional[Location],
     *,
-    location_tool_name: str,
+    location_tool_name: str | None = None,
     reviewer_tool_name: str,
     question_source: str | None = None,
     thread_id: str | None = None,
@@ -643,7 +643,7 @@ def build_reviewer_upload_calls(
     message_id: str | None = None,
     resolved: ResolvedToolEntities | None = None,
 ) -> list[dict[str, Any]]:
-    """Location resolve (if needed) + upload_question_to_reviewer_system only."""
+    """Build the reviewer upload using the planner's location."""
     if not (question_source and str(question_source).strip()):
         question_source = resolve_question_source(None)
 
@@ -974,7 +974,6 @@ async def build_reviewer_upload_with_tools_used(
     resolved: ResolvedToolEntities | None = None,
 ) -> list[dict[str, Any]]:
     """Build reviewer upload call with computed tools_used."""
-    location_tool = await get_location_tool()
     reviewer_tool = await get_reviewer_tool()
     if not reviewer_tool:
         return []
@@ -1110,9 +1109,8 @@ async def upload_reviewer_only_node(
     user_query = _last_human_text(messages)
     loc = state.get("location")
 
-    location_tool = await get_location_tool()
     reviewer_tool = await get_reviewer_tool()
-    if not reviewer_tool or not location_tool:
+    if not reviewer_tool:
         return {}
     question_source = resolve_question_source(config)
     thread_id = resolve_thread_id(config)
@@ -1122,7 +1120,6 @@ async def upload_reviewer_only_node(
         plan,
         user_query,
         loc,
-        location_tool_name=location_tool.name,
         reviewer_tool_name=reviewer_tool.name,
         question_source=question_source,
         thread_id=thread_id,
@@ -1169,8 +1166,6 @@ async def execute_plan_node(
         plan_reasoning=plan.get("reasoning"),
     )
 
-    location_tool = await get_location_tool()
-    reviewer_tool = await get_reviewer_tool()
     question_source = resolve_question_source(config)
     thread_id = resolve_thread_id(config)
     user_id = resolve_user_id(config)
@@ -1251,6 +1246,7 @@ async def execute_plan_node(
     logger.info("execute_plan_node: reviewer_calls=%s question_source=%s", reviewer_calls, question_source)
     
     if reviewer_calls:
+        tool_node = await get_main_tool_node()
         ai_reviewer = AIMessage(content="", tool_calls=reviewer_calls)
         exec_state2 = {**state, "messages": list(all_messages) + [ai_reviewer]}
         enriched2 = patch_config(config, configurable=merged_configurable)
