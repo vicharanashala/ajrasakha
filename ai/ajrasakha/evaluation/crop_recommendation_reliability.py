@@ -25,7 +25,7 @@ def _validate_inputs(y_true, probabilities, labels):
     if any(len(row) != len(classes) for row in matrix):
         raise ValueError("each probability row must match the number of labels")
     for row_index, row in enumerate(matrix):
-        if any(not math.isfinite(value) or value < 0.0 or value > 1.0 for value in row):
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0.0 or value > 1.0 for value in row):
             raise ValueError(f"probability row {row_index} contains an invalid value")
         if not math.isclose(sum(row), 1.0, rel_tol=1e-7, abs_tol=1e-7):
             raise ValueError(f"probability row {row_index} must sum to 1")
@@ -128,12 +128,12 @@ def make_prediction_sets(probabilities, labels, threshold):
         row = list(row_value)
         if len(row) != len(classes):
             raise ValueError(f"probability row {row_index} has the wrong width")
-        if any(not math.isfinite(p) or not 0 <= p <= 1 for p in row):
+        if any(isinstance(p, bool) or not isinstance(p, (int, float)) or not math.isfinite(p) or not 0 <= p <= 1 for p in row):
             raise ValueError(f"probability row {row_index} contains an invalid value")
         if not math.isclose(sum(row), 1.0, rel_tol=1e-7, abs_tol=1e-7):
             raise ValueError(f"probability row {row_index} must sum to 1")
         selected = [label for label, p in zip(classes, row) if 1.0 - p <= threshold]
-        result.append(selected or [classes[max(range(len(row)), key=row.__getitem__)]])
+        result.append(selected)
     return result
 
 
@@ -143,8 +143,6 @@ def evaluate_prediction_sets(y_true, prediction_sets):
     sets = [set(values) for values in prediction_sets]
     if not truth or len(truth) != len(sets):
         raise ValueError("y_true and prediction_sets must be non-empty and aligned")
-    if any(not values for values in sets):
-        raise ValueError("prediction sets must not be empty")
     covered = sum(actual in values for actual, values in zip(truth, sets))
     return {
         "n_samples": len(truth),
