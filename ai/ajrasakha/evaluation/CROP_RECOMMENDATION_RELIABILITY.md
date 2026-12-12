@@ -26,7 +26,7 @@ benchmark results.
 
 From the ai directory:
 
-    python -m ajrasakha.evaluation.crop_recommendation_reliability_demo
+    uv run python -m ajrasakha.evaluation.crop_recommendation_reliability_demo
 
 It prints a JSON report. No API key, model download, network connection, or
 farm dataset is required. The data are synthetic and must not be reported as
