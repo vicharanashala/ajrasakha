@@ -108,7 +108,7 @@ def evaluate_multiclass_predictions(y_true, probabilities, labels, *, n_bins=10)
 def fit_split_conformal_threshold(y_calibration, probabilities, labels, *, alpha=0.1):
     """Fit the finite-sample higher quantile of true-label nonconformity scores."""
     truth, matrix, classes = _validate_inputs(y_calibration, probabilities, labels)
-    if not math.isfinite(alpha) or not 0.0 < alpha < 1.0:
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not math.isfinite(alpha) or not 0.0 < alpha < 1.0:
         raise ValueError("alpha must be finite and strictly between 0 and 1")
     index = {label: position for position, label in enumerate(classes)}
     scores = sorted(1.0 - row[index[actual]] for actual, row in zip(truth, matrix))
@@ -121,7 +121,7 @@ def make_prediction_sets(probabilities, labels, threshold):
     classes = list(labels)
     if len(classes) < 2 or len(set(classes)) != len(classes):
         raise ValueError("labels must contain at least two unique classes")
-    if not math.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not math.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
         raise ValueError("threshold must be finite and between 0 and 1")
     result = []
     for row_index, row_value in enumerate(probabilities):
