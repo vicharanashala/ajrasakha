@@ -105,10 +105,11 @@ export const SourceUrlManager = ({
     // Validation will happen when clicking Save Changes in the parent form
     const updatedSources = [...sources];
     updatedSources[editingIndex] = {
+      ...updatedSources[editingIndex],
       sourceType: form.sourceType as SourceType,
       sourceName: form.sourceName.trim() || form.sourceName,
       source: form.source.trim() || form.source,
-      page: form.page.trim() ? (isPdfLink(form.source) ? form.page.trim() : parseInt(form.page) || undefined) : undefined,
+      page: form.page.trim() || undefined,
     };
     onSourcesChange(updatedSources);
   };
