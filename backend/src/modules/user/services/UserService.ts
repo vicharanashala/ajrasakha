@@ -156,9 +156,15 @@ export class UserService extends BaseService {
       const sanitizedData: Partial<IUser> = {};
 
       for (const field of editableFields) {
-        if (Object.prototype.hasOwnProperty.call(data, field)) {
+        if (
+          Object.prototype.hasOwnProperty.call(data, field) &&
+          (data as any)[field] !== undefined
+        ) {
           (sanitizedData as any)[field] = (data as any)[field];
         }
+      }
+      if (sanitizedData.lastName === null) {
+        sanitizedData.lastName = '';
       }
 
       if (
@@ -226,10 +232,10 @@ export class UserService extends BaseService {
         const updatedUser = await this.userRepo.edit(userId, sanitizedData, session);
         if (!updatedUser)
           throw new NotFoundError(`User with ID ${userId} not found`);
-        if (sanitizedData.firstName || sanitizedData.lastName) {
+        if (sanitizedData.firstName !== undefined || sanitizedData.lastName !== undefined) {
           await authService.updateFirebaseUser(updatedUser.firebaseUID, {
             firstName: sanitizedData.firstName ?? updatedUser.firstName,
-            lastName: sanitizedData.lastName ?? updatedUser.lastName,
+            lastName: sanitizedData.lastName ?? updatedUser.lastName ?? '',
           });
         }
         return updatedUser;
@@ -278,9 +284,15 @@ export class UserService extends BaseService {
       const sanitizedData: Partial<IUser> = {};
 
       for (const field of editableFields) {
-        if (Object.prototype.hasOwnProperty.call(data, field)) {
+        if (
+          Object.prototype.hasOwnProperty.call(data, field) &&
+          (data as any)[field] !== undefined
+        ) {
           (sanitizedData as any)[field] = (data as any)[field];
         }
+      }
+      if (sanitizedData.lastName === null) {
+        sanitizedData.lastName = '';
       }
 
       if (sanitizedData.firstName !== undefined && !sanitizedData.firstName.trim()) {
@@ -343,10 +355,10 @@ export class UserService extends BaseService {
         if (!updatedUser) {
           throw new NotFoundError(`User with ID ${userId} not found`);
         }
-        if (sanitizedData.firstName || sanitizedData.lastName) {
+        if (sanitizedData.firstName !== undefined || sanitizedData.lastName !== undefined) {
           await authService.updateFirebaseUser(updatedUser.firebaseUID, {
             firstName: sanitizedData.firstName ?? updatedUser.firstName,
-            lastName: sanitizedData.lastName ?? updatedUser.lastName,
+            lastName: sanitizedData.lastName ?? updatedUser.lastName ?? '',
           });
         }
         return updatedUser;

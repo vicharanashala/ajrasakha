@@ -158,7 +158,7 @@ export const ManageCallAgents = () => {
               >
                 <div className="flex-1">
                   <div className="font-medium">
-                    {agent.firstName} {agent.lastName}
+                    {[agent.firstName, agent.lastName].filter(Boolean).join(" ")}
                   </div>
                   <div className="text-sm text-muted-foreground">
                     {agent.email}
@@ -290,7 +290,7 @@ export const ManageCallAgents = () => {
                         </div>
                         <div className="flex-1">
                           <div className="font-medium">
-                            {u.firstName} {u.lastName}
+                            {[u.firstName, u.lastName].filter(Boolean).join(" ")}
                           </div>
                           <div className="text-sm text-muted-foreground">
                             {u.email}
