@@ -9,6 +9,8 @@ from langchain_core.messages import HumanMessage
 from ajrasakha.agents.config import resolve_user_id
 from ajrasakha.agents.planner_rules import merge_entities_from_rephrased_query
 from ajrasakha.agents.user_location import (
+    FALLBACK_LOCATION,
+    fetch_farmer_profile_location,
     is_explicit_location_source,
     load_user_location,
     maybe_persist_resolved_location,
@@ -168,3 +170,50 @@ def test_load_user_location_sanitizes_invalid(mock_get):
 @patch("ajrasakha.agents.user_location.fetch_farmer_profile_location", return_value=None)
 def test_no_profile_means_no_location_never_a_location_saved_from_old_chats(_mock):
     assert load_user_location("919876543210") is None
+
+
+@patch("ajrasakha.agents.user_location.fetch_farmer_profile_location")
+def test_load_user_location_uses_profile_from_api(mock_get):
+    mock_get.return_value = {
+        "state": "jammu and kashmir",
+        "district": "jammu",
+        "latitude": 32.64,
+        "longitude": 74.69,
+    }
+    loc = load_user_location("6b17f266c38e235054a00624")
+    assert loc["state"] == "Jammu and Kashmir"
+    assert loc["district"] == "Jammu"
+    assert loc["latitude"] == 32.64
+
+
+@patch(
+    "ajrasakha.agents.user_location.fetch_farmer_profile_location",
+    side_effect=ConnectionError("refused"),
+)
+def test_load_user_location_falls_back_when_api_fails(_mock):
+    assert load_user_location("6b17f266c38e235054a00624") == FALLBACK_LOCATION
+
+
+def test_load_user_location_falls_back_when_api_not_configured(monkeypatch):
+    monkeypatch.delenv("AJRASAKHA_CLIENT_BASE_URL", raising=False)
+    assert load_user_location("6b17f266c38e235054a00624") == FALLBACK_LOCATION
+
+
+def test_fetch_farmer_profile_location_raises_when_not_configured(monkeypatch):
+    monkeypatch.delenv("AJRASAKHA_CLIENT_BASE_URL", raising=False)
+    try:
+        fetch_farmer_profile_location("6b17f266c38e235054a00624")
+    except RuntimeError:
+        return
+    raise AssertionError("expected RuntimeError")
+
+
+def test_load_user_location_fallback_is_a_copy():
+    loc = load_user_location.__globals__["FALLBACK_LOCATION"]
+    with patch(
+        "ajrasakha.agents.user_location.fetch_farmer_profile_location",
+        side_effect=TimeoutError(),
+    ):
+        result = load_user_location("6b17f266c38e235054a00624")
+    result["state"] = "Changed"
+    assert loc["state"] == "Punjab"
