@@ -61,6 +61,10 @@ import { UserRepository } from '#root/shared/database/providers/mongo/repositori
 import { DuplicateQuestionRepository } from '#root/shared/database/providers/mongo/repositories/DuplicateQuestionRepository.js';
 import { FeedbackRepository } from '#root/shared/database/providers/mongo/repositories/FeedbackRepository.js';
 import { AccAgentService } from '../acc-agent/services/AccAgentService.js';
+import { AssignmentController } from '../question/controllers/AssignmentController.js';
+import { AssignmentEngineService } from '../question/services/AssignmentEngineService.js';
+import { WaitingQueueService } from '../question/services/WaitingQueueService.js';
+import { WaitingQueueRepository } from '#root/shared/database/providers/mongo/repositories/WaitingQueueRepository.js';
 import { CheckOverlapsService } from '../question/services/CheckOverlapsService.js';
 import { OrganizationRepository } from '#root/shared/database/providers/mongo/repositories/OrganizationRepository.js';
 import { OrganizationService } from '../organization/services/OrganizationService.js';
@@ -82,6 +86,7 @@ export const coreContainerModule = new ContainerModule(options => {
   options.bind(QuestionIngestionController).toSelf().inSingletonScope();
   options.bind(QuestionMaintenanceController).toSelf().inSingletonScope();
   options.bind(QuestionController).toSelf().inSingletonScope();
+  options.bind(AssignmentController).toSelf().inSingletonScope();
   options.bind(AnswerController).toSelf().inSingletonScope();
   options.bind(ContextController).toSelf().inSingletonScope();
   options.bind(CommentController).toSelf().inSingletonScope();

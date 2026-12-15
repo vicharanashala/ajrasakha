@@ -25,14 +25,8 @@ export const CORE_TYPES = {
   SarvamService: Symbol.for('SarvamService'),
   NotificationService:Symbol.for('NotificationService'),
   PerformanceService:Symbol.for('PerformanceService'),
-  TestersDashboardService: Symbol.for('TestersDashboardService'),
-  ZohoTicketStatusService: Symbol.for('ZohoTicketStatusService'),
-  TesterLogService: Symbol.for('TesterLogService'),
-  TestersDbAnalyticsService: Symbol.for('TestersDbAnalyticsService'),
-  OrganizationService: Symbol.for('OrganizationService'),
-  PopService: Symbol.for('PopService'),
-  PopUploadsService: Symbol.for('PopUploadsService'),
-  NewSourceService: Symbol.for('NewSourceService'),
+  AssignmentEngineService: Symbol.for('AssignmentEngineService'),
+  WaitingQueueService: Symbol.for('WaitingQueueService'),
 
   // Repositories
   UserRepository: Symbol.for('UserRepository'),

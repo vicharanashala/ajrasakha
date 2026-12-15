@@ -1,3 +1,3 @@
-export * from './controllers/index.js';
-export * from './services/QuestionService.js';
-export * from './interfaces/index.js';
+export * from './services/AssignmentEngineService.js';
+export * from './services/WaitingQueueService.js';
+export * from './controllers/AssignmentController.js';
