@@ -32,13 +32,17 @@ import {
   PlusCircle,
 } from "lucide-react";
 import { useSendOutreachReport } from "@/hooks/api/question/useSendOutreachReport";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
+import { useKeyboardShortcuts } from "@/hooks/ui/useKeyboardShortcuts";
+import { ShortcutKey, isDialogOpen } from "@/components/atoms/shortcut-key";
 
 // Simple email validation regex
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export const OutreachReportModal = ({setIsSidebarOpen}:{setIsSidebarOpen:(value:boolean) => void}) => {
+export const OutreachReportModal = ({setIsSidebarOpen, shortcut}:{setIsSidebarOpen:(value:boolean) => void; shortcut?: string}) => {
   const [open, setOpen] = useState(false);
+  // Optional single-key shortcut that opens this dialog from the questions page.
+  useKeyboardShortcuts(shortcut ? [{ key: shortcut, handler: () => setOpen(true) }] : [], () => !isDialogOpen());
   
   // Date states - default to last 7 days
   const [startDate, setStartDate] = useState<Date>(subDays(new Date(), 7));
@@ -110,15 +114,19 @@ export const OutreachReportModal = ({setIsSidebarOpen}:{setIsSidebarOpen:(value:
       return;
     }
 
+    let toastId;
     try {
+      toastId = toast.loading("Sending outreach report...");
       await sendReport({
         startDate,
         endDate,
         emails: emails,
       });
+      if (toastId) toast.dismiss(toastId);
       setOpen(false);
       setTimeout(resetForm, 300);
     } catch (error) {
+      if (toastId) toast.dismiss(toastId);
       toast.error("Failed to send report. Please try again.");
     }
   };
@@ -148,6 +156,7 @@ export const OutreachReportModal = ({setIsSidebarOpen}:{setIsSidebarOpen:(value:
                       <p className="text-[11px] text-gray-500">Generate & send summary</p>
                     </div>
                   </div>
+          {shortcut && <ShortcutKey keyLabel={shortcut} className="ms-3" />}
         </button>
       </DialogTrigger>
 

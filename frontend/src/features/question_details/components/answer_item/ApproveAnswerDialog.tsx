@@ -85,41 +85,71 @@ export const ApproveAnswerDialog = ({
   mode = "approve",
 }: ApproveAnswerDialogProps) => {
   const isEdit = mode === "edit";
-  const isPaeSubmitted = questionStatus === "pae_submitted";
+  const isPae = questionStatus === "pae_submitted" || Boolean(paeReview === true || String(paeReview) === "true");
   const isDisabled =
     !isEdit &&
     (lastReroutedTo?.status === "pending" ||
-      (!isPaeSubmitted && approvalCount < 3));
+      (!isPae && approvalCount < 3));
 
   const debounceRef = useRef<NodeJS.Timeout | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [hasHydratedDraft, setHasHydratedDraft] = useState(false);
+  const initialSnapshotRef = useRef<{ answer: string; sources: string } | null>(null);
 
   useEffect(() => {
     if (!editOpen || !questionId) {
       setHasHydratedDraft(false);
+      initialSnapshotRef.current = null;
       return;
     }
 
-    const draft = getApproveAnswerDrafts()[questionId];
-    if (draft) {
+    const drafts = getApproveAnswerDrafts();
+    const draft = drafts[questionId];
+    
+    // Only restore draft if it matches the current answer.
+    // If the draft doesn't match, it means the answer was modified (e.g., by re-routing)
+    // and the draft is stale - we should use the new answer instead.
+    if (draft && draft.answer === editableAnswer) {
       setEditableAnswer(draft.answer);
       setSources(draft.sources);
+    } else if (draft && draft.answer !== editableAnswer) {
+      // Draft is stale - clear it and use the current answer
+      const { [questionId]: _, ...rest } = drafts;
+      localStorage.setItem(APPROVE_ANSWER_DRAFTS_KEY, JSON.stringify(rest));
+    }
+
+    if (!initialSnapshotRef.current) {
+      initialSnapshotRef.current = {
+        answer: editableAnswer,
+        sources: JSON.stringify(sources),
+      };
     }
 
     setHasHydratedDraft(true);
-  }, [editOpen, questionId, setEditableAnswer, setSources]);
+  }, [editOpen, questionId, setEditableAnswer, setSources, editableAnswer]);
 
   useEffect(() => {
     if (!editOpen || !questionId || !hasHydratedDraft) return;
 
     const drafts = getApproveAnswerDrafts();
     const existing = drafts[questionId];
+    const serializedSources = JSON.stringify(sources);
+
+    // Avoid writing a draft if nothing has been modified from the initial state
+    // and no draft was previously saved.
+    if (
+      !existing &&
+      initialSnapshotRef.current &&
+      initialSnapshotRef.current.answer === editableAnswer &&
+      initialSnapshotRef.current.sources === serializedSources
+    ) {
+      return;
+    }
 
     if (
       existing &&
       existing.answer === editableAnswer &&
-      JSON.stringify(existing.sources) === JSON.stringify(sources)
+      JSON.stringify(existing.sources) === serializedSources
     ) {
       return;
     }
@@ -267,7 +297,13 @@ export const ApproveAnswerDialog = ({
             </div>
           ) : (
             <>
-              <Button variant="outline" onClick={() => setEditOpen(false)}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  clearApproveAnswerDraft(questionId);
+                  setEditOpen(false);
+                }}
+              >
                 Cancel
               </Button>
               <Button

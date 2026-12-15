@@ -1,10 +1,18 @@
-import type { IUser, IUnverifiedUser, ReviewLevelCount } from "@/types";
-import { apiFetch } from "../api/api-fetch";
+import type { IUser, IUnverifiedUser, ReviewLevelCount, UserRole } from "@/types";
+import { apiFetch, getCurrentUser } from "../api/api-fetch";
+import { getIdToken } from "firebase/auth";
 import type { IUsersNameResponse } from "../api/user/useGetAllUsers";
 import { formatDateLocal } from "@/utils/formatDate";
 import { env } from "@/config/env";
 
 const API_BASE_URL = env.apiBaseUrl();
+
+
+export type TrendGranularity =
+  | "hour"
+  | "day"
+  | "week"
+  | "month";
 
 /** One question a moderator currently holds, with its denormalised status. */
 export interface AssignedQuestion {
@@ -19,9 +27,16 @@ export interface StfModerator {
   _id: string;
   name: string;
   email: string;
+  isTrainingUser?: boolean;
   /** The questions this moderator currently holds (empty when free). A moderator is
    *  busy only while holding an entry in a blocking status; re-routed entries don't count. */
   assignedQuestionIds?: AssignedQuestion[] | null;
+}
+
+export interface PaeValidationExpert {
+  _id: string;
+  name: string;
+  email: string;
 }
 
 export class UserService {
@@ -43,6 +58,23 @@ export class UserService {
   async getModerators(): Promise<{ _id: string; name: string; email: string }[] | null> {
     return apiFetch<{ _id: string; name: string; email: string }[]>(
       `${this._baseUrl}/moderators`,
+    );
+  }
+
+  /**
+ * All users ({_id, name, email}) — based on the given roles.
+ */
+  async getUsersByRole(
+    roles: UserRole[],
+  ): Promise<{ _id: string; name: string; email: string }[] | null> {
+    const params = new URLSearchParams();
+    
+    roles.forEach((role) => {
+      params.append('role', role);
+    });
+
+    return apiFetch<{ _id: string; name: string; email: string }[]>(
+      `${this._baseUrl}/by-role?${params.toString()}`,
     );
   }
 
@@ -97,15 +129,14 @@ export class UserService {
     });
   }
 
-  async toggleUserRole(userId: string, currentRole: string, selectedRole?: string): Promise<IUser | null> {
-    if (currentRole === "admin") {
-      throw new Error("Admin role cannot be changed");
+  async toggleUserRole(userId: string, _currentRole: string, selectedRole?: string): Promise<IUser | null> {
+    // Admin targets can now be switched too — the backend (admin-only) is the source of truth.
+    if (!selectedRole) {
+      throw new Error("Please select a role");
     }
-
-    const newRole = selectedRole;
     return apiFetch<IUser>(`${this._baseUrl}/${userId}/role`, {
       method: "PATCH",
-      body: JSON.stringify({ role: newRole }),
+      body: JSON.stringify({ role: selectedRole }),
     });
   }
 
@@ -266,6 +297,13 @@ export class UserService {
     );
   }
 
+  async toggleTrainingUserStatus(userId: string, action: string): Promise<void | null> {
+    return apiFetch<void>(`${this._baseUrl}/training-users`, {
+      body: JSON.stringify({ userId, action }),
+      method: "PATCH",
+    });
+  }
+
   async getWorkingHours(
     userId: string,
     startDateTime: string,
@@ -279,5 +317,105 @@ export class UserService {
     return apiFetch<{ workingHours: number }>(
       `${this._baseUrl}/working-hours?${params.toString()}`
     );
+  }
+
+  async getReviewerLifecycle(
+    userId: string,
+    startDate: string,
+    endDate: string,
+  ): Promise<any> {
+    // console.log("getReviewerLifecycle---");
+
+    const params = new URLSearchParams();
+
+    params.append("userId", userId);
+    params.append("startDate", startDate);
+    params.append("endDate", endDate);
+
+    return apiFetch<any>(
+      `${this._baseUrl}/reviewer-lifecycle?${params.toString()}`,
+      {
+        method: "GET",
+      }
+    );
+  }
+
+    async getWorkingHoursTrends(
+      userId: string,
+      startDateTime: string,
+      endDateTime: string,
+      granularity: TrendGranularity,
+    ): Promise<any> {
+      const params = new URLSearchParams({
+        userId,
+        startDateTime,
+        endDateTime,
+        granularity
+      });
+      return apiFetch<any>(
+        `${this._baseUrl}/working-hours-trend?${params.toString()}`
+      );
+    }
+
+    async getPaeValidationExperts(): Promise<PaeValidationExpert[] | null> {
+    return apiFetch<PaeValidationExpert[]>(`${this._baseUrl}/pae-val-experts`);
+  }
+
+  /** Export an individual user's activity report matching the given time filters as a PDF blob. */
+  async exportUserActivityReport(
+    userId: string,
+    params: {
+      viewType?: "year" | "month" | "week" | "day";
+      selectedYear?: string;
+      selectedMonth?: string;
+      selectedWeek?: string;
+      selectedDay?: string;
+      customStartDateTime?: string;
+      customEndDateTime?: string;
+      startDate?: string;
+      endDate?: string;
+      sendToEmail?: boolean;
+    },
+  ): Promise<Blob | { success: boolean; message: string }> {
+    const qs = new URLSearchParams();
+    if (params.viewType) qs.append("viewType", params.viewType);
+    if (params.selectedYear) qs.append("selectedYear", params.selectedYear);
+    if (params.selectedMonth) qs.append("selectedMonth", params.selectedMonth);
+    if (params.selectedWeek) qs.append("selectedWeek", params.selectedWeek);
+    if (params.selectedDay) qs.append("selectedDay", params.selectedDay);
+    if (params.customStartDateTime)
+      qs.append("customStartDateTime", params.customStartDateTime);
+    if (params.customEndDateTime)
+      qs.append("customEndDateTime", params.customEndDateTime);
+    if (params.startDate) qs.append("startDate", params.startDate);
+    if (params.endDate) qs.append("endDate", params.endDate);
+    if (params.sendToEmail) qs.append("sendToEmail", "true");
+
+    const user = await getCurrentUser();
+    if (!user) throw new Error("User not authenticated");
+    const token = await getIdToken(user);
+
+    const res = await fetch(
+      `${this._baseUrl}/${userId}/activity-report/export?${qs.toString()}`,
+      {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token}` },
+      },
+    );
+
+    // If sending to email, expect JSON response
+    if (params.sendToEmail) {
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ message: "Failed to send report via email" }));
+        throw new Error(err.message || "Failed to send report via email");
+      }
+      return await res.json();
+    }
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: "Failed to export report" }));
+      throw new Error(err.message || "Failed to export report");
+    }
+    return await res.blob();
   }
 }

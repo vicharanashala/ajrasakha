@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnswerService } from "../../services/answerService";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
 import type {
   IReviewParmeters,
   SourceItem,
@@ -61,6 +61,7 @@ export const useReviewAnswer = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["question"] });
       queryClient.invalidateQueries({ queryKey: ["questions"] });
+      queryClient.invalidateQueries({ queryKey: ["detailed_questions"] });
     },
     onError: (error) => {
       toast.error(error.message || "Failed to submit response! Try again.");

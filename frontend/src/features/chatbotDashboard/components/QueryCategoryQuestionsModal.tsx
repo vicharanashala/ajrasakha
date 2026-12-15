@@ -87,6 +87,7 @@ interface QueryCategoryQuestionsModalProps {
   isIndiaView?: boolean;
   manualSource?: "MANUAL" | "AGRI_EXPERT" | "OUTREACH";
   effectiveDate?: string;
+  coordinatorId?: string;
 }
 
 const PAGE_SIZE = 10;
@@ -124,7 +125,8 @@ export function QueryCategoryQuestionsModal({
   safeUntracked,
   isIndiaView,
   manualSource,
-  effectiveDate
+  effectiveDate,
+  coordinatorId,
 }: QueryCategoryQuestionsModalProps) {
   const { setSelectedQuestionId, setView } = useSelectedQuestion();
 
@@ -175,7 +177,8 @@ export function QueryCategoryQuestionsModal({
     tag,
     userId,
     manualSource,
-    effectiveDate
+    effectiveDate,
+    coordinatorId,
   });
 
   const isMapView = isIndiaView ?? (!!state || !!district);
@@ -496,7 +499,9 @@ export function QueryCategoryQuestionsModal({
                         : period
                           ? `Question related to the ${period}`
                           : state && !district
-                            ? `Question releated to the ${state}`
+                            ? state === "__no_state__"
+                              ? "Questions that belong to no state"
+                              : `Question releated to the ${state}`
                             : `Question releated to the ${district}`}
             </p>
           </div>

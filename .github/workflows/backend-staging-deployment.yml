@@ -11,12 +11,13 @@
 #   image   : reviewer-api:staging  (+ :staging-<sha>)   ← different tag from production's :latest
 #   service : reviewer-backend-staging                    ← different Cloud Run service
 #
-# The GitHub secrets this workflow needs are the GCP + Docker Hub ones, plus TAILSCALE_AUTHKEY:
-#   GCP_GH_SA_KEY, GCP_PROJECT_ID, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN, TAILSCALE_AUTHKEY
+# The GitHub secrets this workflow needs are the GCP + Docker Hub ones:
+#   GCP_GH_SA_KEY, GCP_PROJECT_ID, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN
+# TAILSCALE_AUTHKEY comes from GCP Secret Manager (Tailscale_Auth_Key), not GitHub.
 #
 # Most app env vars (DB_URL, APP_PORT, VAPID_*, LGD_*, …) are configured ON the Cloud Run
 # service itself, so they're left commented out below. The deploy sets NODE_ENV=staging and
-# TAILSCALE_AUTHKEY (see the deploy step) and uses `env_vars_update_strategy: merge`, which
+# TAILSCALE_HOSTNAME (see the deploy step) and uses `env_vars_update_strategy: merge`, which
 # preserves every other variable already on the service. NODE_ENV must be exactly "staging" —
 # anything else makes the app look for ./src/modules (absent from the image) and crash with
 # ENOENT on boot.
@@ -89,7 +90,7 @@ jobs:
       - name: Build and Push Docker Image
         uses: docker/build-push-action@v5
         with:
-          context: ./backend
+          context: .
           file: ./backend/Dockerfile.app
           push: true
           platforms: linux/amd64
@@ -130,20 +131,38 @@ jobs:
           # configured on the service untouched. (The default `overwrite` would replace the
           # service's entire env with just what's listed here — do not use it.)
           #
-          # TAILSCALE_AUTHKEY is pushed here the same way production does it
-          # (backend-deployment.yml) — the container needs it at boot to join the tailnet and
+          # TAILSCALE_AUTHKEY is read from Secret Manager (Tailscale_Auth_Key), the same way
+          # production does it (backend-deployment.yml). The container needs it at boot to join the tailnet and
           # reach the AI / WhatsApp / FAQ / POP servers on 100.x. The key MUST be reusable +
           # ephemeral: every Cloud Run cold start is a new machine, so a single-use key
           # authenticates one instance and fails on the rest.
 
           secrets: |
             DB_URL=AJRASAKHA_REVIEWER_SYS_DB_URI_STAGING:latest
+            TAILSCALE_AUTHKEY=Tailscale_Auth_Key:latest
 
           env_vars: |
             NODE_ENV=staging
-            TAILSCALE_AUTHKEY=${{ secrets.TAILSCALE_AUTHKEY }}
             TAILSCALE_HOSTNAME=gcp-staging
             GCP_MEDIA_BUCKET=${{ secrets.GCP_MEDIA_BUCKET }}
+            DATA_RELEASE_URL=${{ secrets.DATA_RELEASE_URL }}
+            REVIEW_SYSTEM_AUTH_KEY=${{ secrets.REVIEW_SYSTEM_AUTH_KEY }}
+            POP_DB_URL=${{ secrets.POP_DB_URL }}
+            POP_DB_NAME=${{ secrets.POP_DB_NAME }}
+            POP_SERVICE_KEY=${{ secrets.POP_SERVICE_KEY }}
+            MINIMAX_API=${{ secrets.MINIMAX_API }}
+            MINIMAX_PORT=${{ secrets.MINIMAX_PORT }}
+            MINIMAX_API_KEY=${{ secrets.MINIMAX_API_KEY }}
+            TESTERS_DASHBOARD_SERVICE_ACCOUNT_PATH=${{ secrets.TESTERS_DASHBOARD_SERVICE_ACCOUNT_PATH }}
+            TESTERS_DASHBOARD_SHEETS=${{ secrets.TESTERS_DASHBOARD_SHEETS }}
+            ZOHO_CLIENT_ID=${{ secrets.ZOHO_CLIENT_ID }}
+            ZOHO_CLIENT_SECRET=${{ secrets.ZOHO_CLIENT_SECRET }}
+            ZOHO_REFRESH_TOKEN=${{ secrets.ZOHO_REFRESH_TOKEN }}
+            ZOHO_ORG_ID=${{ secrets.ZOHO_ORG_ID }}
+            ZOHO_ACCOUNTS_DOMAIN=${{ secrets.ZOHO_ACCOUNTS_DOMAIN }}
+            ZOHO_API_DOMAIN=${{ secrets.ZOHO_API_DOMAIN }}
+            CHEMICAL_CHECK_PORT=${{ secrets.CHEMICAL_CHECK_PORT}}
+            GDB_CLEANING_DB_URL=${{ secrets.GDB_CLEANING_DB_URL}}
           env_vars_update_strategy: merge
 
           # ── The remaining app env vars are NOT set from here ───────────────────
