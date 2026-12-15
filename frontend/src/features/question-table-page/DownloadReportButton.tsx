@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../../components/atoms/button";
 import { Download, Loader2, CalendarIcon } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
 import { QuestionService } from "@/hooks/services/questionService";
 import {
   Dialog,
@@ -34,20 +34,22 @@ export const DownloadReportButton = ({ onOpenDialog }: { onOpenDialog?: () => vo
     }
 
     // Check if date range is more than 1 month
-    const oneMonthInMs = 31 * 24 * 60 * 60 * 1000; // 31 days
-    const diffInMs =
-      downloadDateRange.to.getTime() - downloadDateRange.from.getTime();
+    // const oneMonthInMs = 31 * 24 * 60 * 60 * 1000; // 31 days
+    // const diffInMs =
+    //   downloadDateRange.to.getTime() - downloadDateRange.from.getTime();
 
-    if (diffInMs > oneMonthInMs) {
-      toast.error(
-        "Date range cannot exceed 1 month. Please select a shorter range."
-      );
-      return;
-    }
+    // if (diffInMs > oneMonthInMs) {
+    //   toast.error(
+    //     "Date range cannot exceed 1 month. Please select a shorter range."
+    //   );
+    //   return;
+    // }
 
+    let toastId;
+    // No range cap: the backend streams the report, so any range is fine.
     try {
       setIsDownloading(true);
-      toast.info("Preparing download...");
+      toastId = toast.loading("Preparing download...");
 
       const startDate = formatDateLocal(downloadDateRange.from);
       const endDate = formatDateLocal(downloadDateRange.to);
@@ -69,9 +71,11 @@ export const DownloadReportButton = ({ onOpenDialog }: { onOpenDialog?: () => vo
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
 
+      if (toastId) toast.dismiss(toastId);
       toast.success("Report downloaded successfully!");
       setIsDateDialogOpen(false);
     } catch (error) {
+      if (toastId) toast.dismiss(toastId);
       console.error("Download error:", error);
       const errorMessage = error instanceof Error ? error.message : "Failed to download report";
       toast.error(errorMessage);
@@ -110,15 +114,11 @@ export const DownloadReportButton = ({ onOpenDialog }: { onOpenDialog?: () => vo
         <DialogContent className="max-w-[min(90vw,800px)] w-full max-h-[90vh] overflow-hidden flex flex-col p-4">
           <DialogHeader className="space-y-2 flex-shrink-0">
             <DialogTitle className="text-lg font-semibold">
-              Select Date Range (Max 1 Month)
+              Select Date Range
             </DialogTitle>
             <div className="text-xs text-muted-foreground bg-muted/50 p-2 rounded-md border">
-              Select a date range to download questions with 2 consecutive
-              approvals.
-              <span className="font-semibold text-foreground">
-                {" "}
-                Maximum range: 1 month.
-              </span>
+              Select a date range to download every question with a
+              modification or rejection reason in that range.
             </div>
           </DialogHeader>
           <div className="space-y-3 overflow-y-auto flex-1 py-2">

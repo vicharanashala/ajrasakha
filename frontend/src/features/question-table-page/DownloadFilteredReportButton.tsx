@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "../../components/atoms/button";
 import { Download, Loader2, Filter, Sprout, X, ChevronDown } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
 import { QuestionService } from "@/hooks/services/questionService";
 import {
   Dialog,
@@ -193,7 +193,7 @@ export const DownloadFilteredReportButton = ({ onOpenDialog }: { onOpenDialog?: 
     allUsers: string[];
     /** Optional per-approver question count (userId -> count string). */
     userCounts: Record<string, string>;
-    /** Total questions to sample across approvers (default 50). */
+    /** Optional total questions to sample across approvers (blank = all, no cap). */
     totalCount: string;
     hiddenQuestions: boolean;
     duplicateQuestions: boolean;
@@ -209,7 +209,7 @@ export const DownloadFilteredReportButton = ({ onOpenDialog }: { onOpenDialog?: 
     sources: [],
     allUsers: [],
     userCounts: {},
-    totalCount: "50",
+    totalCount: "",
     hiddenQuestions: false,
     duplicateQuestions: false,
     ...getDefaultDates(),
@@ -225,9 +225,10 @@ export const DownloadFilteredReportButton = ({ onOpenDialog }: { onOpenDialog?: 
       return;
     }
 
+    let toastId;
     try {
       setIsDownloading(true);
-      toast.info("Preparing download...");
+      toastId = toast.loading("Preparing download...");
 
       const blob = await questionService.downloadFilteredReport({
         state: filters.states.length > 0 ? filters.states.join(",") : "all",
@@ -280,9 +281,11 @@ export const DownloadFilteredReportButton = ({ onOpenDialog }: { onOpenDialog?: 
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
 
+      if (toastId) toast.dismiss(toastId);
       toast.success("Filtered report downloaded successfully!");
       setIsDialogOpen(false);
     } catch (error) {
+      if (toastId) toast.dismiss(toastId);
       console.error("Download error:", error);
       const errorMessage = error instanceof Error ? error.message : "Failed to download filtered report";
       toast.error(errorMessage);
@@ -331,7 +334,7 @@ export const DownloadFilteredReportButton = ({ onOpenDialog }: { onOpenDialog?: 
       sources: [],
       allUsers: [],
       userCounts: {},
-      totalCount: "50",
+      totalCount: "",
       hiddenQuestions: false,
       duplicateQuestions: false,
       ...getDefaultDates(),
@@ -535,21 +538,20 @@ export const DownloadFilteredReportButton = ({ onOpenDialog }: { onOpenDialog?: 
                   {/* Total questions — split equally across approvers who have no explicit count */}
                   <div className="flex items-center gap-2">
                     <Label className="text-xs text-muted-foreground whitespace-nowrap">
-                      Total questions (max 50)
+                      Total questions (optional)
                     </Label>
                     <Input
                       type="number"
                       min={1}
-                      max={50}
                       value={filters.totalCount}
                       onChange={(e) => {
-                        // Cap the total at 50.
+                        // No upper cap; blank = export every matching question.
                         const raw = e.target.value;
                         const n = Number(raw);
-                        const next = raw === "" ? "" : Number.isFinite(n) ? String(Math.min(50, Math.max(1, Math.floor(n)))) : filters.totalCount;
+                        const next = raw === "" ? "" : Number.isFinite(n) ? String(Math.max(1, Math.floor(n))) : filters.totalCount;
                         setFilters(prev => ({ ...prev, totalCount: next }));
                       }}
-                      placeholder="50"
+                      placeholder="All"
                       className="h-8 w-24"
                     />
                   </div>
@@ -587,7 +589,7 @@ export const DownloadFilteredReportButton = ({ onOpenDialog }: { onOpenDialog?: 
                     })}
                   </div>
                   <p className="text-[11px] text-muted-foreground">
-                    Leave a count blank to split the total equally. Questions are picked randomly; if someone data not available, the rest fill from others.
+                    Leave everything blank to download all questions approved by the selected users. A count picks that many questions randomly; a blank per-user count shares the total equally, and if someone's data is not available the rest fill from others.
                   </p>
                 </div>
               )}

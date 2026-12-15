@@ -21,7 +21,7 @@ import {
   ISimilarQuestion,
   ICheckStatusResponse
 } from '#root/shared/interfaces/models.js';
-import {ClientSession, ObjectId} from 'mongodb';
+import {ClientSession, Document, FindCursor, ObjectId} from 'mongodb';
 import {RawQueueQuestionRow} from '#root/modules/question/interfaces/IQuestionService.js';
 
 /**
@@ -551,6 +551,26 @@ export interface IQuestionRepository {
     useDuplicateCollection?: boolean,
     limit?: number,
   ): Promise<IQuestion[]>;
+
+  /** Batched cursor over matching questions (newest first) — for streamed reports. */
+  streamQuestionsByFilters(
+    filters: any,
+    projection?: Document,
+    batchSize?: number,
+  ): Promise<FindCursor<IQuestion>>;
+
+  countQuestionsByFilters(filters: any): Promise<number>;
+
+  /** Server-side random sample of matching question ids. */
+  sampleQuestionIdsByFilters(filters: any, size: number): Promise<ObjectId[]>;
+
+  /** Count / max submission-history length / any-closedAt for matching questions,
+   *  computed in Mongo so a streamed report can write its header first. */
+  getFilteredReportShape(filters: any): Promise<{
+    count: number;
+    maxHistoryLength: number;
+    hasClosedAt: boolean;
+  }>;
 
   getAllQuestionEmbeddings(
     session?: ClientSession,
