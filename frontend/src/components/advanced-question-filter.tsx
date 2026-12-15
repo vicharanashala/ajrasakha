@@ -25,6 +25,7 @@ import { Checkbox } from "@/components/atoms/checkbox";
 import { Input } from "@/components/atoms/input";
 import { StateMultiSelect } from "./atoms/StateMultiSelect";
 import { CropMultiSelect } from "./atoms/CropMultiSelect";
+import { DomainMultiSelect } from "./atoms/DomainMultiSelect";
 import {
   Filter,
   FileText,
@@ -59,6 +60,7 @@ import {
   Copy,
   AlertCircle,
   Zap,
+  MessageCircle,
 } from "lucide-react";
 import { useGetAllUsers } from "@/hooks/api/user/useGetAllUsers";
 import {
@@ -72,9 +74,10 @@ import { useGetAllCrops } from "@/hooks/api/crop/useGetAllCrops";
 import { useGetStates } from "@/hooks/api/location/useLocations";
 export { STATES, CROPS, DOMAINS };
 import { DateRangeFilter } from "./DateRangeFilter";
-import { TopRightBadge } from "./NewBadge";
+import { useKeyboardShortcuts } from "@/hooks/ui/useKeyboardShortcuts";
+import { ShortcutKey, isDialogOpen } from "@/components/atoms/shortcut-key";
 
-export type QuestionFilterStatus = "all" | "open" | "in-review" | "closed" | "pae_submitted" | "draft" | "hold" | "dynamic" | "auditor_review" | "queue_duplicate";
+export type QuestionFilterStatus = "all" | "open" | "in-review" | "closed" | "pae_submitted" | "draft" | "hold" | "dynamic" | "static_dynamic" | "auditor_review" | "queue_duplicate";
 export type QuestionDateRangeFilter =
   | "all"
   | "today"
@@ -83,7 +86,7 @@ export type QuestionDateRangeFilter =
   | "quarter"
   | "year";
 
-export type QuestionSourceFilter = "all" | "AJRASAKHA" | "AGRI_EXPERT" | "WHATSAPP" | "OUTREACH";
+export type QuestionSourceFilter = "all" | "AJRASAKHA" | "AGRI_EXPERT" | "WHATSAPP" | "OUTREACH" | "QUESTION_COLLECTION";
 // New Type
 export type QuestionPriorityFilter = "all" | "high" | "low" | "medium" | "critical";
 export type QuestionTimeRange = {
@@ -110,7 +113,8 @@ export type AdvanceFilterValues = {
   answersCount: [number, number];
   dateRange: QuestionDateRangeFilter;
   user: string;
-  domain: string;
+  assignedUser?: string;
+  domain: string; // multi-select stored as a comma-joined string ("all" = none)
   crop: string;
   crops?: string[]; // multi-select for expert Preferences filter
   normalised_crop: string;
@@ -131,12 +135,15 @@ export type AdvanceFilterValues = {
   unallocatedQuestions?: boolean;
   pae_review?: boolean;
   is_non_agri?: boolean;
+  is_dynamic?: boolean;
   is_testing?: boolean;
   /** When set, filters to questions whose moderatorId matches this ID (dedicated tab). */
   moderatorId?: string;
+  isTrainingQuestion?: boolean; // New property for training questions
   /** Dedicated tab for gate keepers / auditors — filters by their assigned questions. */
   gateKeeperId?: string;
   auditorId?: string;
+  feedbackFilter?: "all" | "open" | "closed";
 };
 
 
@@ -152,6 +159,8 @@ interface AdvanceFilterDialogProps {
   onReset: () => void;
   isForQA: boolean;
   setIsSidebarOpen: (value: boolean) => void;
+  /** Optional single-key shortcut that opens the dialog. */
+  shortcut?: string;
 }
 
 type SearchableFilterSelectOption = {
@@ -234,8 +243,11 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
   onReset,
   isForQA,
   setIsSidebarOpen,
+  shortcut,
 }) => {
   const [open, setOpen] = useState(false);
+  // Optional single-key shortcut that opens this dialog from the questions page.
+  useKeyboardShortcuts(shortcut ? [{ key: shortcut, handler: () => setOpen(true) }] : [], () => !isDialogOpen());
   const { data: userNameReponse, isLoading } = useGetAllUsers();
   const { data: cropsData } = useGetAllCrops({ type: "crop", limit: 500 });
   const dbCrops = cropsData?.crops || [];
@@ -254,7 +266,6 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
         <div className="flex items-center gap-2 ">
           <Eye className="w-4 h-4 text-primary" />
           <span>All Statuses</span>
-          <TopRightBadge label="new" />
         </div>
       ),
     },
@@ -359,6 +370,16 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
       ),
     },
     {
+      value: "static_dynamic",
+      searchText: "Static Dynamic",
+      children: (
+        <div className="flex items-center gap-2">
+          <Zap className="w-4 h-4 text-amber-500" />
+          <span>Static Dynamic</span>
+        </div>
+      ),
+    },
+    {
       value: "non_agri",
       searchText: "Non Agri",
       children: (
@@ -409,15 +430,6 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
     })),
   ];
 
-  const domainOptions: SearchableFilterSelectOption[] = [
-    { value: "all", searchText: "All Domains", children: "All Domains" },
-    ...DOMAINS.map((domain) => ({
-      value: domain,
-      searchText: domain,
-      children: domain,
-    })),
-  ];
-
   const userOptions: SearchableFilterSelectOption[] = [
     { value: "all", searchText: "All Users", children: "All Users" },
     ...users.map((user) => ({
@@ -438,7 +450,6 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
       <DialogTrigger asChild>
         <button className="  w-full flex items-center justify-between p-4 bg-white dark:bg-[#1a1a1a] hover:bg-purple-50 dark:hover:bg-purple-500/5 border border-gray-200 dark:border-gray-800 hover:border-purple-500/50 rounded-xl group transition-all shadow-sm dark:shadow-none relative">
           <div className="flex items-center gap-3 w-full ">
-            <TopRightBadge label="new" left={0} />
             <div className="w-10 h-10 rounded-lg bg-purple-100 dark:bg-purple-500/10 flex items-center justify-center text-purple-500 dark:text-purple-400">
               <Settings size={20} />
             </div>
@@ -461,6 +472,7 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
               <p className="text-[11px] text-gray-500">Advanced Filters</p>
             </div>
           </div>
+          {shortcut && <ShortcutKey keyLabel={shortcut} className="ms-3" />}
         </button>
       </DialogTrigger>
 
@@ -496,6 +508,7 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
                     <FileText className="h-4 w-4 text-primary" />
                     Question Status
                   </Label>
+                  
                     <SearchableFilterSelect
                     value={advanceFilter.status}
                     onValueChange={(v) => {
@@ -507,14 +520,13 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
                 </div>
               )}
 
-              <div className="space-y-2 min-w-0 cursor-not-allowed">
+              <div className="space-y-2 min-w-0">
                 <Label className="flex items-center gap-2 text-sm font-semibold">
                   <MessageSquare className="h-4 w-4 text-primary" />
                   Source
                 </Label>
                 <Select
                   value={advanceFilter.source}
-                  disabled
                   onValueChange={(v) => handleDialogChange("source", v)}
                 >
                   <SelectTrigger className="bg-background w-full">
@@ -531,7 +543,7 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
                     <SelectItem value="AJRASAKHA">
                       <div className="flex items-center gap-2">
                         <Bot className="w-4 h-4 text-primary" />
-                        <span>Ajrasakha </span>
+                        <span>Ajrasakha</span>
                       </div>
                     </SelectItem>
 
@@ -544,8 +556,8 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
 
                     <SelectItem value="WHATSAPP">
                       <div className="flex items-center gap-2">
-                        <UserRound className="w-4 h-4 text-primary" />
-                        <span>Whatsapp</span>
+                        <MessageCircle className="w-4 h-4 text-green-500" />
+                        <span>WhatsApp</span>
                       </div>
                     </SelectItem>
 
@@ -553,6 +565,13 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
                       <div className="flex items-center gap-2">
                         <Radio className="w-4 h-4 text-primary" />
                         <span>Outreach</span>
+                      </div>
+                    </SelectItem>
+
+                    <SelectItem value="QUESTION_COLLECTION">
+                      <div className="flex items-center gap-2">
+                        <FileText className="w-4 h-4 text-primary" />
+                        <span>AnnaData</span>
                       </div>
                     </SelectItem>
                   </SelectContent>
@@ -667,10 +686,19 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
                   <Globe className="h-4 w-4 text-primary" />
                   Domain
                 </Label>
-                <SearchableFilterSelect
-                  value={advanceFilter.domain}
-                  onValueChange={(v) => handleDialogChange("domain", v)}
-                  options={domainOptions}
+                <DomainMultiSelect
+                  selected={
+                    advanceFilter.domain && advanceFilter.domain !== "all"
+                      ? advanceFilter.domain.split(",").filter(Boolean)
+                      : []
+                  }
+                  onChange={(next) =>
+                    handleDialogChange(
+                      "domain",
+                      next.length > 0 ? next.join(",") : "all",
+                    )
+                  }
+                  searchable
                 />
               </div>
 
@@ -888,6 +916,89 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
                   </SelectContent>
                 </Select>
               </div>
+
+              <div className="space-y-2 min-w-0">
+                <Label className="flex items-center gap-2 text-sm font-semibold">
+                  <UserIcon className="h-4 w-4 text-primary" />
+                  Assigned User
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        className="text-muted-foreground hover:text-primary transition-colors"
+                      >
+                        <Info className="h-4 w-4" />
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" className="max-w-xs text-sm">
+                      <p>
+                        Shows questions currently pending an initial answer or active review from the selected user.
+                      </p>
+                    </TooltipContent>
+                  </Tooltip>
+                </Label>
+
+                {isLoading ? (
+                  <Select value={advanceFilter.assignedUser} disabled>
+                    <SelectTrigger className="bg-background w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <div className="flex items-center justify-center p-3">
+                        <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                        <span className="ml-2 text-sm text-muted-foreground">
+                          Loading users...
+                        </span>
+                      </div>
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <SearchableFilterSelect
+                    value={advanceFilter.assignedUser}
+                    onValueChange={(v) => handleDialogChange("assignedUser", v)}
+                    options={userOptions}
+                  />
+                )}
+              </div>
+            </div>
+
+            <Separator />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-2 min-w-0">
+                <Label className="flex items-center gap-2 text-sm font-semibold">
+                  <MessageSquare className="h-4 w-4 text-primary" />
+                  Feedbacks
+                </Label>
+                <Select
+                  value={advanceFilter.feedbackFilter || "all"}
+                  onValueChange={(v) => handleDialogChange("feedbackFilter", v)}
+                >
+                  <SelectTrigger className="bg-background w-full">
+                    <SelectValue placeholder="Select Feedbacks" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">
+                      <div className="flex items-center gap-2">
+                        <Globe className="w-4 h-4 text-primary" />
+                        <span>All</span>
+                      </div>
+                    </SelectItem>
+                    <SelectItem value="open">
+                      <div className="flex items-center gap-2">
+                        <Circle className="w-4 h-4 text-yellow-500 fill-yellow-500/20" />
+                        <span>Open</span>
+                      </div>
+                    </SelectItem>
+                    <SelectItem value="closed">
+                      <div className="flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-green-500 fill-green-500/20" />
+                        <span>Closed</span>
+                      </div>
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
             <Separator />
@@ -1048,16 +1159,24 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
                                   ? "crop"
                                   : key === "closedInTwoHrs"
                                     ? "Question closed in 2 hrs"
-                                    : key;
+                                    : key === "assignedUser"
+                                      ? "Assigned User"
+                                      : key === "feedbackFilter"
+                                        ? "Feedbacks"
+                                        : key;
 
                       const displayValue =
-                        (key === "states" || key === "normalisedCrops") && Array.isArray(value)
-                          ? (value as string[]).join(", ")
-                          : Array.isArray(value)
-                            ? `${value[0]}-${value[1]}`
-                            : typeof value === "boolean"
-                              ? "Yes"
-                              : (value as string);
+                        key === "assignedUser"
+                          ? users.find((u) => u._id === value)?.userName || (value as string)
+                          : key === "user"
+                            ? users.find((u) => u._id === value)?.userName || (value as string)
+                            : (key === "states" || key === "normalisedCrops") && Array.isArray(value)
+                              ? (value as string[]).join(", ")
+                              : Array.isArray(value)
+                                ? `${value[0]}-${value[1]}`
+                                : typeof value === "boolean"
+                                  ? "Yes"
+                                  : (value as string);
 
                       return (
                         <Badge
@@ -1111,6 +1230,7 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
                   normalisedCrops: [],
                   priority: "all",
                   user: "all",
+                  assignedUser: "all",
                   domain: "all",
                   review_level: "all",
                   closedInTwoHrs: false,
@@ -1122,6 +1242,7 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
                   consecutiveApprovals: "all",
                   autoAllocateFilter: "all",
                   autoAllocateModeratorFilter: "all",
+                  feedbackFilter: "all",
                   unallocatedQuestions: false,
                   is_testing: false,
                 });

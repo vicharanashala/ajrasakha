@@ -6,6 +6,7 @@ import { useDomainSpikes } from "./hooks/useDomainSpikes";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/atoms/tooltip";
 import { useQueryClient } from "@tanstack/react-query";
 import CountUp from "react-countup";
+import { formatCount } from "./utils/dashboardHelpers";
 
 interface Alert {
   id: number;
@@ -25,6 +26,8 @@ interface AlertCardProps {
   source: "vicharanashala" | "annam" | "whatsapp";
   onInactiveWhatsAppUsersClick?: () => void;
   isFetching?: boolean;
+  hideLowFeedback?: boolean;
+  coordinatorId?: string;
 }
 
 export function AlertCard({
@@ -38,6 +41,8 @@ export function AlertCard({
   source,
   onInactiveWhatsAppUsersClick,
   isFetching,
+  hideLowFeedback = false,
+  coordinatorId,
 }: AlertCardProps) {
   const [isSpikesModalOpen, setIsSpikesModalOpen] = useState(false);
 
@@ -133,8 +138,8 @@ export function AlertCard({
           </div>
         </div>
         <div className="px-2 py-1 rounded-full bg-red-100 dark:bg-red-900/40">
-          <span className="text-sm font-bold text-red-600 dark:text-red-400">
-            <CountUp end={inactiveUsersLast3Days} duration={1.5} preserveValue />
+          <span className="text-sm font-bold text-red-600 dark:text-red-400" title={inactiveUsersLast3Days >= 10000 ? inactiveUsersLast3Days.toLocaleString() : undefined}>
+            <CountUp end={inactiveUsersLast3Days} duration={1.5} preserveValue formattingFn={formatCount} />
           </span>
         </div>
       </div>
@@ -175,16 +180,16 @@ export function AlertCard({
           </div>
         </div>
         <div className="px-2 py-1 rounded-full bg-amber-100 dark:bg-amber-900/40">
-          <span className="text-sm font-bold text-amber-600 dark:text-amber-400">
+          <span className="text-sm font-bold text-amber-600 dark:text-amber-400" title={duplicateQuestionsCount != null && duplicateQuestionsCount >= 10000 ? duplicateQuestionsCount.toLocaleString() : undefined}>
             {duplicateQuestionsCount != null ? (
-              <CountUp end={duplicateQuestionsCount} duration={1.5} preserveValue />
+              <CountUp end={duplicateQuestionsCount} duration={1.5} preserveValue formattingFn={formatCount} />
             ) : "—"}
           </span>
         </div>
       </div>
 
       {/* Low Feedback Users Row */}
-      {source !== "whatsapp" && (
+      {source !== "whatsapp" && !hideLowFeedback && (
         <div
           className="flex items-center justify-between rounded-lg p-3 mb-2.5 border border-orange-200 dark:border-orange-800/40 bg-orange-50 dark:bg-orange-950/30 cursor-pointer hover:bg-orange-100 dark:hover:bg-orange-950/50 transition-colors"
           onClick={() => onLowFeedbackClick?.()}
@@ -219,9 +224,9 @@ export function AlertCard({
             </div>
           </div>
           <div className="px-2 py-1 rounded-full bg-orange-100 dark:bg-orange-900/40">
-            <span className="text-sm font-bold text-orange-600 dark:text-orange-400">
+            <span className="text-sm font-bold text-orange-600 dark:text-orange-400" title={lowFeedbackUsersCount != null && lowFeedbackUsersCount >= 10000 ? lowFeedbackUsersCount.toLocaleString() : undefined}>
               {lowFeedbackUsersCount != null ? (
-                <CountUp end={lowFeedbackUsersCount} duration={1.5} preserveValue />
+                <CountUp end={lowFeedbackUsersCount} duration={1.5} preserveValue formattingFn={formatCount} />
               ) : "—"}
             </span>
           </div>
@@ -284,7 +289,10 @@ export function AlertCard({
       <div className="flex-1" />
 
       {isSpikesModalOpen && (
-        <DomainSpikesModal onClose={() => setIsSpikesModalOpen(false)} />
+        <DomainSpikesModal
+          onClose={() => setIsSpikesModalOpen(false)}
+          coordinatorId={coordinatorId}
+        />
       )}
     </div>
   );

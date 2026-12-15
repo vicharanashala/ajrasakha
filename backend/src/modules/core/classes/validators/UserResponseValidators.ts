@@ -273,6 +273,14 @@ export class UserHistoryUserDetailsResponse {
   @IsOptional()
   @IsBoolean()
   special_task_force?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isTrainingUser?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  sendDailyReport?: boolean;
 }
 
 export class UserHistoryResponse {

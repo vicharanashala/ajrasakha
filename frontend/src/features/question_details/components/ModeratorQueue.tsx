@@ -16,14 +16,16 @@ import { Switch } from "@/components/atoms/switch";
 import { useChangeModerator } from "@/hooks/api/question/useChangeModerator";
 import { useRemoveModerator } from "@/hooks/api/question/useRemoveModerator";
 import { useUpdateQuestion } from "@/hooks/api/question/useUpdateQuestion";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
 import { useGetStfModerators } from "@/hooks/api/user/useGetStfModerators";
 import { BLOCKING_ASSIGNED_STATUSES } from "@/hooks/services/userService";
 import { ConfirmationModal } from "@/components/confirmation-modal";
 import {
   CalendarClock,
   CheckCheck,
+  ChevronDown,
   Clock,
+  GraduationCap,
   Info,
   Loader2,
   Trash2,
@@ -40,10 +42,13 @@ import {
   TooltipTrigger,
 } from "@/components/atoms/tooltip";
 import { formatDuration } from "../utils/formatDate";
+import { motion, AnimatePresence } from "framer-motion";
+import { cn } from "@/lib/utils";
 
 interface ModeratorQueueProps {
   question: IQuestionFullData;
   currentUser: IUser;
+  initialOpen?: boolean;
 }
 
 /**
@@ -53,10 +58,16 @@ interface ModeratorQueueProps {
  * it (single-select modal, styled like "Select Experts Manually") while the question
  * is still in-review or re-routed.
  */
-export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) => {
+export const ModeratorQueue = ({
+  question,
+  currentUser,
+  initialOpen = false,
+}: ModeratorQueueProps) => {
+  const [isOpen, setIsOpen] = useState(initialOpen);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedModId, setSelectedModId] = useState<string>("");
   const [searchTerm, setSearchTerm] = useState("");
+  const isTrainingQuestion = question.isTrainingQuestion === true;
 
   const { data: stfModerators, isLoading: stfModeratorsLoading } =
     useGetStfModerators(isModalOpen);
@@ -97,7 +108,6 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
         m.email?.toLowerCase().includes(term)
     );
   }, [stfModerators, searchTerm]);
-
   // The moderator queue is visible to everyone (including experts) as read-only;
   // only moderators/admins get the management controls (auto-allocate toggle,
   // Select Moderator, Remove Moderator).
@@ -107,6 +117,8 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
     currentUser.role === "admin" ||
     currentUser.role === "gate_keeper" ||
     currentUser.role === "auditor";
+  // Testers can view allocation status but cannot toggle it
+  const canViewModeratorAllocationStatus = canManageModerator || currentUser.role === "tester";
 
   // Dynamic / duplicate questions and anything in auditor review go through the
   // Gate Keeper → Auditor flow, not normal moderator allocation — hide all
@@ -187,12 +199,15 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
       <div className="flex flex-col gap-4 pb-6 border-b border-border">
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           {/* LEFT SECTION */}
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-primary/10">
+          <div
+            onClick={() => setIsOpen((prev) => !prev)}
+            className="flex items-center gap-3 cursor-pointer select-none group"
+          >
+            <div className="p-2.5 rounded-xl bg-primary/10 group-hover:bg-primary/20 transition-colors">
               <UserCheck className="w-6 h-6 text-primary" />
             </div>
             <div>
-              <h2 className="text-2xl font-semibold text-foreground">
+              <h2 className="text-xl sm:text-2xl font-semibold text-foreground group-hover:text-primary transition-colors">
                 Moderator Queue
               </h2>
               <p className="text-sm text-muted-foreground mt-1">
@@ -263,9 +278,9 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
               </Button>
             )}
 
-            {/* Non-managers (gate keeper / auditor) get a read-only field indicating
+            {/* Non-managers (gate keeper / auditor / tester) get a read-only field indicating
                 whether moderator auto-allocation is on or off. */}
-            {!canManageModerator && (
+            {canViewModeratorAllocationStatus && !canManageModerator && (
               <div className="flex items-center gap-2 bg-card p-3 rounded-lg border border-border shadow-sm w-full sm:w-auto">
                 <span
                   className={`h-2.5 w-2.5 rounded-full ${
@@ -277,9 +292,48 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
                 </span>
               </div>
             )}
+
+            <Button
+              variant="default"
+              size="sm"
+              className="h-9 mr-2 w-9 p-0 rounded-lg hover:bg-muted"
+              title={isOpen ? "Collapse" : "Expand"}
+              onClick={() => setIsOpen((prev) => !prev)}
+            >
+              <ChevronDown
+                className={cn(
+                  "h-5 w-5 transition-transform duration-300 ease-in-out",
+                  isOpen ? "rotate-180" : ""
+                )}
+              />
+            </Button>
           </div>
         </div>
       </div>
+
+      <AnimatePresence initial={false}>
+        {isOpen && (
+          <motion.div
+            key="moderator-queue-content"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{
+              height: "auto",
+              opacity: 1,
+              transition: {
+                height: { duration: 0.35, ease: [0.25, 0.1, 0.25, 1.0] },
+                opacity: { duration: 0.25, delay: 0.05 },
+              },
+            }}
+            exit={{
+              height: 0,
+              opacity: 0,
+              transition: {
+                height: { duration: 0.28, ease: [0.25, 0.1, 0.25, 1.0] },
+                opacity: { duration: 0.18 },
+              },
+            }}
+            className="overflow-hidden"
+          >
 
       {/* Assigned moderator — circular node, same style as the expert allocation cards.
           On hover the card flips to reveal the moderation timeline (assigned / completed
@@ -332,7 +386,7 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
                     className="text-xs font-semibold text-foreground truncate"
                     title={assignedModerator.name}
                   >
-                    {assignedModerator.name?.slice(0, 15)}
+                    {assignedModerator.name?.slice(0, 15)}sdsdsd
                     {assignedModerator.name?.length > 15 ? "..." : ""}
                   </p>
                   <p
@@ -427,6 +481,9 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
           </div>
         </div>
       )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Select-moderator modal — same layout as "Select Experts Manually" (single-select) */}
       <Dialog open={isModalOpen} onOpenChange={(open) => (open ? setIsModalOpen(true) : closeModal())}>
@@ -491,6 +548,8 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
               {!stfModeratorsLoading &&
                 filteredModerators.map((mod) => {
                   const isSelected = selectedModId === mod._id;
+                  const isTrainingModerator = mod.isTrainingUser === true;
+                  const isModeratorDisabled = isTrainingQuestion !== isTrainingModerator;
                   // Busy only if holding a question in a blocking status (in-review /
                   // duplicate). Re-routed (and other) held questions don't count.
                   const blockingCount =
@@ -502,7 +561,9 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
                       key={mod._id}
                       htmlFor={`mod-${mod._id}`}
                       className={`flex items-start space-x-3 p-3 rounded-lg cursor-pointer transition-colors ${
-                        isSelected
+                        isModeratorDisabled
+                          ? "cursor-not-allowed opacity-60"
+                          : isSelected
                           ? "bg-primary/10 ring-1 ring-primary/40"
                           : "hover:bg-muted/50"
                       }`}
@@ -516,13 +577,22 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
                         type="radio"
                         name="moderator"
                         checked={isSelected}
-                        onChange={() => setSelectedModId(mod._id)}
-                        className="mt-1 h-4 w-4 accent-primary cursor-pointer"
+                        disabled={isModeratorDisabled}
+                        onChange={() => {
+                          if (isModeratorDisabled) return;
+                          setSelectedModId(mod._id);
+                        }}
+                        className="mt-1 h-4 w-4 accent-primary cursor-pointer disabled:cursor-not-allowed"
                       />
 
                       <div className="flex-1 min-w-0">
-                        <div className="font-medium truncate" title={mod.name}>
+                        
+                        <div className="font-medium truncate flex gap-1" title={mod.name}>
                           {mod.name}
+                          {
+                            mod.isTrainingUser &&
+                            <GraduationCap className="w-3.5 h-5 fill-violet-500 pb-2" />
+                          }
                         </div>
                         <div
                           className="text-xs text-muted-foreground truncate"
@@ -530,6 +600,13 @@ export const ModeratorQueue = ({ question, currentUser }: ModeratorQueueProps) =
                         >
                           {mod.email}
                         </div>
+                        {isModeratorDisabled && (
+                          <div className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                            {isTrainingQuestion
+                              ? "Disabled: training questions require a training user."
+                              : "Disabled: normal questions require a normal user."}
+                          </div>
+                        )}
                       </div>
 
                       {/* Availability — busy only when holding a blocking-status question */}

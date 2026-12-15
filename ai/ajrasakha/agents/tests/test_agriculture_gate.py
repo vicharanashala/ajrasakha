@@ -126,6 +126,7 @@ def test_graph_includes_upload_reviewer_only_node():
     assert "upload_reviewer_only" in graph.nodes
     assert "non_agriculture_reply" in graph.nodes
     assert "weather_unavailable_reply" in graph.nodes
+    assert "mandi_unavailable_reply" in graph.nodes
 
 
 def test_non_agriculture_graph_path_is_terminal_and_isolated():
@@ -160,8 +161,19 @@ def test_weather_unavailable_graph_path_is_terminal():
     assert outgoing == {"__end__"}
 
 
+def test_mandi_unavailable_graph_path_is_terminal():
+    edges = {(edge.source, edge.target) for edge in graph.get_graph().edges}
+    outgoing = {
+        edge.target for edge in graph.get_graph().edges
+        if edge.source == "mandi_unavailable_reply"
+    }
+
+    assert ("execute_plan", "mandi_unavailable_reply") in edges
+    assert outgoing == {"__end__"}
+
+
 @pytest.mark.asyncio
-async def test_upload_reviewer_only_node_ignores_reviewer_answer_text():
+async def test_upload_reviewer_only_without_location_mcp_ignores_reviewer_answer_text():
     from ajrasakha.agents.plan_executor import upload_reviewer_only_node
 
     reviewer_payload = json.dumps({"answer_text": "Cached answer about money"})
@@ -191,15 +203,12 @@ async def test_upload_reviewer_only_node_ignores_reviewer_answer_text():
 
     mock_reviewer = MagicMock()
     mock_reviewer.name = "upload_question_to_reviewer_system"
-    mock_location = MagicMock()
-    mock_location.name = "location_information_tool"
-
     with patch(
         "ajrasakha.agents.plan_executor.get_main_tool_node",
         AsyncMock(return_value=mock_tool_node),
     ), patch(
-        "ajrasakha.agents.plan_executor.get_location_tool",
-        AsyncMock(return_value=mock_location),
+        "ajrasakha.agents.tool_registry.get_location_tool",
+        AsyncMock(return_value=None),
     ), patch(
         "ajrasakha.agents.plan_executor.get_reviewer_tool",
         AsyncMock(return_value=mock_reviewer),
@@ -213,6 +222,30 @@ async def test_upload_reviewer_only_node_ignores_reviewer_answer_text():
         isinstance(m, AIMessage) and m.content == "Cached answer about money"
         for m in result["messages"]
     )
+
+
+@pytest.mark.asyncio
+async def test_main_tool_node_registers_reviewer_after_mcp_recovers(monkeypatch):
+    from langchain_core.tools import StructuredTool
+
+    from ajrasakha.agents import tool_registry
+
+    reviewer = StructuredTool.from_function(
+        func=lambda: None,
+        name="upload_question_to_reviewer_system",
+        description="Upload a question for review.",
+    )
+    monkeypatch.setattr(tool_registry, "_main_tool_node", None)
+    monkeypatch.setattr(tool_registry, "_reviewer_tool", None)
+    get_tools = AsyncMock(side_effect=[[], [reviewer]])
+    monkeypatch.setattr(tool_registry, "get_main_tools", get_tools)
+
+    initial_node = await tool_registry.get_main_tool_node()
+    assert reviewer.name not in initial_node.tools_by_name
+
+    monkeypatch.setattr(tool_registry, "_reviewer_tool", reviewer)
+    recovered_node = await tool_registry.get_main_tool_node()
+    assert recovered_node.tools_by_name[reviewer.name] is reviewer
 
 
 # --- Tests for crop inheritance logic ---
@@ -337,7 +370,7 @@ class TestMergeEntitiesCropInheritance:
         plan: PlannerPlan = {
             "domain": "Varieties",
             "domains": ["Varieties"],
-            "entities": {},
+            "entities": {"crop": "Paddy"},
             "rephrased_query": "Which rice variety gives the highest yield?",
         }
         messages = [HumanMessage(content="Which rice variety gives the highest yield?")]
@@ -349,5 +382,5 @@ class TestMergeEntitiesCropInheritance:
             prev_entities=prev_entities,
         )
 
-        # Current query mentions rice, so crop should be Paddy (rice is mapped to paddy in crop patterns)
+        # The planner LLM extracted Paddy for this turn, so it wins over the previous crop
         assert result.get("crop") == "Paddy"
