@@ -14,7 +14,7 @@ import {
 } from '#root/shared/interfaces/models.js';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { inject } from 'inversify';
-import { ClientSession, Collection, ObjectId } from 'mongodb';
+import { ClientSession, Collection, Document, FindCursor, ObjectId } from 'mongodb';
 import { MongoDatabase } from '../MongoDatabase.js';
 import { isValidObjectId } from '#root/utils/isValidObjectId.js';
 import {
@@ -7008,6 +7008,97 @@ export class QuestionRepository implements IQuestionRepository {
 
     return await query.toArray();
   }
+
+  /** Cursor over the questions matching `filters` (newest first). The driver pulls
+   *  `batchSize` docs per round-trip, so callers can stream any number of rows
+   *  without materialising the whole result set. Caller must close the cursor. */
+  async streamQuestionsByFilters(
+    filters: any,
+    projection?: Document,
+    batchSize = 500,
+  ): Promise<FindCursor<IQuestion>> {
+    await this.init();
+    const cursor = this.QuestionCollection.find(filters, {
+      ...(projection ? { projection } : {}),
+      batchSize,
+      allowDiskUse: true,
+    }).sort({ createdAt: -1 });
+    return cursor as unknown as FindCursor<IQuestion>;
+  }
+
+  async countQuestionsByFilters(filters: any): Promise<number> {
+    await this.init();
+    return this.QuestionCollection.countDocuments(filters);
+  }
+
+  /** Random sample of matching question ids (server-side $sample; only ids leave Mongo). */
+  async sampleQuestionIdsByFilters(
+    filters: any,
+    size: number,
+  ): Promise<ObjectId[]> {
+    await this.init();
+    if (size <= 0) return [];
+    const docs = await this.QuestionCollection.aggregate<{ _id: ObjectId }>(
+      [{ $match: filters }, { $sample: { size } }, { $project: { _id: 1 } }],
+      { allowDiskUse: true },
+    ).toArray();
+    return docs.map(d => d._id);
+  }
+
+  /** Everything a streamed report must know before writing its header row, computed
+   *  inside Mongo: matching count, the longest submission history (→ number of
+   *  Author/Level columns) and whether any question has a closedAt. */
+  async getFilteredReportShape(filters: any): Promise<{
+    count: number;
+    maxHistoryLength: number;
+    hasClosedAt: boolean;
+  }> {
+    await this.init();
+    const [shape] = await this.QuestionCollection.aggregate<{
+      count: number;
+      maxHistoryLength: number;
+      hasClosedAt: number;
+    }>(
+      [
+        { $match: filters },
+        { $project: { _id: 1, closedAt: 1 } },
+        {
+          $lookup: {
+            from: 'question_submissions',
+            let: { qid: '$_id' },
+            pipeline: [
+              { $match: { $expr: { $eq: ['$questionId', '$$qid'] } } },
+              {
+                $project: {
+                  _id: 0,
+                  n: { $size: { $ifNull: ['$history', []] } },
+                },
+              },
+            ],
+            as: 'sub',
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            count: { $sum: 1 },
+            maxHistoryLength: { $max: { $ifNull: [{ $max: '$sub.n' }, 0] } },
+            hasClosedAt: {
+              $max: { $cond: [{ $ifNull: ['$closedAt', false] }, 1, 0] },
+            },
+          },
+        },
+      ],
+      { allowDiskUse: true },
+    ).toArray();
+
+    return {
+      count: shape?.count ?? 0,
+      maxHistoryLength: shape?.maxHistoryLength ?? 0,
+      hasClosedAt: (shape?.hasClosedAt ?? 0) === 1,
+    };
+  }
+
   async getAllQuestionEmbeddings(
     session?: ClientSession,
   ): Promise<{ _id: ObjectId; embedding: number[] }[]> {
