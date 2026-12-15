@@ -314,7 +314,8 @@ def mandi_prices(
         logger.exception("mandi prices failed")
         raise HTTPException(503, "Price lookup is temporarily unavailable")
 
-    # One row per (product, variety): several sources may list the same thing, keep the newest.
+    # One row per (product, variety, grade, unit): several sources may list the same thing, keep the newest.
+    # A listing has `unit` only when its price is not per quintal (e.g. "nag", "1000 pieces").
     best: dict[tuple, dict] = {}
     for ls in listings:
         product = products.get(ls["product_id"])
@@ -328,7 +329,9 @@ def mandi_prices(
         if price_date is None or price_date > today:
             continue
         variety = ls.get("variety") or None
-        key = (ls["product_id"], (variety or "").lower())
+        unit = f"Rs/{ls['unit']}" if ls.get("unit") else None
+        grade = ls.get("grade") or None
+        key = (ls["product_id"], (variety or "").lower(), (grade or "").lower(), unit)
         if key in best and best[key]["_d"] >= price_date:
             continue
         crop = (crops.get(product.get("crop_id")) or {}).get("name") or product.get("name")
@@ -338,7 +341,8 @@ def mandi_prices(
             "product_id": _oid_str(ls["product_id"]),
             "crop": crop,
             "variety": variety,
-            "unit": product.get("price_unit") or DEFAULT_UNIT,
+            "grade": grade,
+            "unit": unit or product.get("price_unit") or DEFAULT_UNIT,
             "modal": modal,
             "max": mx,
             "min": mn,
