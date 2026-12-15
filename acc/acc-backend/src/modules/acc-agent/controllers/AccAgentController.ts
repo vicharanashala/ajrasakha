@@ -10,13 +10,13 @@ import {
 import { OpenAPI } from 'routing-controllers-openapi';
 import { inject, injectable } from 'inversify';
 import { ObjectId } from 'mongodb';
-import axios from 'axios';
 import { AccAgentService } from '../services/AccAgentService.js';
 import { PLIVO_TYPES } from '../../plivo/types.js';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { PlivoService } from '../../plivo/services/PlivoService.js';
 import type { ICallDetailsRepository, CallQuery } from '#shared/database/interfaces/ICallDetailsRepository.js';
 import type { ICallFarmerRepository, FarmerProfile } from '#shared/database/interfaces/IFarmerRepository.js';
+import axios from 'axios';
 
 @OpenAPI({
   tags: ['acc-agent'],
@@ -83,7 +83,7 @@ export class AccAgentController {
   }> {
     try {
       const result = await this.accAgentService.extractData(body.threadId, body.transcript, body.extractionType);
-      console.log(`📋 [EXTRACTION_DATA] (AccAgentController) Extracted Data [${body.extractionType || 'all'}] for thread ${body.threadId}:`, JSON.stringify(result, null, 2));
+      // console.log(`📋 [EXTRACTION_DATA] (AccAgentController) Extracted Data [${body.extractionType || 'all'}] for thread ${body.threadId}:`, JSON.stringify(result, null, 2));
       return result;
     } catch (error) {
       console.error('[AccAgentController] extractAccAgentData: Error', error);
@@ -364,7 +364,7 @@ export class AccAgentController {
   ): Promise<any> {
     try {
       const extractResponse = await axios.post(
-        'http://100.100.108.44:6002/extract',
+        'http://http://100.72.18.39:6002/extract',
         { query: body.query },
         { timeout: 100000 },
       );
