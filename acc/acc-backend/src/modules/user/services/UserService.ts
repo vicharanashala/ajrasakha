@@ -9,6 +9,7 @@ import type { IUser } from '#shared/interfaces/models.js';
 import { getDefaultDailyTarget, isVoiceHandlerRole } from '#shared/interfaces/models.js';
 import { FirebaseAuthService } from '#root/modules/auth/services/FirebaseAuthService.js';
 import { broadcastToSupervisors, getDateKeyIST } from '#root/utils/supervisorEvents.js';
+import { sendSseAlertToAgent } from '#root/utils/agentEvents.js';
 
 @injectable()
 export class UserService extends BaseService {
@@ -207,22 +208,39 @@ export class UserService extends BaseService {
         throw new NotFoundError(`User with ID ${userId} not found`);
       }
 
+      if (isCallAgent && isCallAgentActive) {
+        throw new BadRequestError('Admin cannot set an agent online. Agents must go online from their own dashboard.');
+      }
+
       const newRole = isCallAgent ? 'call_agent' : 'expert';
       const targetFields: Partial<IUser> = {
         role: newRole,
         ...(isCallAgent && !user.dailyCallTarget ? { dailyCallTarget: getDefaultDailyTarget('call_agent') } : {}),
       };
 
-      if (!isCallAgent || !isCallAgentActive) {
+      if (!isCallAgent) {
         return await this._transitionAgentOffline(
           userId,
-          isCallAgent ? 'admin_toggle' : 'role_changed',
+          'role_changed',
+          session,
+          {
+            ...targetFields,
+            activeSessionId: null,
+            activeSessionCreatedAt: null,
+          },
+        );
+      }
+
+      if (user.isCallAgentActive) {
+        return await this._transitionAgentOffline(
+          userId,
+          'admin_toggle',
           session,
           targetFields,
         );
       }
 
-      return await this._transitionAgentOnline(userId, 'admin_toggle', session, targetFields);
+      return await this.userRepo.edit(userId, targetFields, session);
     });
     broadcastToSupervisors('agent_status_changed', { userId });
     return updatedUser;
@@ -243,22 +261,39 @@ export class UserService extends BaseService {
         throw new NotFoundError(`User with ID ${userId} not found`);
       }
 
+      if (isSupervisor && isCallAgentActive) {
+        throw new BadRequestError('Admin cannot set a supervisor online. Supervisors must go online from their own dashboard.');
+      }
+
       const newRole = isSupervisor ? 'supervisor' : 'expert';
       const targetFields: Partial<IUser> = {
         role: newRole,
         ...(isSupervisor ? { dailyCallTarget: user.dailyCallTarget && user.role === 'supervisor' ? user.dailyCallTarget : getDefaultDailyTarget('supervisor') } : {}),
       };
 
-      if (!isSupervisor || !isCallAgentActive) {
+      if (!isSupervisor) {
         return await this._transitionAgentOffline(
           userId,
-          isSupervisor ? 'admin_toggle' : 'role_changed',
+          'role_changed',
+          session,
+          {
+            ...targetFields,
+            activeSessionId: null,
+            activeSessionCreatedAt: null,
+          },
+        );
+      }
+
+      if (user.isCallAgentActive) {
+        return await this._transitionAgentOffline(
+          userId,
+          'admin_toggle',
           session,
           targetFields,
         );
       }
 
-      return await this._transitionAgentOnline(userId, 'admin_toggle', session, targetFields);
+      return await this.userRepo.edit(userId, targetFields, session);
     });
     broadcastToSupervisors('agent_status_changed', { userId });
     return updatedUser;
@@ -294,36 +329,87 @@ export class UserService extends BaseService {
   async toggleCallAgentActive(userId: string, requestingUser: IUser): Promise<IUser> {
     const updatedUser = await this._withTransaction(async (session: ClientSession) => {
       if (requestingUser.role !== 'admin' || !requestingUser.Call_centre_manager) {
-        throw new ForbiddenError('Only an Admin who is a Call Centre Manager can toggle call agent active status');
+        throw new ForbiddenError('Only an Admin who is a Call Centre Manager can make call agents or supervisors offline');
       }
       const user = await this.userRepo.findById(userId, session);
       if (!user) {
         throw new NotFoundError(`User with ID ${userId} not found`);
       }
 
-      const newActiveState = !user.isCallAgentActive;
-      if (isVoiceHandlerRole(user.role)) {
-        return newActiveState
-          ? await this._transitionAgentOnline(userId, 'admin_toggle', session)
-          : await this._transitionAgentOffline(userId, 'admin_toggle', session);
+      if (!user.isCallAgentActive) {
+        throw new BadRequestError('Offline users cannot be set online by Admin. They must go online from their own dashboard.');
       }
 
-      const updatePayload: Partial<IUser> = {
-        isCallAgentActive: newActiveState,
-      };
-      if (!newActiveState) {
-        updatePayload.agent = 'not_available';
-        updatePayload.isBusy = false;
-        updatePayload.currentCallUuid = null;
-        updatePayload.currentCallPhoneNumber = null;
+      if (user.isBusy) {
+        throw new BadRequestError('Cannot set user offline while they are handling an active call. Please wait until the call ends.');
       }
-      return await this.userRepo.edit(userId, updatePayload, session);
+
+      if (isVoiceHandlerRole(user.role)) {
+        return await this._transitionAgentOffline(userId, 'admin_toggle', session);
+      }
+
+      return await this.userRepo.edit(
+        userId,
+        {
+          isCallAgentActive: false,
+          agent: 'not_available',
+          isBusy: false,
+          currentCallUuid: null,
+          currentCallPhoneNumber: null,
+        },
+        session,
+      );
     });
 
+    sendSseAlertToAgent(userId, {
+      type: 'agent_forced_offline',
+      reason: 'admin_toggle',
+      timestamp: new Date().toISOString(),
+    });
+    broadcastToSupervisors('agent_status_changed', {
+      userId,
+      status: 'offline',
+      reason: 'admin_toggle',
+    });
+    return updatedUser;
+  }
+
+  async unlockUserSession(userId: string, requestingUser: IUser): Promise<IUser> {
+    const updatedUser = await this._withTransaction(async (session: ClientSession) => {
+      if (requestingUser.role !== 'admin' || !requestingUser.Call_centre_manager) {
+        throw new ForbiddenError('Only an Admin who is a Call Centre Manager can unlock user sessions');
+      }
+      const user = await this.userRepo.findById(userId, session);
+      if (!user) {
+        throw new NotFoundError(`User with ID ${userId} not found`);
+      }
+
+      if (isVoiceHandlerRole(user.role) && user.isCallAgentActive && !user.isBusy) {
+        return await this._transitionAgentOffline(userId, 'admin_toggle', session, {
+          activeSessionId: null,
+          activeSessionCreatedAt: null,
+        });
+      }
+
+      return await this.userRepo.edit(
+        userId,
+        {
+          activeSessionId: null,
+          activeSessionCreatedAt: null,
+        },
+        session,
+      );
+    });
+
+    sendSseAlertToAgent(userId, {
+      type: 'session_unlocked',
+      reason: 'admin_unlock',
+      timestamp: new Date().toISOString(),
+    });
     broadcastToSupervisors('agent_status_changed', {
       userId,
       status: updatedUser.isCallAgentActive ? 'online' : 'offline',
-      reason: 'admin_toggle',
+      reason: 'session_unlocked',
     });
     return updatedUser;
   }
@@ -410,8 +496,8 @@ export class UserService extends BaseService {
     userId: string,
     networkQuality?: 'healthy' | 'weak',
     networkRtt?: number
-  ): Promise<void> {
-    await this._withTransaction(async (session: ClientSession) => {
+  ): Promise<{ isCallAgentActive: boolean }> {
+    return await this._withTransaction(async (session: ClientSession) => {
       const user = await this.userRepo.findById(userId, session);
       if (!user) {
         throw new NotFoundError(`User with ID ${userId} not found`);
@@ -432,6 +518,7 @@ export class UserService extends BaseService {
       }
 
       await this.userRepo.edit(userId, updateData, session);
+      return { isCallAgentActive: Boolean(user.isCallAgentActive) };
     });
   }
 

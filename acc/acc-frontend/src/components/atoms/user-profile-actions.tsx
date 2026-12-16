@@ -14,6 +14,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
 import { usePlivo } from "@/context/PlivoContext";
 import { UserService } from "@/hooks/services/userService";
+import { authService } from "@/hooks/services/authService";
+import { auth } from "@/config/firebase";
+import { getIdToken } from "firebase/auth";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -52,7 +55,12 @@ export const UserProfileActions = () => {
       // 2. Explicitly log out Plivo softphone and disconnect WebSocket
       logoutPlivo();
 
-      // 3. Clear auth store and sign out of Firebase
+      // 3. Release backend single-session lock before signing out of Firebase
+      const fbUser = auth.currentUser;
+      const idToken = fbUser ? await getIdToken(fbUser).catch(() => null) : null;
+      await authService.logoutSession(idToken);
+
+      // 4. Clear auth store and sign out of Firebase
       await logout();
       clearUser();
       navigate({ to: "/auth" });

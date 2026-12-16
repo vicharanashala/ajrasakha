@@ -1,4 +1,5 @@
 import { env } from "@/config/env";
+import { getSessionId } from "@/lib/session";
 
 let hasConnectionAlertShown = false;
 
@@ -39,6 +40,8 @@ export interface PlivoTranscriptMessage {
   callId: string;
   callUuid?: string;
   track?: 'inbound' | 'outbound';
+  speaker?: 'caller' | 'agent' | 'supervisor';
+  speakerName?: string;
   text?: string;
   finalTranscript?: string;
   originalText?: string;
@@ -93,9 +96,14 @@ export class PlivoWebSocketService {
       try {
         let wsUrl = env.plivo.streamUrl();
         const activeToken = token || this.currentToken;
+        const sessionId = getSessionId();
         if (activeToken) {
           const separator = wsUrl.includes('?') ? '&' : '?';
           wsUrl = `${wsUrl}${separator}token=${encodeURIComponent(activeToken)}`;
+        }
+        if (sessionId) {
+          const separator = wsUrl.includes('?') ? '&' : '?';
+          wsUrl = `${wsUrl}${separator}sessionId=${encodeURIComponent(sessionId)}`;
         }
 
         if (typeof window !== 'undefined') {

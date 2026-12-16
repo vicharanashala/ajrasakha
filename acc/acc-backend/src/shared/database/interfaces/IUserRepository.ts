@@ -28,6 +28,17 @@ export interface IUserRepository {
     session?: ClientSession
   ): Promise<IUser | null>;
   findByCurrentCallUuid(callUuid: string, session?: ClientSession): Promise<IUser | null>;
+  claimActiveSession(
+    userId: string,
+    sessionId: string,
+    session?: ClientSession,
+  ): Promise<{ claimed: boolean; user: IUser | null }>;
+  releaseActiveSession(
+    userId: string,
+    sessionId?: string | null,
+    extraFields?: Partial<IUser>,
+    session?: ClientSession,
+  ): Promise<IUser | null>;
   findAllUsers(page?: number, limit?: number, search?: string, session?: ClientSession): Promise<{ users: IUser[]; total: number }>;
   logAgentActivity(entry: Omit<IAgentActivityLog, '_id'>, session?: ClientSession): Promise<void>;
   getAgentActivityLogs(

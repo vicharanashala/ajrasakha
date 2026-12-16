@@ -29,6 +29,7 @@ import { usePlivo } from "@/context/PlivoContext";
 import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
 import { getCurrentUser } from "@/hooks/api/api-fetch";
 import { getIdToken } from "firebase/auth";
+import { getSessionId } from "@/lib/session";
 import { env } from "@/config/env";
 import { toast } from "sonner";
 
@@ -102,7 +103,8 @@ export const SupervisorLiveMonitor = ({ onJoinedCall }: SupervisorLiveMonitorPro
         const token = await getIdToken(fbUser);
         if (disposed) return;
 
-        const sseUrl = `${env.apiBaseUrl()}/plivo/supervisor/live-stream?token=${encodeURIComponent(token)}`;
+        const sessionId = getSessionId();
+        const sseUrl = `${env.apiBaseUrl()}/plivo/supervisor/live-stream?token=${encodeURIComponent(token)}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ""}`;
         let sseErrors = 0;
         eventSource = new EventSource(sseUrl);
         eventSource.onopen = () => {
@@ -183,13 +185,17 @@ export const SupervisorLiveMonitor = ({ onJoinedCall }: SupervisorLiveMonitorPro
     statusFilter === "all" ? true : a.status === statusFilter
   );
 
-  const idleCandidatesForDivert = (call: LiveFloorActiveCall): LiveFloorAgentItem[] =>
-    agents.filter(
+  const idleCandidatesForDivert = (call: LiveFloorActiveCall): LiveFloorAgentItem[] => {
+    const selfId = currentUser?._id ? String(currentUser._id) : "";
+    return agents.filter(
       (a) =>
         a.isOnline &&
         !a.isBusy &&
-        a.userId !== call.currentOwnerUserId
+        a.userId !== selfId &&
+        a.userId !== call.currentOwnerUserId &&
+        !call.participants.some((p) => p.userId === a.userId && p.status !== "left")
     );
+  };
 
   return (
     <div className="w-full max-w-7xl mx-auto p-6 space-y-6">
@@ -567,7 +573,7 @@ export const SupervisorLiveMonitor = ({ onJoinedCall }: SupervisorLiveMonitorPro
             </div>
             <p className="text-xs text-muted-foreground">
               Divert farmer <span className="font-mono font-semibold text-foreground">{divertTargetCall.farmerNumber}</span> from{" "}
-              <span className="font-semibold text-foreground">{divertTargetCall.currentOwnerName}</span> to an available idle agent or yourself:
+              <span className="font-semibold text-foreground">{divertTargetCall.currentOwnerName}</span> to an available idle agent or supervisor:
             </p>
 
             <div className="max-h-64 overflow-y-auto space-y-2">
@@ -591,10 +597,7 @@ export const SupervisorLiveMonitor = ({ onJoinedCall }: SupervisorLiveMonitorPro
                     >
                       <div>
                         <div className="text-sm font-semibold">
-                          {candidate.name}{" "}
-                          {candidate.userId === String(currentUser?._id) && (
-                            <span className="text-[10px] text-indigo-600">(You)</span>
-                          )}
+                          {candidate.name}
                         </div>
                         <div className="text-[11px] text-muted-foreground">
                           Idle {formatDurationShort(candidate.idleSeconds + tickOffset)} • {candidate.callsAttendedToday}/{candidate.dailyCallTarget} calls today

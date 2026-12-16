@@ -73,6 +73,12 @@ export class UserService {
     });
   }
 
+  async unlockUserSession(userId: string): Promise<IUser | null> {
+    return apiFetch<IUser>(`${this._baseUrl}/${encodeURIComponent(userId)}/unlock-session`, {
+      method: "POST",
+    });
+  }
+
   async toggleAgentStatus(online: boolean): Promise<IUser | null> {
     return apiFetch<IUser>(`${this._baseUrl}/call-agents/toggle-status`, {
       method: "POST",
@@ -90,8 +96,8 @@ export class UserService {
   async sendHeartbeat(data?: {
     networkQuality?: "healthy" | "weak";
     networkRtt?: number;
-  }): Promise<{ success: boolean; alerts?: any[] } | null> {
-    return apiFetch<{ success: boolean; alerts?: any[] }>(`${this._baseUrl}/call-agents/heartbeat`, {
+  }): Promise<{ success: boolean; isCallAgentActive?: boolean; alerts?: any[] } | null> {
+    return apiFetch<{ success: boolean; isCallAgentActive?: boolean; alerts?: any[] }>(`${this._baseUrl}/call-agents/heartbeat`, {
       method: "POST",
       body: data ? JSON.stringify(data) : undefined,
     });

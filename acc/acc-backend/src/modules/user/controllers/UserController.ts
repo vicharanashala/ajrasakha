@@ -70,10 +70,20 @@ export class UserController {
   @Get('/online-supervisors')
   @HttpCode(200)
   @Authorized(['call_agent', 'supervisor', 'admin'])
-  async getOnlineSupervisors(): Promise<Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean; agent?: string }>> {
+  async getOnlineSupervisors(
+    @CurrentUser() currentUser: IUser,
+  ): Promise<Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean; agent?: string }>> {
+    const callerId = currentUser?._id?.toString();
     const supervisors = await this.userService.getSupervisors();
     return supervisors
-      .filter((s) => Boolean(s.isCallAgentActive) && s.agent && s.agent !== 'not_available')
+      .filter(
+        (s) =>
+          Boolean(s.isCallAgentActive) &&
+          !s.isBusy &&
+          s.agent &&
+          s.agent !== 'not_available' &&
+          String(s._id) !== callerId
+      )
       .map((s) => ({
         _id: String(s._id),
         firstName: s.firstName,
@@ -87,10 +97,20 @@ export class UserController {
   @Get('/online-agents')
   @HttpCode(200)
   @Authorized(['supervisor', 'admin'])
-  async getOnlineAgents(): Promise<Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean; agent?: string }>> {
+  async getOnlineAgents(
+    @CurrentUser() currentUser: IUser,
+  ): Promise<Array<{ _id: string; firstName: string; lastName?: string; email: string; isBusy?: boolean; agent?: string }>> {
+    const callerId = currentUser?._id?.toString();
     const agents = await this.userService.getCallAgents();
     return agents
-      .filter((a) => Boolean(a.isCallAgentActive) && a.agent && a.agent !== 'not_available')
+      .filter(
+        (a) =>
+          Boolean(a.isCallAgentActive) &&
+          !a.isBusy &&
+          a.agent &&
+          a.agent !== 'not_available' &&
+          String(a._id) !== callerId
+      )
       .map((a) => ({
         _id: String(a._id),
         firstName: a.firstName,
@@ -169,6 +189,17 @@ export class UserController {
     return await this.userService.toggleCallAgentActive(userId, currentUser);
   }
 
+  @Post('/:id/unlock-session')
+  @HttpCode(200)
+  @Authorized(['admin'])
+  @OpenAPI({ summary: 'Unlock a locked single-session login for a call agent or supervisor' })
+  async unlockUserSession(
+    @Param('id') userId: string,
+    @CurrentUser() currentUser: IUser,
+  ): Promise<IUser> {
+    return await this.userService.unlockUserSession(userId, currentUser);
+  }
+
   @Post('/call-agents/toggle-status')
   @HttpCode(200)
   @Authorized(['call_agent', 'supervisor'])
@@ -213,11 +244,11 @@ export class UserController {
   async updateHeartbeat(
     @CurrentUser() currentUser: IUser,
     @Body() body?: { networkQuality?: 'healthy' | 'weak'; networkRtt?: number },
-  ): Promise<{ success: boolean; alerts?: any[] }> {
+  ): Promise<{ success: boolean; isCallAgentActive: boolean; alerts?: any[] }> {
     const userId = currentUser._id.toString();
-    await this.userService.updateAgentHeartbeat(userId, body?.networkQuality, body?.networkRtt);
+    const statusRes = await this.userService.updateAgentHeartbeat(userId, body?.networkQuality, body?.networkRtt);
     const alerts = this.plivoService.getAndClearAgentAlerts(userId);
-    return { success: true, alerts };
+    return { success: true, isCallAgentActive: statusRes.isCallAgentActive, alerts };
   }
 
   @Put('/')

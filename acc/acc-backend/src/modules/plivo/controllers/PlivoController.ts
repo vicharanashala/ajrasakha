@@ -33,7 +33,7 @@ import type { ICallDetailsRepository, CallDetails, CallTimelineEvent, CallSuperv
 import type { ICallFarmerRepository } from '#shared/database/interfaces/IFarmerRepository.js';
 import type { IPlivoCredentialsRepository } from '#shared/database/interfaces/IPlivoCredentialsRepository.js';
 import type { IUser } from '#shared/interfaces/models.js';
-import { PlivoService } from '../services/PlivoService.js';
+import { PlivoService, type StreamSpeakerRole } from '../services/PlivoService.js';
 import { SupervisorAnalyticsService } from '../services/SupervisorAnalyticsService.js';
 import { StorageService } from '#root/modules/storage/services/StorageService.js';
 import { STORAGE_TYPES } from '#root/modules/storage/types.js';
@@ -126,6 +126,73 @@ export class PlivoController {
     if (!baseUrl) return '';
     const sep = baseUrl.includes('?') ? '&' : '?';
     return `${baseUrl}${sep}parentCallUuid=${encodeURIComponent(callUuid)}`;
+  }
+
+  private escapeXml(val: string): string {
+    return val
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  private buildTaggedStreamUrl(
+    baseStreamUrl: string | undefined,
+    params: { parentCallUuid: string; speaker: StreamSpeakerRole; speakerName?: string; userId?: string },
+  ): string {
+    if (!baseStreamUrl) return '';
+    const sep = baseStreamUrl.includes('?') ? '&' : '?';
+    const qs = new URLSearchParams({
+      parentCallUuid: params.parentCallUuid,
+      speaker: params.speaker,
+      ...(params.speakerName ? { speakerName: params.speakerName } : {}),
+      ...(params.userId ? { userId: params.userId } : {}),
+    }).toString();
+    return `${baseStreamUrl}${sep}${qs}`;
+  }
+
+  private attachParticipantInboundStream(
+    parentCallUuid: string,
+    legCallUuid: string | undefined,
+    speaker: StreamSpeakerRole,
+    speakerName: string | undefined,
+    userId: string | undefined,
+    req: Request,
+  ): void {
+    if (!parentCallUuid || !legCallUuid || !this.plivoService.markLegStreamAttached(legCallUuid)) {
+      return;
+    }
+    this.plivoService.registerLegSpeaker(legCallUuid, {
+      parentCallUuid,
+      speaker,
+      speakerName,
+      userId,
+    });
+    const { streamUrl } = this.resolveCallbackUrls(req);
+    if (!streamUrl) return;
+    const taggedUrl = this.buildTaggedStreamUrl(streamUrl, {
+      parentCallUuid,
+      speaker,
+      speakerName,
+      userId,
+    });
+    const extraHeaders = [
+      `parentCallUuid=${parentCallUuid}`,
+      `speaker=${speaker}`,
+      ...(userId ? [`userId=${userId}`] : []),
+    ].join(',');
+    (this.client.calls as any)
+      .stream(legCallUuid, taggedUrl, {
+        audioTrack: 'inbound',
+        contentType: 'audio/x-l16;rate=16000',
+        extraHeaders,
+      })
+      .catch((sErr: any) => {
+        console.warn(
+          `⚠️ [PLIVO-CONTROLLER] Failed to attach inbound stream (${speaker}) to leg ${legCallUuid}:`,
+          sErr?.message || sErr,
+        );
+      });
   }
 
   private formatPlivoError(err: any, fallback = 'Plivo API request failed'): string {
@@ -581,7 +648,13 @@ export class PlivoController {
         const supName = this.formatUserName(supUser);
         const now = new Date();
         this.plivoService.addCallParticipant(targetParentUuid, supUid);
-        this.plivoService.mapLegToParent(callUuid, targetParentUuid);
+        this.plivoService.registerLegSpeaker(callUuid, {
+          parentCallUuid: targetParentUuid,
+          speaker: 'supervisor',
+          speakerName: supName,
+          userId: supUid,
+        });
+        this.plivoService.markLegStreamAttached(callUuid);
 
         await this.callDetailsRepository.applyAtomicCallUpdate(targetParentUuid, {
           upsertParticipant: {
@@ -612,8 +685,17 @@ export class PlivoController {
 
         broadcastToSupervisors('participant_changed', { callUuid: targetParentUuid, userId: supUid, action: 'supervisor_joined' });
 
+        const supStreamUrl = this.escapeXml(
+          this.buildTaggedStreamUrl(streamUrl, {
+            parentCallUuid: targetParentUuid,
+            speaker: 'supervisor',
+            speakerName: supName,
+            userId: supUid,
+          })
+        );
         const joinXml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
+  ${supStreamUrl ? `<Stream contentType="audio/x-l16;rate=16000" noiseCancellation="true" audioTrack="inbound" noiseCancellationLevel="85" extraHeaders="parentCallUuid=${targetParentUuid},speaker=supervisor,userId=${supUid}">${supStreamUrl}</Stream>` : ''}
   <MultiPartyCall role="Supervisor" coachMode="false" stayAlone="false" endMpcOnExit="false" startMpcOnEnter="false" enterSound="none" exitSound="none" statusCallbackUrl="${mpcEventsUrl}" statusCallbackMethod="POST" statusCallbackEvents="mpc-state-changes,participant-state-changes,add-participant-api-events" onExitActionUrl="${mpcExitActionUrl}" onExitActionMethod="POST">${requestedMpcName}</MultiPartyCall>
 </Response>`;
         res.set('Content-Type', 'text/xml');
@@ -825,8 +907,25 @@ export class PlivoController {
         });
 
         const scopedRecordCallbackUrl = this.buildCallRecordCallbackUrl(effectiveRecordCallbackUrl, callUuid);
+        const outboundSpeaker: StreamSpeakerRole = agentRole === 'supervisor' ? 'supervisor' : 'agent';
+        this.plivoService.registerLegSpeaker(callUuid, {
+          parentCallUuid: callUuid,
+          speaker: outboundSpeaker,
+          speakerName: agentName,
+          userId: agentIdStr,
+        });
+        this.plivoService.markLegStreamAttached(callUuid);
+        const outboundAgentStreamUrl = this.escapeXml(
+          this.buildTaggedStreamUrl(streamUrl, {
+            parentCallUuid: callUuid,
+            speaker: outboundSpeaker,
+            speakerName: agentName,
+            userId: agentIdStr,
+          })
+        );
         const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
+  ${outboundAgentStreamUrl ? `<Stream contentType="audio/x-l16;rate=16000" noiseCancellation="true" audioTrack="inbound" noiseCancellationLevel="85" extraHeaders="parentCallUuid=${callUuid},speaker=${outboundSpeaker},userId=${agentIdStr}">${outboundAgentStreamUrl}</Stream>` : ''}
   <MultiPartyCall role="Agent" stayAlone="false" endMpcOnExit="false" startMpcOnEnter="true" record="true" recordFileFormat="mp3" recordMinMemberCount="1" recordCoachVoice="true" recordingCallbackUrl="${scopedRecordCallbackUrl}" recordingCallbackMethod="POST" statusCallbackUrl="${mpcEventsUrl}" statusCallbackMethod="POST" statusCallbackEvents="mpc-state-changes,participant-state-changes,add-participant-api-events" enterSound="none" exitSound="none" onExitActionUrl="${mpcExitActionUrl}" onExitActionMethod="POST">${mpcName}</MultiPartyCall>
 </Response>`;
 
@@ -985,9 +1084,20 @@ export class PlivoController {
         });
 
         const scopedRecordCallbackUrl = this.buildCallRecordCallbackUrl(effectiveRecordCallbackUrl, callUuid);
+        this.plivoService.registerLegSpeaker(callUuid, {
+          parentCallUuid: callUuid,
+          speaker: 'caller',
+        });
+        this.plivoService.markLegStreamAttached(callUuid);
+        const callerStreamUrl = this.escapeXml(
+          this.buildTaggedStreamUrl(streamUrl, {
+            parentCallUuid: callUuid,
+            speaker: 'caller',
+          })
+        );
         const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Stream contentType="audio/x-l16;rate=16000" noiseCancellation="true" audioTrack="both" noiseCancellationLevel="85">${streamUrl}</Stream>
+  <Stream contentType="audio/x-l16;rate=16000" noiseCancellation="true" audioTrack="inbound" noiseCancellationLevel="85" extraHeaders="parentCallUuid=${callUuid},speaker=caller">${callerStreamUrl}</Stream>
   <Speak voice="MAN" language="en-US">${welcomeMessage}</Speak>
   <MultiPartyCall role="Customer" stayAlone="true" endMpcOnExit="true" startMpcOnEnter="true" record="true" recordFileFormat="mp3" recordMinMemberCount="1" recordCoachVoice="true" recordingCallbackUrl="${scopedRecordCallbackUrl}" recordingCallbackMethod="POST" statusCallbackUrl="${mpcEventsUrl}" statusCallbackMethod="POST" statusCallbackEvents="mpc-state-changes,participant-state-changes,add-participant-api-events" enterSound="none" exitSound="none" onExitActionUrl="${mpcExitActionUrl}" onExitActionMethod="POST">${mpcName}</MultiPartyCall>
   <Speak voice="MAN" language="en-US">Thank you for calling Annam Call Centre</Speak>
@@ -2153,6 +2263,21 @@ export class PlivoController {
 
         const statusUpdate = callDoc.status === 'ringing' ? { status: 'connected' } : {};
 
+        if (participantRole !== 'customer' && legCallUuid) {
+          const staffSpeaker: StreamSpeakerRole =
+            participantRole === 'supervisor' || matchedParticipant?.role === 'supervisor'
+              ? 'supervisor'
+              : 'agent';
+          this.attachParticipantInboundStream(
+            parentCallUuid,
+            legCallUuid,
+            staffSpeaker,
+            matchedParticipant?.name,
+            matchedParticipant?.userId,
+            req,
+          );
+        }
+
         // Execute deferred handover/divert kick once target participant has joined the MPC
         if (
           pending &&
@@ -2362,25 +2487,35 @@ export class PlivoController {
         legCallUuid
       ) {
         this.plivoService.mapLegToParent(legCallUuid, parentCallUuid);
+        this.attachParticipantInboundStream(parentCallUuid, legCallUuid, 'caller', undefined, undefined, req);
         if (!callDoc.customerLegUuid) {
           await this.callDetailsRepository.updateCallDetails(parentCallUuid, {
             customerLegUuid: legCallUuid,
             status: 'connected',
           });
-          const { streamUrl } = this.resolveCallbackUrls(req);
-          if (streamUrl) {
-            (this.client.calls as any)
-              .stream(legCallUuid, streamUrl, {
-                audioTrack: 'both',
-                contentType: 'audio/x-l16;rate=16000',
-              })
-              .catch((sErr: any) => {
-                console.warn(`⚠️ [MPC-PARTICIPANT] Failed to attach stream to customer leg ${legCallUuid}:`, sErr?.message || sErr);
-              });
-          }
           broadcastToSupervisors('live_floor_update', { callUuid: parentCallUuid });
         }
         return res.status(200).send('OK');
+      }
+
+      if (
+        participantRole !== 'customer' &&
+        (callStatus === 'in-progress' || callStatus === 'answered') &&
+        legCallUuid
+      ) {
+        const matchedP = targetUserId
+          ? callDoc.participants?.find((p) => p.userId === targetUserId && p.status !== 'left' && p.status !== 'failed')
+          : undefined;
+        const staffSpeaker: StreamSpeakerRole =
+          participantRole === 'supervisor' || matchedP?.role === 'supervisor' ? 'supervisor' : 'agent';
+        this.attachParticipantInboundStream(
+          parentCallUuid,
+          legCallUuid,
+          staffSpeaker,
+          matchedP?.name,
+          targetUserId || matchedP?.userId,
+          req,
+        );
       }
 
       if (
@@ -2523,9 +2658,21 @@ export class PlivoController {
       throw new ForbiddenError('Only a participant currently on this call can add a supervisor');
     }
 
+    const activeParticipantIds = new Set(
+      (callDoc.participants || [])
+        .filter((p) => p.status !== 'left' && p.status !== 'failed')
+        .map((p) => p.userId)
+    );
+
     // Pick requested or first available online idle supervisor
     let chosenSupervisor: IUser | null = null;
     if (body?.supervisorUserId) {
+      if (body.supervisorUserId === callerIdStr) {
+        throw new BadRequestError('Cannot escalate or forward a call to yourself');
+      }
+      if (activeParticipantIds.has(body.supervisorUserId)) {
+        throw new BadRequestError('Selected supervisor is already participating in this call');
+      }
       chosenSupervisor = await this.userRepository.findAndMarkSpecificAgentBusy(
         body.supervisorUserId,
         callUuid,
@@ -2542,6 +2689,7 @@ export class PlivoController {
       const onlineFree = supervisors.filter(
         (s: IUser) =>
           s._id?.toString() !== callerIdStr &&
+          !activeParticipantIds.has(s._id?.toString() || '') &&
           Boolean(s.isCallAgentActive) &&
           !s.isBusy &&
           s.agent &&
@@ -2907,10 +3055,22 @@ export class PlivoController {
       throw new BadRequestError('Only ringing or active calls can be diverted');
     }
 
+    const callerUserId = currentUser?._id?.toString();
+    if (callerUserId && body.targetUserId === callerUserId) {
+      throw new BadRequestError('Cannot divert a call to yourself');
+    }
     const currentOwnerId =
       callDoc.currentAgent?.userid?.toString() || callDoc.agent?.userid?.toString();
     if (currentOwnerId === body.targetUserId) {
       throw new BadRequestError('Target agent is already handling this call');
+    }
+    const isTargetAlreadyOnCall = Boolean(
+      callDoc.participants?.some(
+        (p) => p.userId === body.targetUserId && p.status !== 'left' && p.status !== 'failed'
+      )
+    );
+    if (isTargetAlreadyOnCall) {
+      throw new BadRequestError('Selected user is already participating in this call');
     }
 
     const farmerPhone = callDoc.direction === 'outbound' ? callDoc.to : callDoc.from;
@@ -3180,8 +3340,20 @@ export class PlivoController {
     const callerIdStr = currentUser._id!.toString();
     const farmerPhone = callDoc.direction === 'outbound' ? callDoc.to : callDoc.from;
 
+    const activeParticipantIds = new Set(
+      (callDoc.participants || [])
+        .filter((p) => p.status !== 'left' && p.status !== 'failed')
+        .map((p) => p.userId)
+    );
+
     let chosenAgent: IUser | null = null;
     if (body?.agentUserId) {
+      if (body.agentUserId === callerIdStr) {
+        throw new BadRequestError('Cannot route a call to yourself');
+      }
+      if (activeParticipantIds.has(body.agentUserId)) {
+        throw new BadRequestError('Selected agent is already participating in this call');
+      }
       const claimed = await this.userRepository.findAndMarkSpecificAgentBusy(
         body.agentUserId,
         callUuid,
@@ -3200,6 +3372,7 @@ export class PlivoController {
         (u: IUser) =>
           u.role === 'call_agent' &&
           u._id?.toString() !== callerIdStr &&
+          !activeParticipantIds.has(u._id?.toString() || '') &&
           Boolean(u.isCallAgentActive) &&
           !u.isBusy &&
           u.agent &&

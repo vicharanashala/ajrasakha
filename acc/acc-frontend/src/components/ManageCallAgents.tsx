@@ -6,8 +6,6 @@ import {
   Search,
   Plus,
   Trash2,
-  ToggleLeft,
-  ToggleRight,
   Check,
   X,
   ShieldCheck,
@@ -17,6 +15,9 @@ import {
   PhoneCall,
   Activity,
   Server,
+  PowerOff,
+  Unlock,
+  Lock,
 } from "lucide-react";
 import { Input } from "./atoms/input";
 import { UserService } from "@/hooks/services/userService";
@@ -129,10 +130,22 @@ export const ManageCallAgents = () => {
   const handleToggleActive = async (userId: string) => {
     try {
       await userService.toggleCallAgentActive(userId);
-      toast.success("Call agent status updated");
+      toast.success("User set offline successfully");
       fetchCallAgents();
+      fetchSupervisors();
     } catch (error: any) {
-      toast.error(error.message || "Failed to toggle call agent status");
+      toast.error(error.message || "Failed to set user offline");
+    }
+  };
+
+  const handleUnlockSession = async (userId: string) => {
+    try {
+      await userService.unlockUserSession(userId);
+      toast.success("User session unlocked successfully");
+      fetchCallAgents();
+      fetchSupervisors();
+    } catch (error: any) {
+      toast.error(error.message || "Failed to unlock session");
     }
   };
 
@@ -520,6 +533,14 @@ export const ManageCallAgents = () => {
                           <span>{agent.currentCallPhoneNumber}</span>
                         </span>
                       )}
+
+                      {/* Active Login Session Badge */}
+                      {agent.activeSessionId && (
+                        <span className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-medium border border-indigo-200 dark:border-indigo-800 flex items-center gap-1">
+                          <Lock className="w-3 h-3" />
+                          Session Active
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -555,24 +576,35 @@ export const ManageCallAgents = () => {
                           Target: {agent.dailyCallTarget || 45}
                         </Button>
                       )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleToggleActive(String(agent._id))}
-                        className="gap-1.5 text-xs font-semibold"
-                      >
-                        {agent.isCallAgentActive ? (
-                          <>
-                            <ToggleRight className="w-4 h-4 text-primary-accent" />
-                            Deactivate
-                          </>
-                        ) : (
-                          <>
-                            <ToggleLeft className="w-4 h-4 text-muted-foreground" />
-                            Activate
-                          </>
-                        )}
-                      </Button>
+                      {agent.isCallAgentActive && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={Boolean(agent.isBusy)}
+                          onClick={() => handleToggleActive(String(agent._id))}
+                          title={
+                            agent.isBusy
+                              ? "Cannot make offline while handling an active call"
+                              : "Make agent offline and log out Plivo endpoint"
+                          }
+                          className="gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                        >
+                          <PowerOff className="w-3.5 h-3.5" />
+                          Make Offline
+                        </Button>
+                      )}
+                      {agent.activeSessionId && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleUnlockSession(String(agent._id))}
+                          title="Unlock single-session login so this user can sign in from a new browser/tab"
+                          className="gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-400 border-indigo-300 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                        >
+                          <Unlock className="w-3.5 h-3.5" />
+                          Unlock Session
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"
@@ -640,10 +672,22 @@ export const ManageCallAgents = () => {
                           {sup.agent}
                         </span>
                       )}
+                      {sup.isBusy && (
+                        <span className="text-xs px-2.5 py-0.5 rounded-full badge-status-busy flex items-center gap-1 font-semibold">
+                          <PhoneCall className="w-3 h-3 animate-pulse" />
+                          In Call
+                        </span>
+                      )}
+                      {sup.activeSessionId && (
+                        <span className="text-xs px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 font-medium border border-indigo-200 dark:border-indigo-800 flex items-center gap-1">
+                          <Lock className="w-3 h-3" />
+                          Session Active
+                        </span>
+                      )}
                     </div>
                   </div>
                   {canManageCallAgents && (
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {editingTargetUserId === String(sup._id) ? (
                         <div className="flex items-center gap-1">
                           <Input
@@ -672,6 +716,35 @@ export const ManageCallAgents = () => {
                           className="h-7 px-2 text-xs font-mono"
                         >
                           Target: {sup.dailyCallTarget || 25}
+                        </Button>
+                      )}
+                      {sup.isCallAgentActive && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={Boolean(sup.isBusy)}
+                          onClick={() => handleToggleActive(String(sup._id))}
+                          title={
+                            sup.isBusy
+                              ? "Cannot make offline while handling an active call"
+                              : "Make supervisor offline and log out Plivo endpoint"
+                          }
+                          className="gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-800 hover:bg-amber-50 dark:hover:bg-amber-950/40"
+                        >
+                          <PowerOff className="w-3.5 h-3.5" />
+                          Make Offline
+                        </Button>
+                      )}
+                      {sup.activeSessionId && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleUnlockSession(String(sup._id))}
+                          title="Unlock single-session login so this supervisor can sign in from a new browser/tab"
+                          className="gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-400 border-indigo-300 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                        >
+                          <Unlock className="w-3.5 h-3.5" />
+                          Unlock Session
                         </Button>
                       )}
                       <Button

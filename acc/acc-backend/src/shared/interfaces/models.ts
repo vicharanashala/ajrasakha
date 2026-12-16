@@ -53,6 +53,8 @@ export interface IUser {
   dailyCallTarget?: number;
   lastOnlineAt?: Date;
   lastCallEndedAt?: Date;
+  activeSessionId?: string | null;
+  activeSessionCreatedAt?: Date | null;
 }
 
 export type AgentActivityEventType = 'online' | 'offline' | 'auto_offline';

@@ -6,7 +6,8 @@ import {
   type User,
 } from "firebase/auth";
 import { create } from "zustand";
-import { devtools, persist } from "zustand/middleware";
+import { createJSONStorage, devtools, persist } from "zustand/middleware";
+import { clearSessionId } from "@/lib/session";
 
 export interface AuthUser {
   uid: string;
@@ -53,6 +54,7 @@ export const useAuthStore = create<AuthStore>()(
           localStorage.removeItem("user-email");
           localStorage.removeItem("user-firstName");
           localStorage.removeItem("user-lastName");
+          clearSessionId();
           set({ user: null, isAuthenticated: false });
         },
         updateUser: (data) =>
@@ -127,6 +129,7 @@ export const useAuthStore = create<AuthStore>()(
       }),
       {
         name: "auth-storage",
+        storage: createJSONStorage(() => sessionStorage),
       }
     ),
     { name: "AuthStore", enabled: true }

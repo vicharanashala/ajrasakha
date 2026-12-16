@@ -2014,8 +2014,15 @@ export const CallInterface = () => {
                 >
                   {transcriptsList.length > 0 ? (
                     transcriptsList.map((msg, index) => {
-                      const isCaller = msg.track === "inbound";
-                      const speakerLabel = isCaller ? "Farmer" : "Expert";
+                      const isCaller =
+                        msg.speaker === "caller" ||
+                        (msg.track === "inbound" && msg.speaker !== "supervisor");
+                      const isSupervisorMsg = msg.speaker === "supervisor";
+                      const speakerLabel = isCaller
+                        ? "Farmer"
+                        : isSupervisorMsg
+                          ? "Supervisor"
+                          : "Expert";
                       const isEditingThis = editingMessageIndex === index;
 
                       return (
@@ -2025,7 +2032,11 @@ export const CallInterface = () => {
                         >
                           {/* Speaker & Timestamp + Test Mode Edit/Delete Controls */}
                           <div
-                            className={`flex items-center gap-2 px-2 text-[11px] text-zinc-500 dark:text-zinc-400 font-semibold tracking-wider uppercase ${!isCaller ? "flex-row-reverse" : ""}`}
+                            className={`flex items-center gap-2 px-2 text-[11px] font-semibold tracking-wider uppercase ${
+                              isSupervisorMsg
+                                ? "text-indigo-600 dark:text-indigo-400"
+                                : "text-zinc-500 dark:text-zinc-400"
+                            } ${!isCaller ? "flex-row-reverse" : ""}`}
                           >
                             <span>{speakerLabel}</span>
                             <span>•</span>
@@ -2160,10 +2171,13 @@ export const CallInterface = () => {
                             </div>
                           ) : (
                             <div
-                              className={`max-w-[80%] px-4 py-3 rounded-2xl shadow-sm border transition-all duration-300 hover:shadow-md ${isCaller
-                                ? "chat-bubble-farmer rounded-tl-none"
-                                : "chat-bubble-agent rounded-tr-none"
-                                }`}
+                              className={`max-w-[80%] px-4 py-3 rounded-2xl shadow-sm border transition-all duration-300 hover:shadow-md ${
+                                isCaller
+                                  ? "chat-bubble-farmer rounded-tl-none"
+                                  : isSupervisorMsg
+                                    ? "bg-indigo-50 dark:bg-indigo-950/45 border-indigo-300/80 dark:border-indigo-700/70 text-indigo-950 dark:text-indigo-100 rounded-tr-none"
+                                    : "chat-bubble-agent rounded-tr-none"
+                              }`}
                             >
                               {/* English Translation (Primary) */}
                               <p className="text-[13px] leading-relaxed whitespace-pre-wrap font-medium">
@@ -2173,10 +2187,13 @@ export const CallInterface = () => {
                               {/* Original text & language metadata (Secondary) */}
                               {msg.originalText && (
                                 <div
-                                  className={`mt-2 pt-1.5 border-t text-[11px] flex flex-col gap-1 ${isCaller
-                                    ? "border-farmer-border/30 text-farmer-text/80"
-                                    : "border-agent-border/30 text-agent-text/80"
-                                    }`}
+                                  className={`mt-2 pt-1.5 border-t text-[11px] flex flex-col gap-1 ${
+                                    isCaller
+                                      ? "border-farmer-border/30 text-farmer-text/80"
+                                      : isSupervisorMsg
+                                        ? "border-indigo-300/50 dark:border-indigo-700/50 text-indigo-800/85 dark:text-indigo-200/85"
+                                        : "border-agent-border/30 text-agent-text/80"
+                                  }`}
                                 >
                                   <div className="flex items-center gap-1 font-bold tracking-wider uppercase text-[9px]">
                                     <Globe className="h-3 w-3 animate-spin-slow" />

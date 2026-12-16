@@ -197,7 +197,19 @@ export const IncomingCallBox = ({
       const list = isSupervisorRole
         ? await userService.getOnlineAgents()
         : await userService.getOnlineSupervisors();
-      setOnlineRoutingTargets((list || []).filter((u) => u._id !== currentUserId));
+      const activeParticipantSet = new Set(
+        (callParticipants || [])
+          .filter((p) => p.status !== "left" && p.status !== "failed")
+          .map((p) => p.userId)
+      );
+      setOnlineRoutingTargets(
+        (list || []).filter(
+          (u) =>
+            u._id !== currentUserId &&
+            !u.isBusy &&
+            !activeParticipantSet.has(u._id)
+        )
+      );
     } catch {
       setOnlineRoutingTargets([]);
     } finally {
@@ -259,13 +271,23 @@ export const IncomingCallBox = ({
     callbacksRef.current.onTranscriptsListChange?.(transcripts);
     const formattedOriginal = transcripts
       .map((t) => {
-        const speaker = t.track === "inbound" ? "Caller" : "Agent";
+        const speaker =
+          t.speaker === "supervisor"
+            ? "Supervisor"
+            : t.track === "inbound" || t.speaker === "caller"
+              ? "Caller"
+              : "Agent";
         return `${speaker}: ${t.originalText}`;
       })
       .join("\n");
     const formattedTranslated = transcripts
       .map((t) => {
-        const speaker = t.track === "inbound" ? "Caller" : "Agent";
+        const speaker =
+          t.speaker === "supervisor"
+            ? "Supervisor"
+            : t.track === "inbound" || t.speaker === "caller"
+              ? "Caller"
+              : "Agent";
         return `${speaker}: ${t.translatedText}`;
       })
       .join("\n");
@@ -976,16 +998,16 @@ export const IncomingCallBox = ({
                     key={target._id}
                     className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/60 text-xs"
                   >
-                    <span className={cn("w-2 h-2 rounded-full", target.isBusy ? "bg-amber-500" : "bg-emerald-500")} />
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
                     <span className="font-semibold">
                       {target.firstName} {target.lastName || ""}
                     </span>
-                    <span className="text-[10px] text-zinc-500">({target.isBusy ? "In Call" : "Free"})</span>
+                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">(Free)</span>
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
-                      disabled={isEscalating || target.isBusy}
+                      disabled={isEscalating}
                       onClick={() => handleRouteOrEscalate("three_way", target._id)}
                       className="h-6 px-2 text-[11px] text-indigo-600 hover:bg-indigo-50"
                     >
@@ -995,7 +1017,7 @@ export const IncomingCallBox = ({
                       type="button"
                       size="sm"
                       variant="ghost"
-                      disabled={isEscalating || target.isBusy}
+                      disabled={isEscalating}
                       onClick={() => handleRouteOrEscalate("forward", target._id)}
                       className="h-6 px-2 text-[11px] text-amber-600 hover:bg-amber-50"
                     >

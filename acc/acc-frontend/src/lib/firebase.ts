@@ -1,6 +1,4 @@
-import { initializeApp } from "firebase/app";
 import {
-  getAuth,
   GoogleAuthProvider,
   signInWithEmailAndPassword,
   signOut,
@@ -10,21 +8,22 @@ import {
   reauthenticateWithCredential,
   updatePassword,
 } from "firebase/auth";
-import { firebaseConfig } from "@/config/firebase";
+import { auth, authPersistenceReady } from "@/config/firebase";
 import { useAuthStore } from "@/stores/auth-store";
 import { UserService } from "@/hooks/services/userService";
 import { AuthService } from "@/hooks/services/authService";
 import { isDevelopment } from "@/shared/app";
+import { createNewSessionId, clearSessionId } from "@/lib/session";
 
 const authService = new AuthService();
 
-const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+export { auth };
 export const provider = new GoogleAuthProvider();
 const userService = new UserService();
 
 export const loginWithEmail = async (email: string, password: string) => {
   try {
+    await authPersistenceReady;
     const result = await signInWithEmailAndPassword(auth, email, password);
 
     if ((!result.user.emailVerified) && !isDevelopment) {
@@ -35,17 +34,28 @@ export const loginWithEmail = async (email: string, password: string) => {
       }
 
       await signOut(auth);
+      clearSessionId();
       throw new Error("Please verify your email before logging in. A verification link has been sent to your email address.");
     }
 
+    const sessionId = createNewSessionId();
     const idToken = await result.user.getIdToken();
-    const syncResponse = await authService.accountSync(idToken);
+    let syncResponse: any;
+    try {
+      syncResponse = await authService.accountSync(idToken, sessionId);
+    } catch (syncErr) {
+      await signOut(auth).catch(() => {});
+      clearSessionId();
+      throw syncErr;
+    }
 
-    // Fetch user profile from /me (with auth headers) to check role access
+    // Fetch user profile from /me (with auth + X-Session-Id headers) to check role access
     const user = await userService.getCurrentUser();
     const allowedRoles = ["call_agent", "supervisor", "admin", "moderator"];
     if (user && !allowedRoles.includes(user.role)) {
+      await authService.logoutSession(idToken).catch(() => {});
       await signOut(auth);
+      clearSessionId();
       throw new Error("Only call agents, supervisors, and administrators can access this system.");
     }
 
@@ -62,12 +72,14 @@ export const signUpWithEmail = async (
   password: string
 ) => {
   try {
+    await authPersistenceReady;
     const displayName = `${firstName} ${lastName}`.trim();
     const result = await createUserWithEmailAndPassword(auth, email, password);
     if (result.user) {
       await updateProfile(result.user, { displayName });
+      const sessionId = createNewSessionId();
       const idToken = await result.user.getIdToken();
-      await authService.accountSync(idToken);
+      await authService.accountSync(idToken, sessionId);
       try {
         await authService.resendVerification(email);
       } catch (verifyError) {
@@ -82,6 +94,7 @@ export const signUpWithEmail = async (
 
 export const logout = () => {
   signOut(auth);
+  clearSessionId();
   useAuthStore.getState().clearUser();
 };
 

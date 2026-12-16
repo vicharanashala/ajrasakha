@@ -36,4 +36,6 @@ export interface IUser {
   networkRtt?: number;
   avatar?: string;
   mobile?: string;
+  activeSessionId?: string | null;
+  activeSessionCreatedAt?: string | Date | null;
 }

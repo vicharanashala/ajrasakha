@@ -1,7 +1,7 @@
 import { GLOBAL_TYPES } from '#root/types.js';
 import { injectable, inject } from 'inversify';
-import { InternalServerError, UnauthorizedError, BadRequestError } from 'routing-controllers';
-import { IUser } from '#shared/interfaces/models.js';
+import { InternalServerError, UnauthorizedError, BadRequestError, HttpError } from 'routing-controllers';
+import { IUser, isVoiceHandlerRole } from '#shared/interfaces/models.js';
 import { BaseService } from '#shared/classes/BaseService.js';
 import { IUserRepository } from '#shared/database/interfaces/IUserRepository.js';
 import { MongoDatabase } from '#shared/database/providers/mongo/MongoDatabase.js';
@@ -23,7 +23,10 @@ export class FirebaseAuthService extends BaseService {
     this.auth = getFirebaseAuth();
   }
 
-  async getCurrentUserFromToken(token: string): Promise<IUser> {
+  async getCurrentUserFromToken(
+    token: string,
+    options?: { sessionId?: string; enforceSession?: boolean },
+  ): Promise<IUser> {
     const decodedToken = await this.auth.verifyIdToken(token);
     const firebaseUID = decodedToken.uid;
 
@@ -33,6 +36,14 @@ export class FirebaseAuthService extends BaseService {
       throw new UnauthorizedError("User not found in database");
     }
     user._id = user._id.toString();
+
+    if (options?.enforceSession && isVoiceHandlerRole(user.role)) {
+      const reqSessionId = (options.sessionId || '').trim();
+      if (!reqSessionId || !user.activeSessionId || user.activeSessionId !== reqSessionId) {
+        throw new UnauthorizedError('Your session is inactive or signed in from another tab/device.');
+      }
+    }
+
     return user;
   }
 
@@ -63,7 +74,12 @@ export class FirebaseAuthService extends BaseService {
     return await this.userRepository.findByFirebaseUID(uid);
   }
 
-  async syncUserWithDb(firebaseUID: string, email: string, displayName: string): Promise<IUser> {
+  async syncUserWithDb(
+    firebaseUID: string,
+    email: string,
+    displayName: string,
+    sessionId?: string,
+  ): Promise<IUser> {
     let user = await this.userRepository.findByFirebaseUID(firebaseUID);
 
     if (!user) {
@@ -101,7 +117,38 @@ export class FirebaseAuthService extends BaseService {
     }
 
     if (!user) throw new InternalServerError('User syncing failed');
+
+    if (isVoiceHandlerRole(user.role)) {
+      if (!sessionId) {
+        throw new HttpError(400, 'Session ID is required for call agents and supervisors.');
+      }
+      const { claimed, user: updatedUser } = await this.userRepository.claimActiveSession(
+        user._id.toString(),
+        sessionId,
+      );
+      if (!claimed) {
+        throw new HttpError(
+          409,
+          'This account is already logged in on another tab or device. Please log out there or ask an Admin to unlock your session.',
+        );
+      }
+      if (updatedUser) {
+        user = updatedUser;
+      }
+    }
+
     return user;
+  }
+
+  async releaseSessionByToken(token: string, sessionId: string): Promise<void> {
+    const decodedToken = await this.auth.verifyIdToken(token);
+    const firebaseUID = decodedToken?.uid;
+    if (!firebaseUID) return;
+    const user = await this.userRepository.findByFirebaseUID(firebaseUID);
+    if (!user) return;
+    if (isVoiceHandlerRole(user.role)) {
+      await this.userRepository.releaseActiveSession(user._id.toString(), sessionId);
+    }
   }
 
   async sendVerificationEmail(email: string): Promise<void> {

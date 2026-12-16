@@ -1,5 +1,5 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import { getAuth, GoogleAuthProvider, setPersistence, browserSessionPersistence } from "firebase/auth";
 import { resolveEnv } from "./runtime-env";
 
 export const firebaseConfig = {
@@ -29,4 +29,7 @@ export const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+export const authPersistenceReady = setPersistence(auth, browserSessionPersistence).catch((err) => {
+  console.warn("Failed to set Firebase browserSessionPersistence:", err);
+});
 export const googleProvider = new GoogleAuthProvider();

@@ -83,7 +83,8 @@ export interface CallRecordingItem {
 
 export interface CallTranscriptMessage {
   track: 'inbound' | 'outbound';
-  speaker?: 'caller' | 'agent';
+  speaker?: 'caller' | 'agent' | 'supervisor';
+  speakerName?: string;
   originalText?: string;
   translatedText?: string;
   text?: string;

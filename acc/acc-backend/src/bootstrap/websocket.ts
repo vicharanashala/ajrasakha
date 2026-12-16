@@ -1,7 +1,7 @@
 import { WebSocketServer, WebSocket } from 'ws';
 import { IncomingMessage, Server } from 'http';
 import { PLIVO_TYPES } from '../modules/plivo/types.js';
-import type { PlivoService } from '../modules/plivo/services/PlivoService.js';
+import type { PlivoService, StreamSpeakerRole } from '../modules/plivo/services/PlivoService.js';
 import { getContainer } from './loadModules.js';
 import { GLOBAL_TYPES } from '#root/types.js';
 import type { UserService } from '#root/modules/user/services/UserService.js';
@@ -89,17 +89,50 @@ export const initWebSocket = (server: Server) => {
     let callId = Date.now().toString();
     let isMediaStream = false;
     let isCallEnded = false;
-    // Unused in-memory buffer commented out to prevent heap memory exhaustion during calls
-    // const audioChunks: Buffer[] = [];
+    let streamKey = 'inbound';
+    let streamSpeaker: StreamSpeakerRole = 'caller';
+    let streamSpeakerName: string | undefined = undefined;
+    let isPrimaryCallStream = false;
+
+    const parseQueryParams = (rawUrl: string): Record<string, string> => {
+      const result: Record<string, string> = {};
+      const qIdx = rawUrl.indexOf('?');
+      if (qIdx === -1) return result;
+      const params = new URLSearchParams(rawUrl.slice(qIdx + 1));
+      params.forEach((v, k) => {
+        result[k] = v;
+      });
+      return result;
+    };
+
+    const parseExtraHeaders = (rawHeaders: any): Record<string, string> => {
+      const result: Record<string, string> = {};
+      if (!rawHeaders) return result;
+      if (typeof rawHeaders === 'string') {
+        for (const pair of rawHeaders.split(',')) {
+          const eqIdx = pair.indexOf('=');
+          if (eqIdx > 0) {
+            result[pair.slice(0, eqIdx).trim()] = pair.slice(eqIdx + 1).trim();
+          }
+        }
+      } else if (typeof rawHeaders === 'object') {
+        for (const [k, v] of Object.entries(rawHeaders)) {
+          if (v !== undefined && v !== null) result[k] = String(v);
+        }
+      }
+      return result;
+    };
 
     // Authenticate client if token query param is provided
     try {
       const reqUrl = req.url || '';
-      const tokenMatch = reqUrl.match(/[?&]token=([^&]+)/);
-      if (tokenMatch && tokenMatch[1]) {
-        const rawToken = decodeURIComponent(tokenMatch[1]);
+      const qParams = parseQueryParams(reqUrl);
+      if (qParams.token) {
         const firebaseAuthService = getFromContainer(FirebaseAuthService);
-        const decodedUser = await firebaseAuthService.getCurrentUserFromToken(rawToken);
+        const decodedUser = await firebaseAuthService.getCurrentUserFromToken(qParams.token, {
+          sessionId: qParams.sessionId,
+          enforceSession: true,
+        });
         if (decodedUser) {
           (ws as any).userId = decodedUser._id?.toString() || null;
           (ws as any).agentNumber = decodedUser.agent || null;
@@ -108,38 +141,52 @@ export const initWebSocket = (server: Server) => {
         }
       }
     } catch (authError: any) {
-      console.warn('[WEBSOCKET] Token authentication skipped/failed:', authError.message || authError);
+      console.warn('[WEBSOCKET] Token/session authentication rejected:', authError.message || authError);
+      try {
+        ws.close(4001, 'Session invalid or expired');
+      } catch {}
+      return;
     }
 
-
-    const handleCallEnd = async () => {
-      if (!isMediaStream || isCallEnded) return;
+    const handleCallEnd = async (): Promise<number> => {
+      if (!isMediaStream || isCallEnded) return -1;
       isCallEnded = true;
 
       try {
-        const finalChunkResults = await plivoService.processRemainingAudio(callId.toString());
-        for (const track of ['inbound', 'outbound'] as const) {
-          const res = finalChunkResults[track];
-          if (res.originalText.trim() || res.translatedText.trim()) {
-            sendTargeted(callId.toString(), {
-              type: 'transcript',
-              callId,
-              text: res.originalText || res.translatedText || '',
-              originalText: res.originalText,
-              translatedText: res.translatedText,
-              track,
-              timestamp: new Date().toISOString()
-            });
-          }
+        const res = await plivoService.finalizeTrackStream(callId.toString(), streamKey);
+        if (res.originalText.trim() || res.translatedText.trim()) {
+          sendTargeted(callId.toString(), {
+            type: 'transcript',
+            callId,
+            text: res.originalText || res.translatedText || '',
+            originalText: res.originalText,
+            translatedText: res.translatedText,
+            track: res.track,
+            speaker: res.speaker,
+            ...(res.speakerName ? { speakerName: res.speakerName } : {}),
+            timestamp: new Date().toISOString()
+          });
         }
       } catch (finalChunkError: any) {
         logger.error({
           stage: 'CALL_STREAMING',
           callUuid: callId.toString(),
-          message: 'Final chunk processing failed',
+          message: `Final chunk processing failed for ${streamKey}`,
           error: finalChunkError.message,
           stack: finalChunkError.stack,
         });
+      }
+
+      const remainingStreams = plivoService.decrementMediaWsCount(callId.toString());
+      if (remainingStreams > 0) {
+        console.log(`🔌 [WEBSOCKET] Closed secondary stream ${streamKey} for call ${callId} (${remainingStreams} streams still active)`);
+        return remainingStreams;
+      }
+
+      try {
+        await plivoService.processRemainingAudio(callId.toString());
+      } catch (remErr: any) {
+        logger.warn(`[WEBSOCKET] Residual audio finalize warning for ${callId}:`, remErr?.message || remErr);
       }
 
       try {
@@ -260,6 +307,7 @@ export const initWebSocket = (server: Server) => {
       } else {
         console.log(`⚠️ [WEBSOCKET] No agent mapped to call ${callId.toString()}`);
       }
+      return 0;
     };
 
     ws.on('message', async (data: Buffer) => {
@@ -270,15 +318,31 @@ export const initWebSocket = (server: Server) => {
           isMediaStream = true;
           (ws as any).isMediaStream = true;
           const rawStreamCallId = msg.start.callId;
-          let resolvedCallId = plivoService.resolveParentCallUuid(rawStreamCallId);
+          const reqParams = parseQueryParams(req.url || '');
+          const extraHdrs = parseExtraHeaders(msg.start.extraHeaders);
+          const legMeta = plivoService.getLegSpeaker(rawStreamCallId);
 
-          // Check DB if outbound customer leg started stream on another instance
-          if (resolvedCallId === rawStreamCallId) {
+          let resolvedCallId =
+            reqParams.parentCallUuid ||
+            extraHdrs.parentCallUuid ||
+            legMeta?.parentCallUuid ||
+            plivoService.resolveParentCallUuid(rawStreamCallId);
+
+          let recoveredDoc: any = null;
+          if (resolvedCallId === rawStreamCallId && !reqParams.parentCallUuid && !extraHdrs.parentCallUuid && !legMeta) {
             try {
               const parentByCustomerLeg = await callDetailsRepository.getByCustomerLegUuid(rawStreamCallId);
               if (parentByCustomerLeg?.callUuid) {
                 resolvedCallId = parentByCustomerLeg.callUuid;
+                recoveredDoc = parentByCustomerLeg;
                 plivoService.mapLegToParent(rawStreamCallId, resolvedCallId);
+              } else {
+                const parentByParticipantLeg = await callDetailsRepository.getByParticipantLegUuid(rawStreamCallId);
+                if (parentByParticipantLeg?.callUuid) {
+                  resolvedCallId = parentByParticipantLeg.callUuid;
+                  recoveredDoc = parentByParticipantLeg;
+                  plivoService.mapLegToParent(rawStreamCallId, resolvedCallId);
+                }
               }
             } catch (e) {
               // ignore lookup failure
@@ -286,7 +350,39 @@ export const initWebSocket = (server: Server) => {
           }
 
           callId = resolvedCallId;
-          console.log('📞 Call started:', msg.start, 'resolvedCallId:', callId);
+
+          const rawSpeaker = reqParams.speaker || extraHdrs.speaker || legMeta?.speaker;
+          if (rawSpeaker === 'supervisor' || rawSpeaker === 'agent' || rawSpeaker === 'caller') {
+            streamSpeaker = rawSpeaker;
+          } else if (recoveredDoc?.participants) {
+            const matchedP = recoveredDoc.participants.find((p: any) => p.legCallUuid === rawStreamCallId);
+            if (matchedP) {
+              streamSpeaker = matchedP.role === 'supervisor' ? 'supervisor' : 'agent';
+              streamSpeakerName = matchedP.name;
+            } else {
+              streamSpeaker = 'caller';
+            }
+          } else {
+            streamSpeaker = 'caller';
+          }
+
+          streamSpeakerName = reqParams.speakerName || extraHdrs.speakerName || legMeta?.speakerName || streamSpeakerName;
+          streamKey =
+            streamSpeaker === 'caller'
+              ? 'inbound'
+              : streamSpeaker === 'supervisor'
+                ? `supervisor_${rawStreamCallId}`
+                : `agent_${rawStreamCallId}`;
+          isPrimaryCallStream = streamSpeaker === 'caller' || (callId === rawStreamCallId && streamKey !== `supervisor_${rawStreamCallId}`);
+
+          plivoService.registerLegSpeaker(rawStreamCallId, {
+            parentCallUuid: callId,
+            speaker: streamSpeaker,
+            speakerName: streamSpeakerName,
+            userId: reqParams.userId || extraHdrs.userId || legMeta?.userId,
+          });
+          plivoService.incrementMediaWsCount(callId);
+          console.log('📞 Call started:', msg.start, 'resolvedCallId:', callId, 'speaker:', streamSpeaker, 'streamKey:', streamKey);
 
           // Database fallback for cross-instance agent & participant mapping
           let assignedAgentId = plivoService.getCallAgent(callId);
@@ -361,7 +457,7 @@ export const initWebSocket = (server: Server) => {
             }
           }
 
-          plivoService.initializeStreams(callId, (result) => {
+          plivoService.initializeLegStream(callId, streamKey, streamSpeaker, streamSpeakerName, (result) => {
             const transcriptMessage = {
               type: 'transcript',
               callId,
@@ -370,25 +466,31 @@ export const initWebSocket = (server: Server) => {
               translatedText: result.translatedText,
               detectedLanguage: result.detectedLanguage,
               track: result.track,
+              speaker: result.speaker,
+              ...(result.speakerName ? { speakerName: result.speakerName } : {}),
               timestamp: new Date().toISOString()
             };
 
             const clientCount = sendTargeted(callId, transcriptMessage);
-            console.log(`[BACKEND] Transcript sent to ${clientCount} targeted frontend clients`);
+            console.log(`[BACKEND] Transcript (${result.speaker}) sent to ${clientCount} targeted frontend clients`);
           });
 
-          sendTargeted(callId, {
-            type: 'call_start',
-            callId,
-            data: msg.start
-          });
+          if (isPrimaryCallStream) {
+            sendTargeted(callId, {
+              type: 'call_start',
+              callId,
+              speaker: streamSpeaker,
+              data: msg.start
+            });
+          }
         }
 
         if (msg.event === 'media') {
-          const audioBuffer = Buffer.from(msg.media.payload, 'base64');
-          // audioChunks.push(audioBuffer); // Commented out unused buffer
           const track = msg.media.track || 'inbound';
-          plivoService.transcribeAudio(audioBuffer, callId, track).catch((transcribeError: any) => {
+          // All participant legs stream audioTrack="inbound" for true speaker isolation
+          if (track !== 'inbound') return;
+          const audioBuffer = Buffer.from(msg.media.payload, 'base64');
+          plivoService.transcribeAudio(audioBuffer, callId, streamKey).catch((transcribeError: any) => {
             const now = Date.now();
             const lastLogTime = lastAudioErrorMap.get(callId.toString()) || 0;
             if (now - lastLogTime >= AUDIO_ERROR_DEBOUNCE_MS) {
@@ -423,12 +525,14 @@ export const initWebSocket = (server: Server) => {
       console.log('❌ Stream disconnected');
 
       if (isMediaStream) {
-        await handleCallEnd();
-        sendTargeted(callId.toString(), {
-          type: 'call_disconnected',
-          callId,
-          timestamp: new Date().toISOString()
-        });
+        const remaining = await handleCallEnd();
+        if (remaining === 0) {
+          sendTargeted(callId.toString(), {
+            type: 'call_disconnected',
+            callId,
+            timestamp: new Date().toISOString()
+          });
+        }
       }
     });
 

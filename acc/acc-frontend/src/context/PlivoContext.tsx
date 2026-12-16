@@ -15,6 +15,7 @@ import { env } from "@/config/env";
 import { toast } from "sonner";
 import { getCurrentUser } from "@/hooks/api/api-fetch";
 import { getIdToken } from "firebase/auth";
+import { getSessionId } from "@/lib/session";
 
 /**
  * Temporarily suppress undelivered/missed call UI alerts and toasts.
@@ -24,6 +25,8 @@ export const SHOW_UNDELIVERED_CALL_ALERTS = false;
 
 export interface CallTranscript {
   track: "inbound" | "outbound";
+  speaker?: "caller" | "agent" | "supervisor";
+  speakerName?: string;
   text: string;
   originalText: string;
   translatedText: string;
@@ -408,8 +411,12 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       if (message.callId) {
+        const isSameActiveCall = activeCallUuidRef.current === message.callId;
         activeCallUuidRef.current = message.callId;
         lastCallUuidRef.current = message.callId;
+        if (isSameActiveCall) {
+          return;
+        }
       }
       setTranscripts([]);
       setFarmerDetectedLanguage(null);
@@ -439,8 +446,11 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         activeCallUuidRef.current = message.callId;
       }
       if (message.originalText || message.translatedText || message.text) {
+        const resolvedTrack = message.track || "inbound";
         const newTranscript: CallTranscript = {
-          track: message.track || "inbound",
+          track: resolvedTrack,
+          speaker: message.speaker || (resolvedTrack === "outbound" ? "agent" : "caller"),
+          ...(message.speakerName ? { speakerName: message.speakerName } : {}),
           text: message.text || message.originalText || message.translatedText || "",
           originalText: message.originalText || message.text || "",
           translatedText: message.translatedText || message.text || "",
@@ -857,7 +867,8 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (isDisposed) return;
 
         const apiBase = env.apiBaseUrl();
-        const sseUrl = `${apiBase}/plivo/agent-alerts?token=${encodeURIComponent(token)}`;
+        const sessionId = getSessionId();
+        const sseUrl = `${apiBase}/plivo/agent-alerts?token=${encodeURIComponent(token)}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ""}`;
         eventSource = new EventSource(sseUrl);
 
         eventSource.onopen = () => {
@@ -1003,6 +1014,18 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               window.dispatchEvent(
                 new CustomEvent("acc:supervisor-comment-received", { detail: data })
               );
+            } else if (data.type === "agent_forced_offline") {
+              console.warn("🔌 [PlivoContext] SSE agent_forced_offline received:", data);
+              toast.warning("You have been set offline by an Admin. Your softphone has been logged out.", {
+                duration: 6000,
+              });
+              refetchCurrentUser().catch(() => {});
+            } else if (data.type === "session_unlocked") {
+              console.warn("🔓 [PlivoContext] SSE session_unlocked received:", data);
+              toast.warning("Your login session was unlocked by an Admin.", {
+                duration: 5000,
+              });
+              refetchCurrentUser().catch(() => {});
             }
           } catch (parseErr) {
             // Ignore keepalive comments or non-JSON pings

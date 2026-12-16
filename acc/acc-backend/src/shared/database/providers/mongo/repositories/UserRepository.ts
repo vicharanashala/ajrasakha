@@ -573,6 +573,78 @@ export class UserRepository implements IUserRepository {
     } as IUser;
   }
 
+  async claimActiveSession(
+    userId: string,
+    sessionId: string,
+    session?: ClientSession,
+  ): Promise<{ claimed: boolean; user: IUser | null }> {
+    await this.init();
+    const now = new Date();
+    const result = await this.usersCollection.findOneAndUpdate(
+      {
+        _id: new ObjectId(userId),
+        $or: [
+          { activeSessionId: null },
+          { activeSessionId: { $exists: false } },
+          { activeSessionId: '' },
+          { activeSessionId: sessionId },
+        ],
+      },
+      {
+        $set: {
+          activeSessionId: sessionId,
+          activeSessionCreatedAt: now,
+          updatedAt: now,
+        },
+      },
+      { returnDocument: 'after', session },
+    );
+
+    if (result) {
+      return {
+        claimed: true,
+        user: { ...result, _id: result._id.toString() } as IUser,
+      };
+    }
+
+    const existing = await this.findById(userId, session);
+    return { claimed: false, user: existing };
+  }
+
+  async releaseActiveSession(
+    userId: string,
+    sessionId?: string | null,
+    extraFields: Partial<IUser> = {},
+    session?: ClientSession,
+  ): Promise<IUser | null> {
+    await this.init();
+    const now = new Date();
+    const filter: any = { _id: new ObjectId(userId) };
+    if (sessionId) {
+      filter.activeSessionId = sessionId;
+    }
+
+    const { _id, ...sanitizedExtra } = extraFields;
+    const result = await this.usersCollection.findOneAndUpdate(
+      filter,
+      {
+        $set: {
+          ...sanitizedExtra,
+          activeSessionId: null,
+          activeSessionCreatedAt: null,
+          updatedAt: now,
+        },
+      },
+      { returnDocument: 'after', session },
+    );
+
+    if (!result) return null;
+    return {
+      ...result,
+      _id: result._id.toString(),
+    } as IUser;
+  }
+
   async findAllUsers(
     page: number = 1,
     limit: number = 100,

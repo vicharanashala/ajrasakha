@@ -125,6 +125,10 @@ function DashboardComponent() {
           networkQuality: effectiveWeak ? "weak" : "healthy",
           networkRtt: networkLatency?.rtt,
         });
+        if (res && res.isCallAgentActive === false) {
+          refetchUser();
+          return;
+        }
         if (SHOW_UNDELIVERED_CALL_ALERTS && res?.alerts && Array.isArray(res.alerts) && res.alerts.length > 0) {
           for (const alert of res.alerts) {
             triggerUndeliveredAlert({

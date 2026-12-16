@@ -1,6 +1,7 @@
 import { auth } from "@/config/firebase";
 import { useAuthStore } from "@/stores/auth-store";
-import { getIdToken, type User } from "firebase/auth";
+import { getIdToken, signOut, type User } from "firebase/auth";
+import { getSessionId, clearSessionId } from "@/lib/session";
 
 export const getCurrentUser = (): Promise<User | null> => {
   if (auth.currentUser) {
@@ -31,10 +32,12 @@ export const apiFetch = async <T>(
   }
 
   const isFormData = options.body instanceof FormData;
+  const sessionId = getSessionId();
 
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string>),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(sessionId ? { "X-Session-Id": sessionId } : {}),
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
   };
 
@@ -66,6 +69,8 @@ export const apiFetch = async <T>(
     if (!res.ok) {
       if (res.status === 401) {
         console.warn("Unauthorized request, clearing user and redirecting to login");
+        clearSessionId();
+        signOut(auth).catch(() => {});
         const { clearUser } = useAuthStore.getState();
         clearUser();
         if (!window.location.pathname.startsWith("/auth")) {

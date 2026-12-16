@@ -2,7 +2,8 @@ import type { ClientSession, ObjectId } from 'mongodb';
 
 export interface CallTranscriptMessage {
   track: 'inbound' | 'outbound';
-  speaker: 'caller' | 'agent';
+  speaker: 'caller' | 'agent' | 'supervisor';
+  speakerName?: string;
   originalText: string;
   translatedText: string;
   detectedLanguage?: string;

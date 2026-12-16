@@ -984,8 +984,15 @@ export const CallLog = ({
                                               {/* 1. Turn-by-Turn Chat Bubble Stream (New Calls) */}
                                               {call.callDetails.conversations && call.callDetails.conversations.length > 0 ? (
                                                 call.callDetails.conversations.map((msg, index) => {
-                                                  const isCaller = msg.track === "inbound" || msg.speaker === "caller";
-                                                  const speakerLabel = isCaller ? "Farmer" : "Expert";
+                                                  const isCaller =
+                                                    msg.speaker === "caller" ||
+                                                    (msg.track === "inbound" && msg.speaker !== "supervisor");
+                                                  const isSupervisorMsg = msg.speaker === "supervisor";
+                                                  const speakerLabel = isCaller
+                                                    ? "Farmer"
+                                                    : isSupervisorMsg
+                                                      ? "Supervisor"
+                                                      : "Expert";
                                                   const timeString = msg.timestamp
                                                     ? new Date(msg.timestamp).toLocaleTimeString([], {
                                                         hour: "2-digit",
@@ -1000,9 +1007,11 @@ export const CallLog = ({
                                                       className={`flex flex-col ${isCaller ? "items-start" : "items-end"} space-y-0.5 w-full animate-in fade-in duration-200`}
                                                     >
                                                       <div
-                                                        className={`flex items-center gap-1.5 px-1 text-[9px] text-zinc-400 dark:text-zinc-500 font-bold tracking-wider uppercase ${
-                                                          !isCaller ? "flex-row-reverse" : ""
-                                                        }`}
+                                                        className={`flex items-center gap-1.5 px-1 text-[9px] font-bold tracking-wider uppercase ${
+                                                          isSupervisorMsg
+                                                            ? "text-indigo-600 dark:text-indigo-400"
+                                                            : "text-zinc-400 dark:text-zinc-500"
+                                                        } ${!isCaller ? "flex-row-reverse" : ""}`}
                                                       >
                                                         <span>{speakerLabel}</span>
                                                         {timeString && (
@@ -1016,7 +1025,9 @@ export const CallLog = ({
                                                         className={`max-w-[88%] px-3 py-2 rounded-xl shadow-xs border leading-relaxed ${
                                                           isCaller
                                                             ? "chat-bubble-farmer rounded-tl-none"
-                                                            : "chat-bubble-agent rounded-tr-none"
+                                                            : isSupervisorMsg
+                                                              ? "bg-indigo-50 dark:bg-indigo-950/45 border-indigo-300/80 dark:border-indigo-700/70 text-indigo-950 dark:text-indigo-100 rounded-tr-none"
+                                                              : "chat-bubble-agent rounded-tr-none"
                                                         }`}
                                                       >
                                                         <p className="text-xs leading-relaxed whitespace-pre-wrap font-medium">
@@ -1027,7 +1038,9 @@ export const CallLog = ({
                                                             className={`mt-1 pt-1 border-t text-[11px] ${
                                                               isCaller
                                                                 ? "border-farmer-border/30 text-farmer-text/80"
-                                                                : "border-agent-border/30 text-agent-text/80"
+                                                                : isSupervisorMsg
+                                                                  ? "border-indigo-300/50 dark:border-indigo-700/50 text-indigo-800/85 dark:text-indigo-200/85"
+                                                                  : "border-agent-border/30 text-agent-text/80"
                                                             }`}
                                                           >
                                                             <div className="flex items-center gap-1 mb-0.5 text-[8.5px] uppercase tracking-wider font-bold opacity-75">

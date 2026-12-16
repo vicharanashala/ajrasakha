@@ -1,5 +1,7 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4001/api';
 
+import { getSessionId, createNewSessionId, clearSessionId } from "@/lib/session";
+
 export class AuthService {
   private _baseUrl = `${API_BASE}/auth`;
 
@@ -68,21 +70,31 @@ export class AuthService {
     }
   }
 
-  async accountSync(idToken: string) {
+  async accountSync(idToken: string, sessionId?: string) {
     try {
+      const effectiveSessionId = sessionId || getSessionId() || createNewSessionId();
       const backendUrl = `${this._baseUrl}/sync`;
       const res = await fetch(backendUrl, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${idToken}`,
           "Content-Type": "application/json",
+          ...(effectiveSessionId ? { "X-Session-Id": effectiveSessionId } : {}),
         },
+        body: JSON.stringify({ sessionId: effectiveSessionId }),
       });
 
       if (!res.ok) {
         const errorText = await res.text();
+        let parsedMsg = "";
+        try {
+          const parsed = JSON.parse(errorText);
+          parsedMsg = parsed?.message || "";
+        } catch {
+          // ignore non-JSON
+        }
         throw new Error(
-          `Sync failed: ${res.status} ${res.statusText} - ${errorText}`
+          parsedMsg || `Sync failed: ${res.status} ${res.statusText} - ${errorText}`
         );
       }
 
@@ -90,6 +102,29 @@ export class AuthService {
     } catch (error) {
       console.error("Account sync failed!", error);
       throw error;
+    }
+  }
+
+  async logoutSession(idToken?: string | null) {
+    const sessionId = getSessionId();
+    if (!idToken || !sessionId) {
+      clearSessionId();
+      return;
+    }
+    try {
+      await fetch(`${this._baseUrl}/logout`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          "Content-Type": "application/json",
+          "X-Session-Id": sessionId,
+        },
+        body: JSON.stringify({ sessionId }),
+      });
+    } catch (error) {
+      console.warn("Session logout notification failed:", error);
+    } finally {
+      clearSessionId();
     }
   }
 

@@ -13,12 +13,18 @@ export const currentUserChecker: CurrentUserChecker = async (
   const token =
     request.headers.authorization?.split(' ')[1] ||
     (request.query?.token as string);
+  const sessionId =
+    (request.headers['x-session-id'] as string) ||
+    (request.query?.sessionId as string);
   if (!token) {
     return null;
   }
 
   try {
-    const user = await authService.getCurrentUserFromToken(token);
+    const user = await authService.getCurrentUserFromToken(token, {
+      sessionId,
+      enforceSession: true,
+    });
     if (!user) {
       throw new UnauthorizedError('Invalid token or user not found');
     }

@@ -8,11 +8,17 @@ export async function authorizationChecker(action: Action, roles: string[] = [])
   const token =
     action.request.headers.authorization?.split(' ')[1] ||
     (action.request.query?.token as string);
+  const sessionId =
+    (action.request.headers['x-session-id'] as string) ||
+    (action.request.query?.sessionId as string);
   if (!token) {
     return false;
   }
   try {
-    const decoded = await firebaseAuthService.getCurrentUserFromToken(token);
+    const decoded = await firebaseAuthService.getCurrentUserFromToken(token, {
+      sessionId,
+      enforceSession: true,
+    });
     if (!decoded?.firebaseUID) {
       return false;
     }
