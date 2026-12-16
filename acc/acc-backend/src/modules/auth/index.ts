@@ -1,7 +1,7 @@
 import { useContainer } from 'class-validator';
 import { InversifyAdapter } from '#root/inversify-adapter.js';
 import { AuthController } from './controllers/AuthController.js';
-import { FirebaseAuthService } from './services/FirebaseAuthService.js';
+import { JwtAuthService } from './services/JwtAuthService.js';
 import { Container, ContainerModule } from 'inversify';
 
 export const authModuleControllers = [AuthController];
@@ -22,4 +22,4 @@ export async function setupAuthContainer(): Promise<void> {
 }
 
 export * from './controllers/AuthController.js';
-export * from './services/FirebaseAuthService.js';
+export * from './services/JwtAuthService.js';
