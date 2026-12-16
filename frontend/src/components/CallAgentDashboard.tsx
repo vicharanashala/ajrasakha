@@ -165,7 +165,7 @@ export const CallAgentDashboard = () => {
           <div>
             <h1 className="text-3xl font-bold text-foreground">Call Agent Dashboard</h1>
             <p className="text-muted-foreground mt-1">
-              Welcome back, {user?.firstName} {user?.lastName}
+              Welcome back, {[user?.firstName, user?.lastName].filter(Boolean).join(" ")}
             </p>
           </div>
           

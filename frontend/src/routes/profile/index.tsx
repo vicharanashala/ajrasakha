@@ -554,7 +554,7 @@ const ProfileForm = ({ user, onSubmit, isUpdating }: ProfileFormProps) => {
     return avatarColors[Math.abs(hash) % avatarColors.length];
   };
 
-  const fullName = `${formData.firstName} ${formData.lastName}`;
+  const fullName = [formData.firstName, formData.lastName].filter(Boolean).join(" ");
   const avatarBg = getColorForUser(fullName);
 
   const getInitials = () => {
@@ -695,7 +695,7 @@ const ProfileForm = ({ user, onSubmit, isUpdating }: ProfileFormProps) => {
           <div className="space-y-2 text-center sm:text-left w-full">
             <div className="flex flex-col sm:flex-row items-center sm:items-center justify-center sm:justify-start gap-2 flex-wrap">
               <h2 className="text-xl font-semibold flex items-center gap-2">
-                {`${formData.firstName} ${formData.lastName}`}
+                {[formData.firstName, formData.lastName].filter(Boolean).join(" ")}
               </h2>
 
               {user?.role && (

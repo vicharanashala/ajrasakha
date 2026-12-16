@@ -206,7 +206,7 @@ private async init() {
 
       const responsePayload: IRequestResponse = {
         reviewedBy: new ObjectId(userId),
-        reviewerName: `${user.firstName} ${user.lastName}`,
+        reviewerName: `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim(),
         role: user.role,
         status,
         response,
