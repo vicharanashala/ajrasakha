@@ -11,7 +11,14 @@ import { parseFrontendOrTsFile } from './parsers/frontend-parser.js';
 import { emitBackendTests } from './emitters/backend-emitter.js';
 import { emitPythonTests } from './emitters/python-emitter.js';
 import { emitFrontendOrTsTests } from './emitters/frontend-emitter.js';
-import { enhanceTestWithLlm } from './llm-enhancer.js';
+import {
+  detectLlmProvider,
+  enhanceTestWithLlm,
+  loadDotEnvIfPresent,
+  repairFailingTest,
+} from './llm-enhancer.js';
+import { collectRichContext } from './context-collector.js';
+import { scoreGeneratedTest } from './qa-scorer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +30,10 @@ export function parseCliArgs(argv) {
     return match ? match.slice(prefix.length) : null;
   };
   const filesRaw = getVal('--files=');
+  const maxRetriesRaw = getVal('--max-retries=');
+  const explicitNoLlm = argv.includes('--no-llm') || argv.includes('--deterministic');
+  const explicitLlm = argv.includes('--llm');
+
   return {
     base: getVal('--base=') || 'origin/main',
     staged: argv.includes('--staged'),
@@ -31,14 +42,15 @@ export function parseCliArgs(argv) {
     dryRun: argv.includes('--dry-run'),
     overwrite: argv.includes('--overwrite'),
     playwright: argv.includes('--playwright'),
-    llm: argv.includes('--llm'),
+    llm: explicitNoLlm ? false : explicitLlm ? true : undefined, // undefined => auto-use LLM if provider configured
+    maxRetries: maxRetriesRaw ? Math.max(0, Number(maxRetriesRaw)) : 2,
     verify: argv.includes('--verify'),
     report: argv.includes('--report'),
     help: argv.includes('--help') || argv.includes('-h'),
   };
 }
 
-function verifyGeneratedTest(rootDir, item) {
+export function verifyGeneratedTest(rootDir, item) {
   const { outRelPath, layer } = item;
   if (outRelPath.endsWith('.test.ts') || outRelPath.endsWith('.test.tsx')) {
     const pkgDir =
@@ -110,6 +122,8 @@ function verifyGeneratedTest(rootDir, item) {
 }
 
 export async function buildTestsFromDiff(rootDir = defaultRootDir, options = {}) {
+  loadDotEnvIfPresent(rootDir);
+
   const {
     base = 'origin/main',
     staged = false,
@@ -118,15 +132,23 @@ export async function buildTestsFromDiff(rootDir = defaultRootDir, options = {})
     dryRun = false,
     overwrite = false,
     playwright = false,
-    llm = false,
+    llm,
+    maxRetries = 2,
     verify = false,
     report = false,
+    llmOptions = {},
+    verifyRunner = verifyGeneratedTest,
   } = options;
+
+  const detectedProvider = llm === false ? null : llmOptions.providerConfig || detectLlmProvider();
+  const useLlm = llm === false ? false : Boolean(llm || detectedProvider);
 
   const changed = getChangedFiles(rootDir, { base, staged, working, files });
   const summary = {
     timestamp: new Date().toISOString(),
     mode: staged ? 'staged' : working ? 'working' : files.length ? 'explicit-files' : `git-diff(${base})`,
+    llmEnabled: useLlm && Boolean(detectedProvider),
+    llmProvider: detectedProvider ? `${detectedProvider.provider} (${detectedProvider.model})` : 'none (deterministic AST)',
     dryRun,
     totalChangedFiles: changed.length,
     generated: [],
@@ -164,15 +186,27 @@ export async function buildTestsFromDiff(rootDir = defaultRootDir, options = {})
 
       let finalContent = item.content;
       let llmEnhanced = false;
-      if (llm) {
-        const enh = await enhanceTestWithLlm(rootDir, {
-          sourcePath: entry.filePath,
-          diffText: entry.diffText,
-          deterministicContent: item.content,
-          outRelPath: item.outRelPath,
-        });
+      let qaPlan = null;
+      let llmReason = null;
+      let richCtx = null;
+
+      if (useLlm && detectedProvider) {
+        const enh = await enhanceTestWithLlm(
+          rootDir,
+          {
+            sourcePath: entry.filePath,
+            diffText: entry.diffText,
+            deterministicContent: item.content,
+            outRelPath: item.outRelPath,
+            targetSymbols: item.symbols,
+          },
+          { ...llmOptions, providerConfig: detectedProvider }
+        );
         finalContent = enh.content;
         llmEnhanced = enh.enhanced;
+        qaPlan = enh.qaPlan || null;
+        llmReason = enh.reason || null;
+        richCtx = enh.richCtx || null;
       }
 
       const absOut = path.join(rootDir, item.outRelPath);
@@ -181,23 +215,70 @@ export async function buildTestsFromDiff(rootDir = defaultRootDir, options = {})
         fs.writeFileSync(absOut, finalContent, 'utf8');
       }
 
+      const lang = item.outRelPath.endsWith('.py') ? 'py' : 'ts';
+      let quality = scoreGeneratedTest(finalContent, lang);
+      let repairAttempts = 0;
+      let verification = null;
+
+      if (verify && !dryRun) {
+        let vRes = verifyRunner(rootDir, { outRelPath: item.outRelPath, layer: targetInfo.layer });
+
+        // Self-Heal Repair Loop when verification fails and LLM is active
+        while (!vRes.ok && repairAttempts < maxRetries && useLlm && detectedProvider) {
+          repairAttempts++;
+          if (!richCtx) {
+            richCtx = collectRichContext(rootDir, { sourcePath: entry.filePath, outRelPath: item.outRelPath });
+          }
+          const repaired = await repairFailingTest(
+            detectedProvider,
+            {
+              failingCode: finalContent,
+              errorOutput: vRes.output,
+              richCtx,
+              outRelPath: item.outRelPath,
+            },
+            llmOptions
+          );
+
+          if (!repaired || repaired.length < 40) break;
+          const repairedQuality = scoreGeneratedTest(repaired, lang);
+          // Reject repair if it gutted all tests or introduced tautologies to cheat
+          if (repairedQuality.testCount === 0 || repairedQuality.tautologyCount > quality.tautologyCount) {
+            break;
+          }
+
+          finalContent = repaired + '\n';
+          quality = repairedQuality;
+          fs.writeFileSync(absOut, finalContent, 'utf8');
+          vRes = verifyRunner(rootDir, { outRelPath: item.outRelPath, layer: targetInfo.layer });
+        }
+
+        verification = { ok: vRes.ok, exitCode: vRes.exitCode, repairAttempts };
+        summary.verified.push({
+          outRelPath: item.outRelPath,
+          ok: vRes.ok,
+          exitCode: vRes.exitCode,
+          repairAttempts,
+          output: vRes.output,
+        });
+      }
+
       const genRecord = {
         sourcePath: entry.filePath,
         layer: targetInfo.layer,
         outRelPath: item.outRelPath,
         isIncremental: item.isIncremental,
-        casesCount: item.casesCount,
+        casesCount: quality.testCount || item.casesCount,
         symbols: item.symbols,
         llmEnhanced,
+        llmReason,
+        qaPlan,
+        quality,
+        repairAttempts,
+        verification,
         written: !dryRun,
         content: dryRun ? finalContent : undefined,
       };
-
-      if (verify && !dryRun) {
-        const vRes = verifyGeneratedTest(rootDir, { outRelPath: item.outRelPath, layer: targetInfo.layer });
-        genRecord.verification = { ok: vRes.ok, exitCode: vRes.exitCode };
-        summary.verified.push({ outRelPath: item.outRelPath, ok: vRes.ok, exitCode: vRes.exitCode, output: vRes.output });
-      }
 
       summary.generated.push(genRecord);
     }
@@ -212,17 +293,21 @@ export async function buildTestsFromDiff(rootDir = defaultRootDir, options = {})
       '',
       `- **Timestamp:** ${summary.timestamp}`,
       `- **Mode:** ${summary.mode}`,
+      `- **Engine:** ${summary.llmProvider}`,
       `- **Changed Files Inspected:** ${summary.totalChangedFiles}`,
       `- **Test Files Generated:** ${summary.generated.length}`,
       `- **Skipped Files:** ${summary.skipped.length}`,
       '',
-      '## Generated Suites',
+      '## Generated Suites & QA Quality Matrix',
       '',
-      '| Source File | Layer | Generated Test File | Cases | Symbols |',
-      '| :--- | :--- | :--- | :---: | :--- |',
-      ...summary.generated.map(
-        (g) => `| \`${g.sourcePath}\` | ${g.layer} | \`${g.outRelPath}\` | ${g.casesCount} | ${g.symbols.join(', ')} |`
-      ),
+      '| Source File | Layer | Generated Test File | Mode | Cases | QA Score | Verified | Repairs |',
+      '| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |',
+      ...summary.generated.map((g) => {
+        const modeTag = g.llmEnhanced ? 'LLM-QA' : 'AST';
+        const qTag = `${g.quality.score}/100 (${g.quality.grade})`;
+        const vTag = g.verification ? (g.verification.ok ? 'PASS' : 'FAIL') : 'N/A';
+        return `| \`${g.sourcePath}\` | ${g.layer} | \`${g.outRelPath}\` | ${modeTag} | ${g.casesCount} | ${qTag} | ${vTag} | ${g.repairAttempts} |`;
+      }),
       '',
     ];
     fs.writeFileSync(path.join(reportsDir, 'test-generation-report.md'), mdLines.join('\n'), 'utf8');
@@ -233,23 +318,25 @@ export async function buildTestsFromDiff(rootDir = defaultRootDir, options = {})
 
 function printHelp() {
   console.log(`
-Ajrasakha Automated Diff-to-Test Case Builder
+Ajrasakha Automated QA Diff-to-Test Suite Builder
 
 Usage:
   node testing/generator/build-tests-from-diff.js [options]
 
 Options:
-  --base=<ref>      Git ref to diff against (default: origin/main)
-  --staged          Inspect staged git changes (git diff --cached)
-  --working         Inspect uncommitted working tree changes + untracked files
-  --files=<a,b>     Explicit comma-separated source paths to generate tests for
-  --dry-run         Preview planned test files without writing to disk
-  --overwrite       Overwrite existing primary test files instead of writing *.diff.test.ts
-  --playwright      Also emit Playwright E2E API specs for changed apis/ services
-  --llm             Optionally enrich deterministic stubs using configured LLM API key
-  --verify          Run Vitest/Pytest on generated test files immediately
-  --report          Save JSON & Markdown generation summary under testing/generator/reports/
-  -h, --help        Show this help message
+  --base=<ref>        Git ref to diff against (default: origin/main)
+  --staged            Inspect staged git changes (git diff --cached)
+  --working           Inspect uncommitted working tree changes + untracked files
+  --files=<a,b>       Explicit comma-separated source paths to generate tests for
+  --dry-run           Preview planned test files without writing to disk
+  --overwrite         Overwrite existing primary test files instead of writing *.diff.test.ts
+  --playwright        Also emit Playwright E2E API specs for changed apis/ services
+  --llm               Use multi-stage QA LLM synthesis (auto-enabled when a key/URL is configured)
+  --no-llm            Force offline deterministic AST/schema mode only
+  --verify            Run Vitest/Pytest on generated tests immediately
+  --max-retries=<n>   Max self-heal repair passes on --verify failure (default: 2)
+  --report            Save JSON & Markdown report under testing/generator/reports/
+  -h, --help          Show this help message
 `);
 }
 
@@ -263,17 +350,31 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   buildTestsFromDiff(defaultRootDir, opts)
     .then((summary) => {
       console.log('================================================================');
-      console.log('     AJRASAKHA AUTOMATED DIFF-TO-TEST SUITE BUILDER             ');
+      console.log('     AJRASAKHA AUTOMATED QA DIFF-TO-TEST SUITE BUILDER          ');
       console.log('================================================================');
-      console.log(`Mode: ${summary.mode} | Dry-run: ${summary.dryRun}`);
+      console.log(`Mode: ${summary.mode} | Engine: ${summary.llmProvider} | Dry-run: ${summary.dryRun}`);
+      if (opts.llm && !summary.llmEnabled) {
+        console.log('Note: --llm requested, but no live provider key/URL was found; using deterministic AST mode.');
+      }
       console.log(`Changed files inspected: ${summary.totalChangedFiles}`);
       console.log(`Generated test files:    ${summary.generated.length}`);
       console.log(`Skipped files:           ${summary.skipped.length}\n`);
 
       for (const g of summary.generated) {
         const verb = g.written ? 'WROTE' : 'WOULD WRITE';
-        const verifyTag = g.verification ? (g.verification.ok ? ' [VERIFIED PASS]' : ' [VERIFY FAILED]') : '';
-        console.log(`  ✔ [${verb}] ${g.outRelPath} (${g.casesCount} cases from ${g.sourcePath})${verifyTag}`);
+        const engineTag = g.llmEnhanced ? 'LLM-QA' : 'AST';
+        const qTag = `QA ${g.quality.score}/100 (${g.quality.grade})`;
+        const verifyTag = g.verification
+          ? g.verification.ok
+            ? ` [VERIFIED PASS${g.repairAttempts ? `, repaired x${g.repairAttempts}` : ''}]`
+            : ` [VERIFY FAILED after ${g.repairAttempts} repair(s)]`
+          : '';
+        console.log(
+          `  ✔ [${verb} | ${engineTag} | ${qTag}] ${g.outRelPath} (${g.casesCount} cases from ${g.sourcePath})${verifyTag}`
+        );
+        if (g.quality.warnings.length > 0) {
+          console.log(`      Warnings: ${g.quality.warnings.join('; ')}`);
+        }
       }
 
       if (summary.generated.length === 0) {

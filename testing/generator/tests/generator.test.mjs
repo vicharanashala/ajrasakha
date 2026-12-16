@@ -17,6 +17,9 @@ import { parseFrontendOrTsFile } from '../parsers/frontend-parser.js';
 import { emitBackendTests } from '../emitters/backend-emitter.js';
 import { emitPythonTests } from '../emitters/python-emitter.js';
 import { buildTestsFromDiff } from '../build-tests-from-diff.js';
+import { collectRichContext } from '../context-collector.js';
+import { scoreGeneratedTest } from '../qa-scorer.js';
+import { enhanceTestWithLlm } from '../llm-enhancer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -153,6 +156,7 @@ test('buildTestsFromDiff dry-run generates valid Python FastAPI + Playwright spe
     dryRun: true,
     overwrite: true,
     playwright: true,
+    llm: false,
   });
 
   assert.equal(summary.generated.length, 2);
@@ -195,5 +199,210 @@ test('generated backend controller test compiles and passes under Vitest', async
     assert.equal(res.status, 0, `Vitest failed on generated test:\n${res.stdout}\n${res.stderr}`);
   } finally {
     if (fs.existsSync(tmpTestAbs)) fs.unlinkSync(tmpTestAbs);
+  }
+});
+
+test('collectRichContext resolves imported validators, interfaces, Python models, and existing test names', () => {
+  const beCtx = collectRichContext(rootDir, {
+    sourcePath: 'backend/src/modules/crop/controllers/CropController.ts',
+    outRelPath: 'backend/src/modules/crop/tests/CropController.diff.test.ts',
+  });
+  assert.ok(beCtx.sourceContent.includes('CropController'));
+  assert.ok(beCtx.relatedFiles.some((f) => f.relPath.includes('CropValidators.ts')));
+  assert.ok(beCtx.relatedFiles.some((f) => f.relPath.includes('ICropService.ts')));
+  assert.ok(beCtx.existingTests.examples.some((e) => e.fileName === 'CropController.test.ts'));
+  assert.ok(beCtx.existingTests.coveredTestNames.length >= 5);
+
+  const pyCtx = collectRichContext(rootDir, {
+    sourcePath: 'apis/writing_assistant/main.py',
+    outRelPath: 'apis/writing_assistant/tests/test_auto_main.py',
+  });
+  assert.ok(pyCtx.relatedFiles.some((f) => f.relPath.endsWith('models.py')));
+  assert.ok(pyCtx.relatedFiles.some((f) => f.relPath.endsWith('config.py')));
+});
+
+test('scoreGeneratedTest penalizes tautologies/shallow smoke checks and rewards QA-grade suites', () => {
+  const weakTs = `
+    describe('Weak', () => {
+      it('placeholder', () => {
+        expect(true).toBe(true);
+      });
+    });
+  `;
+  const weakScore = scoreGeneratedTest(weakTs, 'ts');
+  assert.ok(weakScore.tautologyCount >= 1);
+  assert.ok(weakScore.score < 50);
+
+  const strongTs = `
+    describe('CropController', () => {
+      it('SC-CROP-001: creates crop and returns 201', async () => {
+        mockRepo.createCrop.mockResolvedValue({ _id: '1', name: 'Wheat' });
+        const res = await request(app).post('/crops').set('x-test-role', 'admin').send({ name: 'Wheat' });
+        expect(res.status).toBe(201);
+        expect(res.body).toHaveProperty('name', 'Wheat');
+        expect(mockRepo.createCrop).toHaveBeenCalled();
+      });
+      it('EC-CROP-001: blocks tester with 403', async () => {
+        const res = await request(app).post('/crops').set('x-test-role', 'tester').send({ name: 'Wheat' });
+        expect(res.status).toBe(403);
+      });
+      it('EC-CROP-002: rejects empty name with 400', async () => {
+        const res = await request(app).post('/crops').set('x-test-role', 'admin').send({ name: '' });
+        expect(res.status).toBe(400);
+      });
+    });
+  `;
+  const strongScore = scoreGeneratedTest(strongTs, 'ts');
+  assert.equal(strongScore.grade, 'A');
+  assert.ok(strongScore.score >= 85);
+});
+
+test('enhanceTestWithLlm runs 2-stage plan+code generation and rejects low-quality tautological LLM output', async () => {
+  const mockProvider = { provider: 'openai', baseUrl: 'https://mock.local/v1', key: 'sk-mock', model: 'mock-qa' };
+  const starter = `import { describe, it, expect } from 'vitest';\ndescribe('x', () => { it('smoke', () => { expect(1).toBe(1); }); });`;
+
+  let callCount = 0;
+  const goodFetch = async () => {
+    callCount++;
+    const content =
+      callCount === 1
+        ? '- SC-VAL-001: valid email returns true\n- EC-VAL-001: empty email returns false'
+        : [
+            "import { describe, it, expect, vi } from 'vitest';",
+            "import { validateEmail } from '../utils/validate';",
+            "describe('validateEmail QA', () => {",
+            "  it('SC-VAL-001: accepts valid email', () => { expect(validateEmail('a@b.com')).toBe(true); });",
+            "  it('EC-VAL-001: rejects empty and malformed email', () => { expect(validateEmail('')).toBe(false); expect(validateEmail('bad')).toBe(false); });",
+            "  it('EC-VAL-002: handles unauthorized/role string safely', () => { const spy = vi.fn(validateEmail); expect(spy('x@y.in')).toBe(true); expect(spy).toHaveBeenCalled(); });",
+            '});',
+          ].join('\n');
+    return { ok: true, json: async () => ({ choices: [{ message: { content } }] }) };
+  };
+
+  const goodRes = await enhanceTestWithLlm(
+    rootDir,
+    {
+      sourcePath: 'frontend/src/features/auth/utils/validate.ts',
+      diffText: '+ export function validateEmail()',
+      deterministicContent: starter,
+      outRelPath: 'frontend/src/features/auth/tests/validate.diff.test.ts',
+      targetSymbols: ['validateEmail'],
+    },
+    { providerConfig: mockProvider, fetchImpl: goodFetch }
+  );
+  assert.equal(goodRes.enhanced, true);
+  assert.equal(callCount, 2);
+  assert.ok(goodRes.qaPlan.includes('SC-VAL-001'));
+  assert.equal(goodRes.qualityScore.grade, 'A');
+
+  // Now simulate LLM returning tautological output -> quality gate should reject and keep starter
+  const badFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      choices: [{ message: { content: "describe('bad', () => { it('t', () => { expect(true).toBe(true); }); });" } }],
+    }),
+  });
+  const badRes = await enhanceTestWithLlm(
+    rootDir,
+    {
+      sourcePath: 'frontend/src/features/auth/utils/validate.ts',
+      diffText: '',
+      deterministicContent: starter,
+      outRelPath: 'frontend/src/features/auth/tests/validate.diff.test.ts',
+    },
+    { providerConfig: mockProvider, fetchImpl: badFetch }
+  );
+  assert.equal(badRes.enhanced, false);
+  assert.equal(badRes.content, starter);
+});
+
+test('buildTestsFromDiff executes self-heal repair loop when verification initially fails', async () => {
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'ajrasakha-selfheal-'));
+  try {
+    const srcRel = 'frontend/src/features/demo/utils/calc.ts';
+    fs.mkdirSync(path.dirname(path.join(tmpRepo, srcRel)), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpRepo, srcRel),
+      'export function addTax(amount: number): number { if (amount < 0) throw new Error("invalid"); return amount * 1.18; }\n',
+      'utf8'
+    );
+
+    let llmCalls = 0;
+    const repairFetch = async () => {
+      llmCalls++;
+      if (llmCalls === 1) {
+        return { ok: true, json: async () => ({ choices: [{ message: { content: '- SC-1: addTax\n- EC-1: negative throws' } }] }) };
+      }
+      if (llmCalls === 2) {
+        // Deliberately wrong assertion in first generated draft (1180 instead of 118)
+        return {
+          ok: true,
+          json: async () => ({
+            choices: [
+              {
+                message: {
+                  content: [
+                    "import { describe, it, expect } from 'vitest';",
+                    "import { addTax } from '../utils/calc';",
+                    "describe('addTax', () => {",
+                    "  it('computes 18% tax', () => { expect(addTax(100)).toBe(1180); });",
+                    "  it('rejects negative input', () => { expect(() => addTax(-1)).toThrow('invalid'); });",
+                    '});',
+                  ].join('\n'),
+                },
+              },
+            ],
+          }),
+        };
+      }
+      // Stage 3 repair response fixes 1180 -> 118
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: [
+                  "import { describe, it, expect } from 'vitest';",
+                  "import { addTax } from '../utils/calc';",
+                  "describe('addTax', () => {",
+                  "  it('computes 18% tax', () => { expect(addTax(100)).toBeCloseTo(118); });",
+                  "  it('rejects negative input', () => { expect(() => addTax(-1)).toThrow('invalid'); });",
+                  '});',
+                ].join('\n'),
+              },
+            },
+          ],
+        }),
+      };
+    };
+
+    const verifyRunner = (_root, { outRelPath }) => {
+      const code = fs.readFileSync(path.join(tmpRepo, outRelPath), 'utf8');
+      if (code.includes('1180')) {
+        return { ok: false, exitCode: 1, output: 'AssertionError: expected 118 to be 1180' };
+      }
+      return { ok: true, exitCode: 0, output: '1 passed' };
+    };
+
+    const summary = await buildTestsFromDiff(tmpRepo, {
+      files: [srcRel],
+      llm: true,
+      verify: true,
+      maxRetries: 2,
+      llmOptions: {
+        providerConfig: { provider: 'openai', baseUrl: 'https://mock.local/v1', key: 'sk-mock', model: 'mock-qa' },
+        fetchImpl: repairFetch,
+      },
+      verifyRunner,
+    });
+
+    assert.equal(summary.generated.length, 1);
+    assert.equal(summary.generated[0].llmEnhanced, true);
+    assert.equal(summary.generated[0].repairAttempts, 1);
+    assert.equal(summary.generated[0].verification.ok, true);
+    assert.equal(llmCalls, 3);
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
 });

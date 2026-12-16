@@ -43,18 +43,18 @@ This scaffolds:
 `backend/src/modules/pesticideRecommender/tests/pesticideRecommenderService.test.ts`
 
 ### Automated Diff-to-Test Case Building (From Repo Changes):
-To automatically inspect your git diff (`origin/main...HEAD`, `--staged`, or `--working`), parse changed controllers/services/FastAPI routes/MCP tools/TS modules, and generate missing test files or `*.diff.test.ts` cases:
+To automatically inspect your git diff (`origin/main...HEAD`, `--staged`, or `--working`), parse changed controllers/services/FastAPI routes/MCP tools/TS modules, and generate QA-grade test suites:
 ```bash
 # Preview what tests would be generated from your current branch diff
 npm run test:build:diff:dry
 
-# Generate missing tests for uncommitted local changes & verify immediately
-node testing/generator/build-tests-from-diff.js --working --verify
+# Full QA-Engineer LLM pipeline + Vitest/Pytest verify + self-heal repair + QA report
+npm run test:build:qa -- --working
 
-# Generate tests from branch diff (including Playwright API specs) and write report
-npm run test:build:diff -- --playwright --verify --report
+# Offline deterministic AST-only mode (no LLM calls)
+npm run test:build:diff -- --working --no-llm --verify
 ```
-Optionally pass `--llm` when `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `MINIMAX_API_KEY` is set to enrich assertions beyond deterministic AST/schema stubs.
+When any of `MINIMAX_API_KEY`/`MINIMAX_BASE_URL`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `LLM_BASE_URL` is configured (in env or `.env`), the generator automatically runs a **3-stage QA Engineer pipeline**: (1) cross-file context + test-matrix design (`SC-*`/`EC-*`), (2) assertion-rich code generation, and (3) a `--verify` self-heal repair loop gated by a static QA Quality Scorer.
 
 ---
 

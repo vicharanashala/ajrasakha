@@ -9,6 +9,7 @@
     "test:build:diff": "node testing/generator/build-tests-from-diff.js",
     "test:build:diff:dry": "node testing/generator/build-tests-from-diff.js --dry-run",
     "test:build:diff:verify": "node testing/generator/build-tests-from-diff.js --verify --report",
+    "test:build:qa": "node testing/generator/build-tests-from-diff.js --llm --verify --report",
     "test:generator": "node --test testing/generator/tests/generator.test.mjs",
     "test:hybrid": "node testing/orchestrator.js",
     "test:all": "node testing/orchestrator.js --all",
