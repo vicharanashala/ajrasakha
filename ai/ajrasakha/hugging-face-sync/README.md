@@ -29,6 +29,26 @@ python sync.py --dry-run --limit 10
 python sync.py
 ```
 
+### Scheduled Run on a Host (Docker Compose + cron)
+
+Runs the sync as a one-shot container, triggered by the host's cron (same pattern as `mongo-backup-runner`).
+
+```bash
+cp .env.example .env && chmod 600 .env   # fill in values
+docker compose build
+docker compose run --rm hugging-face-sync   # verify once manually
+```
+
+Add to crontab (`crontab -e`). 02:00 IST = 20:30 UTC (previous day), daily:
+```
+30 20 * * * cd /path/to/hugging-face-sync && /usr/bin/docker compose run --rm hugging-face-sync >> /path/to/hugging-face-sync/cron.log 2>&1
+```
+If your cron supports it (cronie/Vixie on most distros), you can instead pin the timezone and write the time directly:
+```
+CRON_TZ=Asia/Kolkata
+0 2 * * * cd /path/to/hugging-face-sync && /usr/bin/docker compose run --rm hugging-face-sync >> /path/to/hugging-face-sync/cron.log 2>&1
+```
+
 ### Cloud Run Job Setup
 
 1. Build and push the container:
@@ -65,6 +85,8 @@ gcloud scheduler jobs create http huggingface-sync-cron \
 | `MONGODB_DATABASE` | Database name (default: agriai) | No |
 | `HUGGINGFACE_TOKEN` | HF access token with write access | Yes |
 | `HF_DATASET_NAME` | Target dataset ID | No |
+| `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_MAIL_REFRESH_TOKEN`, `ZOHO_MAIL_ACCOUNT_ID`, `ALERT_EMAIL_FROM` | Zoho Mail API credentials for notification emails | For email |
+| `NOTIFICATION_EMAIL` | Comma-separated recipients | For email |
 
 ## Dataset Format
 
