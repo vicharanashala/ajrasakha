@@ -1,6 +1,5 @@
 import { env } from "@/config/env";
-import { apiFetch, getCurrentUser } from "../api/api-fetch";
-import { getIdToken } from "firebase/auth";
+import { apiFetch, getAccessToken } from "../api/api-fetch";
 
 export interface AnaraCitation {
   passageNumber: number;
@@ -112,8 +111,7 @@ export class AnaraService {
   async openLibraryPdf(documentId: string, page?: number): Promise<void> {
     const newTab = window.open("", "_blank");
     try {
-      const user = await getCurrentUser();
-      const token = user ? await getIdToken(user) : null;
+      const token = getAccessToken();
       const pdfUrl = `${this.baseUrl}/documents/${encodeURIComponent(documentId)}/pdf`;
 
       const response = await fetch(pdfUrl, {

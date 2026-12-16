@@ -1,16 +1,17 @@
-name: ACC Frontend Staging Build
+name: ACC Frontend Staging Deployment
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Ref to build (branch / tag / SHA). Leave blank to use the branch selected above."
+        description: "Ref to deploy (branch / tag / SHA). Leave blank to use the branch selected above."
         required: false
         default: ""
         type: string
 
 permissions:
-  contents: read
+  contents: write
+  id-token: write
 
 env:
   NODE_VERSION: "22"
@@ -64,3 +65,56 @@ jobs:
           name: acc-frontend-build-staging
           path: ./acc/acc-frontend/dist
           retention-days: 1
+
+  deploy_staging:
+    name: Deploy to Firebase Hosting (ACC Staging)
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Generate Firebase config
+        run: |
+          mkdir -p deploy/acc-staging
+          cat > deploy/acc-staging/firebase.json <<'JSON'
+          {
+            "hosting": {
+              "site": "acc-staging",
+              "public": "dist",
+              "rewrites": [
+                {
+                  "source": "**",
+                  "destination": "/index.html"
+                }
+              ]
+            }
+          }
+          JSON
+          cat > deploy/acc-staging/.firebaserc <<'JSON'
+          {
+            "projects": {
+              "default": "${{ secrets.FIREBASE_PROJECT_ID }}"
+            }
+          }
+          JSON
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: acc-frontend-build-staging
+          path: ./deploy/acc-staging/dist
+
+      - name: Deploy to Firebase Hosting
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.GCP_GH_SA_KEY }}
+          projectId: ${{ secrets.FIREBASE_PROJECT_ID }}
+          channelId: live
+          entryPoint: ./deploy/acc-staging
