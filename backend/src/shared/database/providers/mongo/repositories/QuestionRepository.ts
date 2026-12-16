@@ -397,6 +397,11 @@ export class QuestionRepository implements IQuestionRepository {
           { 'details.state': 1, _id: 1 },
           { name: 'questions_list_sort_state' },
         ),
+        // Answers column sort (both directions).
+        this.QuestionCollection.createIndex(
+          { totalAnswersCount: 1, _id: 1 },
+          { name: 'questions_list_sort_answers' },
+        ),
 
         // ── Queue-details: expert sections ────────────────────────────────
         // received / allocated / autoAllocateOff / autoAllocateOpen /
@@ -1075,11 +1080,19 @@ export class QuestionRepository implements IQuestionRepository {
 
       const escapeRegex = (str: string) =>
         str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // Matches the value as sent, lowercase, uppercase and capitalised. Exact values
+      // let MongoDB seek straight to them in the index; a case-insensitive regex
+      // (/^value$/i) cannot narrow the index range and scans the whole field.
       const caseInsensitiveStringFilter = (field: string, value?: string) => {
         if (value && value !== 'all') {
-          const escapedValue = escapeRegex(value);
-          // filter[field] = {$regex: `^${value}$`, $options: 'i'};
-          filter[field] = { $regex: `^${escapedValue}$`, $options: 'i' };
+          const lower = value.toLowerCase();
+          const variants = new Set([
+            value,
+            lower,
+            value.toUpperCase(),
+            lower.charAt(0).toUpperCase() + lower.slice(1),
+          ]);
+          filter[field] = { $in: Array.from(variants) };
         }
       };
 
@@ -1949,21 +1962,14 @@ export class QuestionRepository implements IQuestionRepository {
         // Escape special regex characters so literal strings like "How to control weeds?"
         // are matched as-is rather than being interpreted as regex patterns.
         const escapedSearch = escapeRegex(search.trim());
+        // Search only the question text and threadId. A full question id is matched
+        // exactly on _id, which is an index lookup.
         filter.$or = [
           { question: { $regex: escapedSearch, $options: 'i' } },
-          { 'details.crop': { $regex: escapedSearch, $options: 'i' } },
-          { 'details.state': { $regex: escapedSearch, $options: 'i' } },
-          { 'details.domain': { $regex: escapedSearch, $options: 'i' } },
           { threadId: { $regex: escapedSearch, $options: 'i' } },
-          {
-            $expr: {
-              $regexMatch: {
-                input: { $toString: '$_id' },
-                regex: escapedSearch,
-                options: 'i',
-              },
-            },
-          },
+          ...(/^[0-9a-fA-F]{24}$/.test(search.trim())
+            ? [{ _id: new ObjectId(search.trim()) }]
+            : []),
         ];
       }
 
@@ -2096,8 +2102,15 @@ export class QuestionRepository implements IQuestionRepository {
       // The total count and the page are independent, so run them together.
       // Lean rows: only what the questions table renders. The rest is fetched on
       // demand with ?questionId=<id> (see findDetailedQuestionById).
+      // A text search cannot use an index, so an exact count reads every question.
+      // Stop counting at SEARCH_COUNT_CAP matches; the page rows are unaffected.
+      const SEARCH_COUNT_CAP = 1000;
+      const isTextSearch = Boolean(search && search.trim() !== '');
       const [matchingCount, pageRows] = await Promise.all([
-        questionsCollection.countDocuments(filter),
+        questionsCollection.countDocuments(
+          filter,
+          isTextSearch ? { limit: SEARCH_COUNT_CAP } : undefined,
+        ),
         questionsCollection
           .aggregate([...aggregationPipeline, ...buildQuestionListRowStages()])
           .toArray(),
