@@ -40,8 +40,12 @@ the mandi's listings).
 | `page` | no | Page number, default 1 |
 | `limit` | no | Page size, 1–100, default 20 |
 
-Each item: `product_id`, `crop`, `variety`, `unit` (default `Rs/quintal`),
+Each item: `product_id`, `crop`, `variety`, `grade`, `unit` (default `Rs/quintal`),
 `modal`, `max`, `min`, `price_date`, `age_days`, `stale`.
+
+`unit` is `Rs/quintal` unless the source prices the crop differently, in which case it is
+`Rs/nag`, `Rs/piece` or `Rs/1000 pieces`. The same crop can appear in several rows when a source
+publishes it in more than one unit or grade.
 
     /v1/mandi/<mandi_id>/prices/nearby
     /v1/mandi/<mandi_id>/prices/nearby?search=onion&sort=price_high
@@ -55,7 +59,7 @@ Both endpoints return `{"data": [...], "pagination": {total, page, limit, total_
 - `$geoNear` on `available_mandi.location` (index `idx_location_2dsphere`).
 - Only `v2_listings` with non-null `product_id` and `mandi_id` are used.
 - Latest price per listing comes from `v2_price_records` (`v2_latest_prices` does not exist yet).
-- Duplicate mandi+crop+variety across sources: newest date wins.
+- Duplicate mandi+crop+variety+grade+unit across sources: newest date wins.
 - `age_days` = today - price_date; `stale` = age_days > `MARKET_STALE_AFTER_DAYS` (default 3).
 - Rows with no prices, unparseable or future dates are skipped.
 

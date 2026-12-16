@@ -5,17 +5,14 @@ on:
 permissions:
   contents: read
   packages: write
-  id-token: write
 
 env:
   DOCKER_IMAGE: acc-backend-staging
-  GCP_REGION: asia-south1
-  GCP_SERVICE: acc-backend-staging
 
 
 jobs:
-  build-and-deploy:
-    name: Build, Push & Deploy to Cloud Run
+  build-and-push:
+    name: Build & Push to Docker Hub
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.meta.outputs.sha }}
