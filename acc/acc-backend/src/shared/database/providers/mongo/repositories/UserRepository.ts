@@ -744,12 +744,12 @@ export class UserRepository implements IUserRepository {
     const total = await this.usersCollection.countDocuments(matchCriteria, { session });
     const skip = (page - 1) * limit;
     const rawUsers = await this.usersCollection
-      .find(matchCriteria, { session })
+      .find(matchCriteria, { session, projection: { password: 0, refreshTokens: 0 } })
       .skip(skip)
       .limit(limit)
       .toArray();
 
-    const users = rawUsers.map((u: any) => ({ ...u, _id: u._id.toString() }));
+    const users = rawUsers.map((u: any) => this.sanitizeUser(u));
     return { users, total };
   }
 

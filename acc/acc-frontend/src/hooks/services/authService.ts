@@ -1,4 +1,4 @@
-import { getOrCreateSessionId } from "@/lib/session";
+﻿import { getOrCreateSessionId } from "@/lib/session";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4001/api';
 

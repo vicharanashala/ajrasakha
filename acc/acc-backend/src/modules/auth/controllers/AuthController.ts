@@ -19,7 +19,7 @@ export class AuthController {
   constructor(
     @inject(JwtAuthService)
     private readonly authService: JwtAuthService,
-  ) {}
+  ) { }
 
   @Post('/signup')
   @HttpCode(201)
@@ -105,6 +105,7 @@ export class AuthController {
     return { success: true, message: 'Password reset link sent successfully' };
   }
 
+  @Post('/reset-password')
   @Post('/reset-password')
   @HttpCode(200)
   async resetPassword(@Body() body: { token: string; newPassword: string }) {

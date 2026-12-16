@@ -144,7 +144,7 @@ export const initWebSocket = (server: Server) => {
       console.warn('[WEBSOCKET] Token/session authentication rejected:', authError.message || authError);
       try {
         ws.close(4001, 'Session invalid or expired');
-      } catch {}
+      } catch { }
       return;
     }
 

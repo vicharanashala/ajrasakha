@@ -169,7 +169,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [isRecording, setIsRecording] = useState(false);
   const [callTimerSeconds, setCallTimerSeconds] = useState(0);
   const [lastCompletedCallDuration, setLastCompletedCallDuration] = useState<number | null>(null);
-  
+
   // Translation state
   const [farmerDetectedLanguage, setFarmerDetectedLanguage] = useState<string | null>(null);
   const [selectedLanguage, setSelectedLanguage] = useState<string>("hi-IN");
@@ -616,7 +616,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (data?.state === "disconnected") {
           isPlivoConnectedRef.current = false;
           setIsNetworkWeak(true);
-          userService.sendHeartbeat({ networkQuality: "weak" }).catch(() => {});
+          userService.sendHeartbeat({ networkQuality: "weak" }).catch(() => { });
           toast.error("⚠️ Phone disconnected from call server. Unstable internet connection.", {
             id: "plivo-net-err",
             duration: 5000,
@@ -695,7 +695,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }, 120);
         }
 
-        refetchCurrentUser().catch(() => {});
+        refetchCurrentUser().catch(() => { });
       });
 
       client.client.on("onCalling", () => {
@@ -757,7 +757,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
 
         connectWebSocket();
-        refetchCurrentUser().catch(() => {});
+        refetchCurrentUser().catch(() => { });
       });
 
       client.client.on("onCallTerminated", () => {
@@ -952,19 +952,19 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 : "Submitted question";
               const action = data.callUuid
                 ? {
-                    label: "View",
-                    onClick: () => {
-                      window.dispatchEvent(
-                        new CustomEvent("acc:view-call-query", {
-                          detail: {
-                            callUuid: data.callUuid,
-                            queryId: data.queryId,
-                            submittedByAgentId: data.submittedByAgentId,
-                          },
-                        })
-                      );
-                    },
-                  }
+                  label: "View",
+                  onClick: () => {
+                    window.dispatchEvent(
+                      new CustomEvent("acc:view-call-query", {
+                        detail: {
+                          callUuid: data.callUuid,
+                          queryId: data.queryId,
+                          submittedByAgentId: data.submittedByAgentId,
+                        },
+                      })
+                    );
+                  },
+                }
                 : undefined;
 
               if (isApproved) {
@@ -992,18 +992,18 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                 duration: 6000,
                 action: data.callUuid
                   ? {
-                      label: "View",
-                      onClick: () => {
-                        window.dispatchEvent(
-                          new CustomEvent("acc:view-call-comment", {
-                            detail: {
-                              callUuid: data.callUuid,
-                              commentId: data.commentId,
-                            },
-                          })
-                        );
-                      },
-                    }
+                    label: "View",
+                    onClick: () => {
+                      window.dispatchEvent(
+                        new CustomEvent("acc:view-call-comment", {
+                          detail: {
+                            callUuid: data.callUuid,
+                            commentId: data.commentId,
+                          },
+                        })
+                      );
+                    },
+                  }
                   : undefined,
               });
               window.dispatchEvent(
@@ -1014,13 +1014,13 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               toast.warning("You have been set offline by an Admin. Your softphone has been logged out.", {
                 duration: 6000,
               });
-              refetchCurrentUser().catch(() => {});
+              refetchCurrentUser().catch(() => { });
             } else if (data.type === "session_unlocked") {
               console.warn("🔓 [PlivoContext] SSE session_unlocked received:", data);
               toast.warning("Your login session was unlocked by an Admin.", {
                 duration: 5000,
               });
-              refetchCurrentUser().catch(() => {});
+              refetchCurrentUser().catch(() => { });
             }
           } catch (parseErr) {
             // Ignore keepalive comments or non-JSON pings
@@ -1136,7 +1136,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       try {
         console.log(`📞 [PlivoContext] Initiating Redial to ${formattedNumber}...`);
-        
+
         // Reset call audio & UI state
         setTranscripts([]);
         setFarmerDetectedLanguage(null);
@@ -1167,7 +1167,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         const result = client.client.call(formattedNumber, extraHeaders);
         console.log(`✅ [PlivoContext] Plivo client.call initiated. Result:`, result);
-        
+
         if (result && typeof result === "string") {
           activeCallUuidRef.current = result;
           setActiveCall((prev) => (prev ? { ...prev, uuid: result } : null));
@@ -1288,7 +1288,7 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         callUuid: currentUuid,
         bLegUuid: bLeg || undefined,
         agentUserId: currentAgentId,
-      }).catch(() => {});
+      }).catch(() => { });
     }
     incomingAttemptCallUuidRef.current = null;
     parentCallUuidRef.current = null;
@@ -1432,29 +1432,29 @@ const defaultFallbackPlivoContext: PlivoContextType = {
   isRecording: false,
   farmerDetectedLanguage: null,
   selectedLanguage: "Kannada",
-  setSelectedLanguage: () => {},
+  setSelectedLanguage: () => { },
   languageManuallyChanged: false,
-  setLanguageManuallyChanged: () => {},
+  setLanguageManuallyChanged: () => { },
   isNetworkWeak: false,
   undeliveredCallAlert: null,
-  clearUndeliveredCallAlert: () => {},
-  triggerUndeliveredAlert: () => {},
+  clearUndeliveredCallAlert: () => { },
+  triggerUndeliveredAlert: () => { },
   callParticipants: [],
   pendingCallAction: null,
   initiateRedial: async () => false,
   joinCallAsSupervisor: async () => false,
-  answerCall: () => {},
-  hangupCall: () => {},
-  leaveCallOnly: async () => {},
-  refreshCallLiveStatus: async () => {},
-  rejectCall: () => {},
-  toggleMute: () => {},
-  toggleHold: () => {},
-  toggleRecording: () => {},
-  connectWebSocket: () => {},
-  disconnectWebSocket: () => {},
-  resetCallState: () => {},
-  logoutPlivo: () => {},
+  answerCall: () => { },
+  hangupCall: () => { },
+  leaveCallOnly: async () => { },
+  refreshCallLiveStatus: async () => { },
+  rejectCall: () => { },
+  toggleMute: () => { },
+  toggleHold: () => { },
+  toggleRecording: () => { },
+  connectWebSocket: () => { },
+  disconnectWebSocket: () => { },
+  resetCallState: () => { },
+  logoutPlivo: () => { },
 };
 
 export const usePlivo = (): PlivoContextType => {

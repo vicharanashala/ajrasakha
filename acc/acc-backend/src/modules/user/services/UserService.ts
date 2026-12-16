@@ -591,10 +591,10 @@ export class UserService extends BaseService {
     return await this._withTransaction(async (session: ClientSession) => {
       const activeAgents = await this.userRepo.findCallAgents(session);
       const availableAgents = activeAgents.filter(
-        agent => 
-          agent.isCallAgentActive === true && 
-          agent.isBusy === false && 
-          agent.agent && 
+        agent =>
+          agent.isCallAgentActive === true &&
+          agent.isBusy === false &&
+          agent.agent &&
           agent.agent !== 'not_available'
       );
 
