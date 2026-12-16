@@ -69,7 +69,7 @@ export class QuestionController {
 
     @inject(AUDIT_TRAILS_TYPES.AuditTrailsService)
     private readonly auditTrailsService: IAuditTrailsService,
-  ) {}
+  ) { }
 
   @Post('/status-summary')
   @HttpCode(200)
@@ -555,11 +555,11 @@ export class QuestionController {
           ...auditPayload,
           changes: prevQuestion
             ? {
-                before: {
-                  status: prevQuestion.status,
-                  question: prevQuestion.text,
-                },
-              }
+              before: {
+                status: prevQuestion.status,
+                question: prevQuestion.text,
+              },
+            }
             : {},
           outcome: {
             status: OutComeStatus.FAILED,
@@ -735,7 +735,7 @@ export class QuestionController {
     this.auditTrailsService.createAuditTrail(auditPayload);
     return response;
   }
-  
+
   //endpoint for getting the excel with questions of a specific state
   @Post('/export-by-state')
   @HttpCode(200)

@@ -6,6 +6,8 @@ services:
     ports:
       - "8010:8000"
     command: python unified_mandi_prices.py
+    environment:
+      - DATA_GOV_IN_API_KEY=${DATA_GOV_IN_API_KEY}
     networks:
       - mcp-network
 

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import html
 import logging
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from dotenv import load_dotenv
-import yagmail
+import requests
 
 load_dotenv()
 
@@ -20,11 +21,15 @@ logging.basicConfig(
 )
 log = logging.getLogger(__name__)
 
-# Email Configuration
-EMAIL_USER = os.getenv("EMAIL_USER", "zohosyncsage@annam.ai")
-EMAIL_PASS = os.getenv("EMAIL_PASS")
-SMTP_SERVER = os.getenv("SMTP_SERVER", "smtppro.zoho.in")
-SMTP_PORT = int(os.getenv("SMTP_PORT", "465"))
+# Email Configuration (Zoho Mail REST API over HTTPS - no SMTP ports needed)
+ZOHO_ACCOUNTS_DOMAIN = os.getenv("ZOHO_ACCOUNTS_DOMAIN", "https://accounts.zoho.in").rstrip("/")
+ZOHO_MAIL_API_DOMAIN = os.getenv("ZOHO_MAIL_API_DOMAIN", "https://mail.zoho.in").rstrip("/")
+ZOHO_CLIENT_ID = os.getenv("ZOHO_CLIENT_ID")
+ZOHO_CLIENT_SECRET = os.getenv("ZOHO_CLIENT_SECRET")
+ZOHO_MAIL_REFRESH_TOKEN = os.getenv("ZOHO_MAIL_REFRESH_TOKEN")
+ZOHO_MAIL_ACCOUNT_ID = os.getenv("ZOHO_MAIL_ACCOUNT_ID")
+ALERT_EMAIL_FROM = os.getenv("ALERT_EMAIL_FROM", "zohosyncsage@annam.ai")
+HTTP_TIMEOUT = 30
 HF_DATASET_LINK = os.getenv(
     "HF_DATASET_LINK",
     "https://huggingface.co/datasets/vicharanashala/ajrasakha-dataset-v1"
@@ -40,6 +45,61 @@ def _get_notification_emails() -> list[str]:
     if not notif_email:
         return []
     return [email.strip() for email in notif_email.split(",") if email.strip()]
+
+
+def _is_configured() -> bool:
+    return all(
+        [ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, ZOHO_MAIL_REFRESH_TOKEN, ZOHO_MAIL_ACCOUNT_ID, ALERT_EMAIL_FROM]
+    )
+
+
+def _get_access_token() -> str | None:
+    """Exchange the refresh token for a short-lived Zoho Mail access token."""
+    resp = requests.post(
+        f"{ZOHO_ACCOUNTS_DOMAIN}/oauth/v2/token",
+        data={
+            "grant_type": "refresh_token",
+            "client_id": ZOHO_CLIENT_ID,
+            "client_secret": ZOHO_CLIENT_SECRET,
+            "refresh_token": ZOHO_MAIL_REFRESH_TOKEN,
+        },
+        timeout=HTTP_TIMEOUT,
+    )
+    token = resp.json().get("access_token")
+    if not token:
+        log.error("Failed to get Zoho Mail access token: %s", resp.text)
+    return token
+
+
+def _send_email(recipients: list[str], subject: str, html_content: str) -> bool:
+    """Send an HTML email through the Zoho Mail HTTP API."""
+    try:
+        token = _get_access_token()
+        if not token:
+            return False
+        resp = requests.post(
+            f"{ZOHO_MAIL_API_DOMAIN}/api/accounts/{ZOHO_MAIL_ACCOUNT_ID}/messages",
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "Authorization": f"Zoho-oauthtoken {token}",
+            },
+            json={
+                "fromAddress": ALERT_EMAIL_FROM,
+                "toAddress": ",".join(recipients),
+                "subject": subject,
+                "content": html_content,
+                "mailFormat": "html",
+            },
+            timeout=HTTP_TIMEOUT,
+        )
+        if resp.json().get("status", {}).get("code") == 200:
+            return True
+        log.error("Zoho Mail API rejected the email: %s", resp.text)
+        return False
+    except Exception as e:
+        log.error("Failed to send email: %s", e)
+        return False
 
 
 def send_sync_notification(
@@ -61,9 +121,10 @@ def send_sync_notification(
     Returns:
         True if email sent successfully, False otherwise
     """
-    if not EMAIL_USER or not EMAIL_PASS:
+    if not _is_configured():
         log.warning(
-            "Email configuration missing. Set EMAIL_USER, EMAIL_PASS in .env"
+            "Email configuration missing. Set ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, "
+            "ZOHO_MAIL_REFRESH_TOKEN, ZOHO_MAIL_ACCOUNT_ID in .env"
         )
         return False
 
@@ -79,18 +140,10 @@ def send_sync_notification(
     subject = f"HF Sync Completed - {sync_time.strftime('%Y-%m-%d %H:%M')} IST"
     html_content = _build_success_html(existing_rows, new_rows, newly_added, sync_time)
 
-    try:
-        with yagmail.SMTP(EMAIL_USER, EMAIL_PASS, host=SMTP_SERVER, port=SMTP_PORT) as yag:
-            yag.send(
-                to=recipient_emails,
-                subject=subject,
-                contents=html_content,
-            )
+    if _send_email(recipient_emails, subject, html_content):
         log.info("Email notification sent successfully to %s", recipient_emails)
         return True
-    except Exception as e:
-        log.error("Failed to send email notification: %s", str(e))
-        return False
+    return False
 
 
 def _build_success_html(
@@ -142,7 +195,7 @@ def _build_success_html(
 
 def _send_error_email(error: str, sync_time: datetime | None) -> bool:
     """Send email notification for failed sync."""
-    if not EMAIL_USER or not EMAIL_PASS:
+    if not _is_configured():
         return False
 
     recipient_emails = _get_notification_emails()
@@ -153,24 +206,16 @@ def _send_error_email(error: str, sync_time: datetime | None) -> bool:
     subject = f"HF Sync Failed - {sync_time.strftime('%Y-%m-%d %H:%M')} IST"
     html_content = _build_error_html(error, sync_time)
 
-    try:
-        with yagmail.SMTP(EMAIL_USER, EMAIL_PASS, host=SMTP_SERVER, port=SMTP_PORT) as yag:
-            yag.send(
-                to=recipient_emails,
-                subject=subject,
-                contents=html_content,
-            )
+    if _send_email(recipient_emails, subject, html_content):
         log.info("Error email notification sent successfully to %s", recipient_emails)
         return True
-    except Exception as e:
-        log.error("Failed to send error email: %s", str(e))
-        return False
+    return False
 
 
 def _build_error_html(error: str, sync_time: datetime) -> str:
     """Build HTML email body for failed sync - pure inline CSS."""
     formatted_time = sync_time.strftime('%B %d, %Y at %I:%M %p')
-    error_escaped = error.replace('&', '&').replace('<', '<').replace('>', '>').replace('"', '"')
+    error_escaped = html.escape(error)
     
     return f"""<!DOCTYPE html>
 <html>

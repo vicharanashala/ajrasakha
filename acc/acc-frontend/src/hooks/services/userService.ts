@@ -1,0 +1,79 @@
+import type { IUser } from "@/types";
+import { apiFetch } from "../api/api-fetch";
+import { env } from "@/config/env";
+
+const API_BASE_URL = env.apiBaseUrl();
+
+export class UserService {
+  private _baseUrl = `${API_BASE_URL}/users`;
+
+  async getCurrentUser(): Promise<IUser | null> {
+    return apiFetch<IUser>(`${this._baseUrl}/me`);
+  }
+
+  async getCallAgents(): Promise<IUser[] | null> {
+    return apiFetch<IUser[]>(`${this._baseUrl}/call-agents`);
+  }
+
+  async getCallCentreManagers(): Promise<IUser[] | null> {
+    return apiFetch<IUser[]>(`${this._baseUrl}/call-centre-managers`);
+  }
+
+  async getAllAdmins(): Promise<IUser[] | null> {
+    return apiFetch<IUser[]>(`${this._baseUrl}/admins`);
+  }
+
+  async setCallAgentStatus(userId: string, isCallAgent: boolean, isCallAgentActive: boolean): Promise<IUser | null> {
+    return apiFetch<IUser>(`${this._baseUrl}/set-call-agents`, {
+      method: "POST",
+      body: JSON.stringify({ userId, isCallAgent, isCallAgentActive }),
+    });
+  }
+
+  async setCallCentreManagerStatus(userId: string, isManager: boolean): Promise<IUser | null> {
+    return apiFetch<IUser>(`${this._baseUrl}/set-call-centre-manager`, {
+      method: "POST",
+      body: JSON.stringify({ userId, isManager }),
+    });
+  }
+
+  async toggleCallAgentActive(userId: string): Promise<IUser | null> {
+    return apiFetch<IUser>(`${this._baseUrl}/call-agents/${userId}/toggle-active`, {
+      method: "PATCH",
+    });
+  }
+
+  async toggleAgentStatus(online: boolean): Promise<IUser | null> {
+    return apiFetch<IUser>(`${this._baseUrl}/call-agents/toggle-status`, {
+      method: "POST",
+      body: JSON.stringify({ online }),
+    });
+  }
+
+  async markAgentAsAvailable(): Promise<IUser | null> {
+    return apiFetch<IUser>(`${this._baseUrl}/call-agents/available`, {
+      method: "POST",
+    });
+  }
+
+  async sendHeartbeat(data?: {
+    networkQuality?: "healthy" | "weak";
+    networkRtt?: number;
+  }): Promise<{ success: boolean; alerts?: any[] } | null> {
+    return apiFetch<{ success: boolean; alerts?: any[] }>(`${this._baseUrl}/call-agents/heartbeat`, {
+      method: "POST",
+      body: data ? JSON.stringify(data) : undefined,
+    });
+  }
+
+  async edit(user: Partial<IUser>): Promise<void | null> {
+    return apiFetch<void>(`${this._baseUrl}/`, {
+      method: "PUT",
+      body: JSON.stringify({ ...user }),
+    });
+  }
+
+  async useGetAllExperts(page: number = 1, limit: number = 100, search: string = '', sort: string = '', filter: string = ''): Promise<{ experts: IUser[]; totalExperts: number; totalPages: number } | null> {
+    return apiFetch<{ experts: IUser[]; totalExperts: number; totalPages: number }>(`${this._baseUrl}/list?page=${page}&limit=${limit}&search=${search}&sort=${sort}&filter=${filter}`);
+  }
+}

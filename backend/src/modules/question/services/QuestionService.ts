@@ -15,7 +15,7 @@ import { GLOBAL_TYPES } from '#root/types.js';
 import { inject, injectable } from 'inversify';
 import { ClientSession, ObjectId } from 'mongodb';
 import { startBulkDeleteWorker } from '#root/workers/bulkDelete.manager.js';
-import { startQuestionCollectionProcessing } from '#root/workers/questionCollection.workerManager.js'; 
+import { startQuestionCollectionProcessing } from '#root/workers/questionCollection.workerManager.js';
 import {
   IQuestion,
   IUser,
@@ -377,7 +377,7 @@ export class QuestionService extends BaseService implements IQuestionService {
     return this.maintenanceService.normalizeQuestionState(currentValues, standardizedTo);
   }
 
-  async normalizeQuestionDistricts(mappings: {existingName: string; standardiseTo: string}[]) {
+  async normalizeQuestionDistricts(mappings: { existingName: string; standardiseTo: string }[]) {
     return this.maintenanceService.normalizeQuestionDistricts(mappings);
   }
 
@@ -421,7 +421,7 @@ export class QuestionService extends BaseService implements IQuestionService {
       throw new BadRequestError('Question Collection must contain at least one question');
     }
 
-    const validationErrors: Array<{index: number; field: string; message: string}> = [];
+    const validationErrors: Array<{ index: number; field: string; message: string }> = [];
 
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
@@ -488,7 +488,7 @@ export class QuestionService extends BaseService implements IQuestionService {
           crop: rawCropName,
           season: d.season.trim(),
           domain: d.domain,
-          ...(normalised_crop !== undefined ? {normalised_crop} : {}),
+          ...(normalised_crop !== undefined ? { normalised_crop } : {}),
         },
         isAutoAllocate: false,
         autoAllocateModerator: false,
@@ -582,7 +582,7 @@ export class QuestionService extends BaseService implements IQuestionService {
     );
 
     // Check if this is a dedicated view (moderator/gatekeeper/auditor assigned questions)
-    const {moderatorId, gateKeeperId, auditorId} = query;
+    const { moderatorId, gateKeeperId, auditorId } = query;
     const assignedUserId = moderatorId || gateKeeperId || auditorId;
     if (assignedUserId) {
       try {
@@ -811,7 +811,7 @@ export class QuestionService extends BaseService implements IQuestionService {
         let contextId: ObjectId | null = null;
 
         if (context) {
-          const {insertedId} = await this.contextRepo.addContext(
+          const { insertedId } = await this.contextRepo.addContext(
             context,
             session,
           );
@@ -846,11 +846,11 @@ export class QuestionService extends BaseService implements IQuestionService {
           createdAt: new Date(),
           updatedAt: new Date(),
           isTrainingQuestion,
-          ...(source !== 'AGRI_EXPERT' && {originalQuestion: originalquestion}),
-          ...(messageId && {messageId}),
-          ...(threadId && {threadId}),
-          ...(referenceQuestionDetails?.length && {referenceQuestionDetails}),
-          ...(popContext && {popContext}),
+          ...(source !== 'AGRI_EXPERT' && { originalQuestion: originalquestion }),
+          ...(messageId && { messageId }),
+          ...(threadId && { threadId }),
+          ...(referenceQuestionDetails?.length && { referenceQuestionDetails }),
+          ...(popContext && { popContext }),
         };
 
         // 🔹 Save question
@@ -894,7 +894,7 @@ export class QuestionService extends BaseService implements IQuestionService {
             questionId,
             source,
             details,
-            baseQuestion: {...baseQuestion, _id: savedQuestion._id},
+            baseQuestion: { ...baseQuestion, _id: savedQuestion._id },
             logData,
             rawCropName: typeof originalCropName === 'string' ? originalCropName : originalCropName?.name || '',
           }).catch((err: any) =>
@@ -933,7 +933,7 @@ export class QuestionService extends BaseService implements IQuestionService {
     logData: Record<string, any>;
     rawCropName?: string;
   }): Promise<void> {
-    const {questionId, source, details, baseQuestion, logData, rawCropName} = params;
+    const { questionId, source, details, baseQuestion, logData, rawCropName } = params;
     try {
       // ─── Crop normalization ─────────────────────────────────────────────────
       // This was moved from addQuestion to avoid blocking the response.
@@ -978,12 +978,12 @@ export class QuestionService extends BaseService implements IQuestionService {
         (!baseQuestion.embedding || baseQuestion.embedding.length === 0)
       ) {
         try {
-          const {embedding} = await this.aiService.getEmbedding(
+          const { embedding } = await this.aiService.getEmbedding(
             baseQuestion.text || `Question: ${baseQuestion.question}`,
           );
           if (embedding?.length) {
             baseQuestion.embedding = embedding;
-            await this.questionRepo.updateQuestion(questionId, {embedding});
+            await this.questionRepo.updateQuestion(questionId, { embedding });
             logData.embeddingGenerated = true;
             logData.vectorLength = embedding.length;
           }
@@ -1088,7 +1088,7 @@ export class QuestionService extends BaseService implements IQuestionService {
                 referenceQuestion: result.referenceQuestion,
                 referenceSource: result.referenceSource,
                 ...(result.isExact !== undefined
-                  ? {isExact: result.isExact}
+                  ? { isExact: result.isExact }
                   : {}),
               });
               // Entered a gate-keeper status → fill the gate-keeper queue now.
@@ -1231,9 +1231,9 @@ export class QuestionService extends BaseService implements IQuestionService {
   private async validateTimeBoundQuestionThread(
     questionId: string,
     threadId?: string,
-  ): Promise<{isValid: boolean; reason?: string; data?: any}> {
+  ): Promise<{ isValid: boolean; reason?: string; data?: any }> {
     if (!threadId?.trim()) {
-      return {isValid: false, reason: 'THREAD_ID_MISSING'};
+      return { isValid: false, reason: 'THREAD_ID_MISSING' };
     }
 
     // Retry with backoff — the external thread system may not have the data
@@ -1255,7 +1255,7 @@ export class QuestionService extends BaseService implements IQuestionService {
         const matchedQuestion = await this.getMatchedQuestion(questionId);
         hadSuccessfulApiCall = true; // API responded (even if no match returned)
         if (matchedQuestion) {
-          return {isValid: true, data: matchedQuestion};
+          return { isValid: true, data: matchedQuestion };
         }
       } catch (error: any) {
         const notFoundMessages = [
@@ -1283,11 +1283,11 @@ export class QuestionService extends BaseService implements IQuestionService {
 
     // API responded but found no match → question is a test, mark isTesting
     if (hadSuccessfulApiCall) {
-      return {isValid: false, reason: 'Thread_id_not_found'};
+      return { isValid: false, reason: 'Thread_id_not_found' };
     }
 
     // All attempts threw errors (API failure) → don't mark isTesting, proceed normally
-    return {isValid: true, reason: lastError?.message || 'API_FAILED'};
+    return { isValid: true, reason: lastError?.message || 'API_FAILED' };
   }
 
   async getQuestionDataById(questionId: string): Promise<IQuestion | null> {
@@ -1328,7 +1328,7 @@ export class QuestionService extends BaseService implements IQuestionService {
 
     await this.questionRepo.updateQuestion(
       questionId,
-      {'details.normalised_crop': resolved.name} as any,
+      { 'details.normalised_crop': resolved.name } as any,
       session,
     );
     return resolved.name;
@@ -1337,7 +1337,7 @@ export class QuestionService extends BaseService implements IQuestionService {
   async ensureNormalisedLocation(
     questionId: string,
     session?: ClientSession,
-  ): Promise<{valid: true}> {
+  ): Promise<{ valid: true }> {
     const question = await this.questionRepo.getById(questionId, session);
     const rawState = question.details?.state?.trim() ?? '';
     const rawDistrict = question.details?.district?.trim() ?? '';
@@ -1375,7 +1375,7 @@ export class QuestionService extends BaseService implements IQuestionService {
       if (normalisedState !== rawState) {
         await this.questionRepo.updateQuestion(
           questionId,
-          {'details.state': normalisedState} as any,
+          { 'details.state': normalisedState } as any,
           session,
         );
       }
@@ -1414,13 +1414,13 @@ export class QuestionService extends BaseService implements IQuestionService {
       if (normalisedDistrict !== rawDistrict) {
         await this.questionRepo.updateQuestion(
           questionId,
-          {'details.district': normalisedDistrict} as any,
+          { 'details.district': normalisedDistrict } as any,
           session,
         );
       }
     }
 
-    return {valid: true};
+    return { valid: true };
   }
 
   async getQuestionById(questionId: string): Promise<QuestionResponse> {
@@ -1511,7 +1511,7 @@ export class QuestionService extends BaseService implements IQuestionService {
     questionId: string,
     updates: Partial<IQuestion>,
     threadUpdate?: boolean,
-  ): Promise<{modifiedCount: number}> {
+  ): Promise<{ modifiedCount: number }> {
     try {
       // ─── Normalize crop against crop_master DB (mirrors addQuestion logic) ───
       // Lifted OUTSIDE the transaction: cropRepository calls don't use the session,
@@ -1737,11 +1737,11 @@ export class QuestionService extends BaseService implements IQuestionService {
     return this.allocationService.bulkAllocatePaeExperts(userId, questionIds, paeExpertId);
   }
 
-  async removeExpertFromQueue(userId: string, questionId: string, index: number, options?: {skipAutoAllocate?: boolean}, session?: ClientSession) {
+  async removeExpertFromQueue(userId: string, questionId: string, index: number, options?: { skipAutoAllocate?: boolean }, session?: ClientSession) {
     return this.allocationService.removeExpertFromQueue(userId, questionId, index, options, session);
   }
 
-  async _removeExpertFromQueue(userId: string, questionId: string, index: number, options?: {skipAutoAllocate?: boolean}, session?: ClientSession) {
+  async _removeExpertFromQueue(userId: string, questionId: string, index: number, options?: { skipAutoAllocate?: boolean }, session?: ClientSession) {
     return this.allocationService._removeExpertFromQueue(userId, questionId, index, options, session);
   }
 
@@ -1754,7 +1754,7 @@ export class QuestionService extends BaseService implements IQuestionService {
   async deleteQuestion(
     questionId: string,
     session?: ClientSession,
-  ): Promise<{deletedCount: number}> {
+  ): Promise<{ deletedCount: number }> {
     const execute = async (activeSession: ClientSession) => {
       const question = await this.questionRepo.getById(
         questionId,
@@ -1892,10 +1892,10 @@ export class QuestionService extends BaseService implements IQuestionService {
     includeAnswerDetails = true,
   ): Promise<{
     question: IQuestion | null;
-    approved_moderator: {name: string; email: string};
-    assigned_moderator: {name: string; email: string} | null;
-    assigned_gate_keeper: {name: string; email: string} | null;
-    assigned_auditor: {name: string; email: string} | null;
+    approved_moderator: { name: string; email: string };
+    assigned_moderator: { name: string; email: string } | null;
+    assigned_gate_keeper: { name: string; email: string } | null;
+    assigned_auditor: { name: string; email: string } | null;
     isAssignedModerator: boolean;
     isAssignedGateKeeper: boolean;
     isAssignedAuditor: boolean;
@@ -1941,7 +1941,7 @@ export class QuestionService extends BaseService implements IQuestionService {
       // Resolve the currently assigned moderator (if any). Guard against a malformed
       // moderatorId (e.g. a serialized-Buffer object that stringifies to a non-hex
       // value) so a bad value can't blow up the whole question fetch with a BSONError.
-      let assigned_moderator: {name: string; email: string} | null = null;
+      let assigned_moderator: { name: string; email: string } | null = null;
       const assignedModeratorId = (question as any).moderatorId?.toString();
       if (assignedModeratorId && ObjectId.isValid(assignedModeratorId)) {
         const mod = await this.userRepo.findById(assignedModeratorId);
@@ -1955,7 +1955,7 @@ export class QuestionService extends BaseService implements IQuestionService {
 
       // Resolve the currently assigned gate keeper / auditor (role queue), same as
       // the moderator resolution above.
-      let assigned_gate_keeper: {name: string; email: string} | null = null;
+      let assigned_gate_keeper: { name: string; email: string } | null = null;
       const assignedGateKeeperId = (question as any).gateKeeperId?.toString();
       if (assignedGateKeeperId && ObjectId.isValid(assignedGateKeeperId)) {
         const u = await this.userRepo.findById(assignedGateKeeperId);
@@ -1966,7 +1966,7 @@ export class QuestionService extends BaseService implements IQuestionService {
           };
         }
       }
-      let assigned_auditor: {name: string; email: string} | null = null;
+      let assigned_auditor: { name: string; email: string } | null = null;
       const assignedAuditorId = (question as any).auditorId?.toString();
       if (assignedAuditorId && ObjectId.isValid(assignedAuditorId)) {
         const u = await this.userRepo.findById(assignedAuditorId);
@@ -2089,7 +2089,7 @@ export class QuestionService extends BaseService implements IQuestionService {
       if (query?.search) {
         try {
           // const embedding=[]
-          const {embedding} = await this.aiService.getEmbedding(query.search);
+          const { embedding } = await this.aiService.getEmbedding(query.search);
           searchEmbedding = embedding;
         } catch (err) {
           console.error(
@@ -2135,7 +2135,7 @@ export class QuestionService extends BaseService implements IQuestionService {
     return this.allocationService.getReallocationPreview(type);
   }
 
-  async manualReallocate(assignments: {submissionId: string; expertId: string}[], inactiveExpertIds?: string[]) {
+  async manualReallocate(assignments: { submissionId: string; expertId: string }[], inactiveExpertIds?: string[]) {
     return this.allocationService.manualReallocate(assignments, inactiveExpertIds);
   }
 
@@ -2165,7 +2165,7 @@ export class QuestionService extends BaseService implements IQuestionService {
     startDate: string,
     endDate: string,
     emails: string | string[],
-  ): Promise<{success: boolean; message: string}> {
+  ): Promise<{ success: boolean; message: string }> {
     return this.questionReportService.sendOutReachQuestionsMail(
       startDate,
       endDate,
@@ -2194,7 +2194,7 @@ export class QuestionService extends BaseService implements IQuestionService {
   async generateTatReport(
     startDate: Date,
     endDate: Date,
-    opts: {sources?: string[]; statuses?: string[]; maxReviewers?: number} = {},
+    opts: { sources?: string[]; statuses?: string[]; maxReviewers?: number } = {},
   ): Promise<ArrayBuffer | null> {
     return this.questionReportService.generateTatReport(startDate, endDate, opts);
   }
@@ -2203,7 +2203,7 @@ export class QuestionService extends BaseService implements IQuestionService {
     startDate: Date,
     endDate: Date,
     outputStream: any,
-    opts: {sources?: string[]; statuses?: string[]; maxReviewers?: number} = {},
+    opts: { sources?: string[]; statuses?: string[]; maxReviewers?: number } = {},
   ): Promise<boolean> {
     return this.questionReportService.streamTatReport(
       startDate,
@@ -2304,7 +2304,7 @@ export class QuestionService extends BaseService implements IQuestionService {
     // NORMAL FLOW
     // =========================
 
-    const {question, details, createdAt, messageId, userId} = questionData;
+    const { question, details, createdAt, messageId, userId } = questionData;
 
     /* if(!messageId) {
        throw new Error('Question does not have messageId, cannot reliably fetch matched message');
@@ -2424,7 +2424,7 @@ export class QuestionService extends BaseService implements IQuestionService {
     questionId: string,
     userId: string,
     action: 'hold' | 'unhold',
-  ): Promise<{id: string}> {
+  ): Promise<{ id: string }> {
     const result = await this._withTransaction(async session => {
       if (action === 'unhold') {
         const question = await this.questionRepo.getById(questionId, session);
@@ -2470,7 +2470,7 @@ export class QuestionService extends BaseService implements IQuestionService {
           unholdUpdates,
           session,
         );
-        return {id: questionId};
+        return { id: questionId };
       }
       const user = await this.userRepo.findById(userId, session);
       if (user.role == 'expert') {
@@ -2542,7 +2542,7 @@ export class QuestionService extends BaseService implements IQuestionService {
         },
         session,
       );
-      return {id: questionId};
+      return { id: questionId };
     });
     this.triggerRoleQueueAllocation(`holdQuestion:${action}`);
     return result;
@@ -2588,7 +2588,7 @@ export class QuestionService extends BaseService implements IQuestionService {
 
       await this.questionSubmissionRepo.updateSubmissionState(
         questionId,
-        {queue: []},
+        { queue: [] },
         session,
       );
 
@@ -2650,8 +2650,8 @@ export class QuestionService extends BaseService implements IQuestionService {
     body: DetailedQuestionsBodyDto,
   ): Promise<{
     totalQuestions: number;
-    statuses: {status: string; count: number}[];
-    sourceCounts: {source: string; count: number}[];
+    statuses: { status: string; count: number }[];
+    sourceCounts: { source: string; count: number }[];
   }> {
     const result = await this.questionRepo.getQuestionStatusSummary(
       query,
@@ -2677,7 +2677,7 @@ export class QuestionService extends BaseService implements IQuestionService {
   }
   async generateAiInitialAnswer(
     questionId: string,
-  ): Promise<{aiInitialAnswer: string}> {
+  ): Promise<{ aiInitialAnswer: string }> {
     return this._withTransaction(async session => {
       const question = await this.questionRepo.getById(questionId, session);
 
@@ -2700,7 +2700,7 @@ export class QuestionService extends BaseService implements IQuestionService {
         throw new InternalServerError('AI failed to generate answer');
       }
 
-      return {aiInitialAnswer: res.answer};
+      return { aiInitialAnswer: res.answer };
     });
   }
 
@@ -2725,11 +2725,11 @@ export class QuestionService extends BaseService implements IQuestionService {
 
       await this.questionRepo.updateQuestion(
         questionId,
-        {aiInitialAnswer: answer},
+        { aiInitialAnswer: answer },
         session,
       );
 
-      return {success: true};
+      return { success: true };
     });
   }
 
@@ -2961,7 +2961,7 @@ export class QuestionService extends BaseService implements IQuestionService {
   /** Bulk-set `normalizedDomain` on questions from a list of
    *  { "Question ID", "Standardized Domain" } entries. Returns modified / not-matched
    *  counts. */
-  async setNormalizedDomains(entries: {'Question ID'?: string; 'Standardized Domain'?: string}[]) {
+  async setNormalizedDomains(entries: { 'Question ID'?: string; 'Standardized Domain'?: string }[]) {
     return this.maintenanceService.setNormalizedDomains(entries);
   }
 
