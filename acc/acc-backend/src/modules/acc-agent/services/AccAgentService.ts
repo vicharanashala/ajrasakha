@@ -12,17 +12,47 @@ export class AccAgentService {
   private readonly TIMEOUT = aiConfig.accAgentTimeout;
   private readonly checkpointCache = new Map<string, string>();
 
-  // SOCKS5 proxy agent for Tailscale network (localhost:1055)
-  private readonly httpAgent = new SocksProxyAgent('socks5://localhost:1055', {
+  // SOCKS5 proxy agent for Tailscale network (127.0.0.1:1055) in Cloud Run userspace networking
+  private readonly httpAgent = new SocksProxyAgent('socks5://127.0.0.1:1055', {
     keepAlive: true,
     maxSockets: 50,
   });
+  private readonly directClient = axios.create();
+  private socksProxyUnavailable = false;
 
-  private createAxiosInstance(): AxiosInstance {
-    return axios.create({
+  private isSocksProxyRefused(error: any): boolean {
+    if (!error) return false;
+    const msg = typeof error.message === 'string' ? error.message : '';
+    if (msg.includes('ECONNREFUSED') && msg.includes('1055')) return true;
+    if (error.code === 'ECONNREFUSED' && error.port === 1055) return true;
+    if (error.cause?.code === 'ECONNREFUSED' && error.cause?.port === 1055) return true;
+    return false;
+  }
+
+  private createAxiosInstance(targetUrl: string | undefined = this.BASE_URL): AxiosInstance {
+    const isTailscale = !!targetUrl && /^https?:\/\/100\./.test(targetUrl);
+    if (!isTailscale || this.socksProxyUnavailable) {
+      return this.directClient;
+    }
+
+    const client = axios.create({
       httpAgent: this.httpAgent,
       httpsAgent: this.httpAgent,
     });
+
+    client.interceptors.response.use(undefined, async (error) => {
+      // If SOCKS5 proxy on 127.0.0.1:1055 is not running (e.g. local dev with native Tailscale), fall back to direct
+      if (this.isSocksProxyRefused(error) && error.config && !error.config._retriedDirect) {
+        this.socksProxyUnavailable = true;
+        const retryConfig = { ...error.config, _retriedDirect: true } as any;
+        delete retryConfig.httpAgent;
+        delete retryConfig.httpsAgent;
+        return this.directClient.request(retryConfig);
+      }
+      return Promise.reject(error);
+    });
+
+    return client;
   }
 
   /**
@@ -48,12 +78,13 @@ export class AccAgentService {
       // console.log(`[AccAgentService] Thread created: ${response.data.thread_id} (${Date.now() - startTime}ms)`);
       return response.data;
     } catch (error: any) {
+      const detail = error.message || error.cause?.message || error.cause?.errors?.map((e: any) => `${e.code}:${e.address}:${e.port}`).join(', ');
       logger.error({
         stage: 'AI_EXTRACTION',
         durationMs: Date.now() - startTime,
-        message: `createThread failed: ${error.message}`,
+        message: `createThread failed: ${detail}`,
         statusCode: error.response?.status,
-        code: error.code,
+        code: error.code || error.cause?.code,
         stack: error.stack,
       });
       throw new InternalServerError('Failed to create ACC Agent thread');

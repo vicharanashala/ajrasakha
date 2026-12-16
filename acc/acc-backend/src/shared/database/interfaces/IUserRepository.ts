@@ -37,6 +37,7 @@ export interface IUserRepository {
     userId: string,
     sessionId: string,
     session?: ClientSession,
+    forceTakeover?: boolean,
   ): Promise<{ claimed: boolean; user: IUser | null }>;
   releaseActiveSession(
     userId: string,

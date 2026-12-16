@@ -654,19 +654,21 @@ export class UserRepository implements IUserRepository {
     userId: string,
     sessionId: string,
     session?: ClientSession,
+    forceTakeover: boolean = false,
   ): Promise<{ claimed: boolean; user: IUser | null }> {
     await this.init();
     const now = new Date();
+    const filter: any = { _id: new ObjectId(userId) };
+    if (!forceTakeover) {
+      filter.$or = [
+        { activeSessionId: null },
+        { activeSessionId: { $exists: false } },
+        { activeSessionId: '' },
+        { activeSessionId: sessionId },
+      ];
+    }
     const result = await this.usersCollection.findOneAndUpdate(
-      {
-        _id: new ObjectId(userId),
-        $or: [
-          { activeSessionId: null },
-          { activeSessionId: { $exists: false } },
-          { activeSessionId: '' },
-          { activeSessionId: sessionId },
-        ],
-      },
+      filter,
       {
         $set: {
           activeSessionId: sessionId,

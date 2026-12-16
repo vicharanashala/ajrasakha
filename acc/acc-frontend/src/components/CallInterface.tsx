@@ -1293,7 +1293,7 @@ export const CallInterface = () => {
         transcript: allTranscriptText,
         extractionType,
       });
-      console.log("📋 [EXTRACTION_DATA] (CallInterface) Extracted data response:", data);
+      // console.log("📋 [EXTRACTION_DATA] (CallInterface) Extracted data response:", data);
       setExtractedData(data);
 
       if (extractionType === 'query_details') {
@@ -2032,11 +2032,10 @@ export const CallInterface = () => {
                         >
                           {/* Speaker & Timestamp + Test Mode Edit/Delete Controls */}
                           <div
-                            className={`flex items-center gap-2 px-2 text-[11px] font-semibold tracking-wider uppercase ${
-                              isSupervisorMsg
+                            className={`flex items-center gap-2 px-2 text-[11px] font-semibold tracking-wider uppercase ${isSupervisorMsg
                                 ? "text-indigo-600 dark:text-indigo-400"
                                 : "text-zinc-500 dark:text-zinc-400"
-                            } ${!isCaller ? "flex-row-reverse" : ""}`}
+                              } ${!isCaller ? "flex-row-reverse" : ""}`}
                           >
                             <span>{speakerLabel}</span>
                             <span>•</span>
@@ -2171,13 +2170,12 @@ export const CallInterface = () => {
                             </div>
                           ) : (
                             <div
-                              className={`max-w-[80%] px-4 py-3 rounded-2xl shadow-sm border transition-all duration-300 hover:shadow-md ${
-                                isCaller
+                              className={`max-w-[80%] px-4 py-3 rounded-2xl shadow-sm border transition-all duration-300 hover:shadow-md ${isCaller
                                   ? "chat-bubble-farmer rounded-tl-none"
                                   : isSupervisorMsg
                                     ? "bg-indigo-50 dark:bg-indigo-950/45 border-indigo-300/80 dark:border-indigo-700/70 text-indigo-950 dark:text-indigo-100 rounded-tr-none"
                                     : "chat-bubble-agent rounded-tr-none"
-                              }`}
+                                }`}
                             >
                               {/* English Translation (Primary) */}
                               <p className="text-[13px] leading-relaxed whitespace-pre-wrap font-medium">
@@ -2187,13 +2185,12 @@ export const CallInterface = () => {
                               {/* Original text & language metadata (Secondary) */}
                               {msg.originalText && (
                                 <div
-                                  className={`mt-2 pt-1.5 border-t text-[11px] flex flex-col gap-1 ${
-                                    isCaller
+                                  className={`mt-2 pt-1.5 border-t text-[11px] flex flex-col gap-1 ${isCaller
                                       ? "border-farmer-border/30 text-farmer-text/80"
                                       : isSupervisorMsg
                                         ? "border-indigo-300/50 dark:border-indigo-700/50 text-indigo-800/85 dark:text-indigo-200/85"
                                         : "border-agent-border/30 text-agent-text/80"
-                                  }`}
+                                    }`}
                                 >
                                   <div className="flex items-center gap-1 font-bold tracking-wider uppercase text-[9px]">
                                     <Globe className="h-3 w-3 animate-spin-slow" />
@@ -2433,7 +2430,7 @@ export const CallInterface = () => {
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={() => {}}
+                            onClick={() => { }}
                             disabled={!editableQuery.trim()}
                             className="hidden"
                             title="" aria-hidden="true"
@@ -2685,10 +2682,10 @@ export const CallInterface = () => {
                         const aiDraftTooltipText = !isAgentOnline
                           ? "Please go online to use AI Draft"
                           : !editableQuery.trim() || !editableCrop.trim()
-                          ? "Both Query and Crop are mandatory to enable AI Draft"
-                          : currentCardDraft?.answer
-                          ? "View generated AI draft (cached for this query)"
-                          : "Draft grounded answer from Package of Practices library";
+                            ? "Both Query and Crop are mandatory to enable AI Draft"
+                            : currentCardDraft?.answer
+                              ? "View generated AI draft (cached for this query)"
+                              : "Draft grounded answer from Package of Practices library";
 
                         return (
                           <Tooltip>
@@ -2864,11 +2861,10 @@ export const CallInterface = () => {
                     return (
                       <div
                         key={`${qn.question}-${qn.id || originalIndex}`}
-                        className={`rounded-xl border transition-all duration-300 overflow-hidden min-w-0 ${
-                          isLatest
+                        className={`rounded-xl border transition-all duration-300 overflow-hidden min-w-0 ${isLatest
                             ? "border-indigo-300 dark:border-indigo-800/80 bg-white dark:bg-zinc-900 shadow-sm"
                             : "border-zinc-200/80 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 hover:shadow-sm"
-                        }`}
+                          }`}
                       >
                         <div className="p-3.5 sm:p-4 min-w-0">
                           <div className="flex items-start justify-between gap-2 mb-2.5 min-w-0">

@@ -216,6 +216,8 @@ export class JwtAuthService extends BaseService {
       const { claimed, user: claimedUser } = await this.userRepository.claimActiveSession(
         activeUser._id!.toString(),
         sessionId,
+        undefined,
+        true,
       );
       if (!claimed) {
         throw new HttpError(
@@ -559,6 +561,8 @@ export class JwtAuthService extends BaseService {
       const { claimed, user: claimedUser } = await this.userRepository.claimActiveSession(
         updatedUser._id!.toString(),
         sessionId,
+        undefined,
+        true,
       );
       if (!claimed) {
         throw new HttpError(
