@@ -8,8 +8,7 @@ import type { PlivoTranscriptMessage } from "@/hooks/services/plivoWebSocketServ
 import { UserService } from "@/hooks/services/userService";
 import { env } from "@/config/env";
 import { toast } from "sonner";
-import { getCurrentUser } from "@/hooks/api/api-fetch";
-import { getIdToken } from "firebase/auth";
+import { getAccessToken } from "@/hooks/api/api-fetch";
 
 export interface CallTranscript {
   track: "inbound" | "outbound";
@@ -333,12 +332,9 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const initConnection = async () => {
       let token: string | undefined = undefined;
       try {
-        const firebaseUser = await getCurrentUser();
-        if (firebaseUser) {
-          token = await getIdToken(firebaseUser);
-        }
+        token = getAccessToken() || undefined;
       } catch (tokenErr) {
-        console.warn("⚠️ [PlivoContext] Could not get Firebase token for WS:", tokenErr);
+        console.warn("⚠️ [PlivoContext] Could not get auth token for WS:", tokenErr);
       }
 
       ws.connect(token).catch((error) => {
@@ -645,9 +641,8 @@ export const PlivoProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const setupSSE = async () => {
       try {
-        const firebaseUser = await getCurrentUser();
-        if (!firebaseUser) return;
-        const token = await getIdToken(firebaseUser);
+        const token = getAccessToken();
+        if (!token) return;
         if (isDisposed) return;
 
         const apiBase = env.apiBaseUrl();
