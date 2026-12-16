@@ -1,7 +1,4 @@
-import {
-  Tabs,
-  TabsContent,
-} from "@/components/atoms/tabs";
+import { Tabs, TabsContent } from "@/components/atoms/tabs";
 import { QAInterface } from "../features/qa-interface-page/QA-interface";
 // import { FullSubmissionHistory } from "./submission-history";
 import { VoiceRecorderCard } from "./voice-recorder-card";
@@ -79,16 +76,16 @@ export const PlaygroundPage = () => {
   const explicitSelectionTab = selectedPopQueue
     ? "data_processing"
     : selectedRequestId
-    ? "request_queue"
-    : selectedHistoryId
-      ? "history"
-      : selectedQuestionId
-        ? user?.role === "expert"
-          ? "questions"
-          : "all_questions"
-        : selectedCommentId
-          ? "all_questions"
-          : null;
+      ? "request_queue"
+      : selectedHistoryId
+        ? "history"
+        : selectedQuestionId
+          ? user?.role === "expert"
+            ? "questions"
+            : "all_questions"
+          : selectedCommentId
+            ? "all_questions"
+            : null;
 
   // Guards the default-tab effect so it initialises once per user (and re-runs only when
   // an explicit selection changes). react-query gives `user` a new identity on every
@@ -130,7 +127,9 @@ export const PlaygroundPage = () => {
       user.role === "gate_keeper" || user.role === "auditor";
     const savedTabValid =
       !!savedTab &&
-      (isGateKeeperOrAuditor ? savedTab !== "performance" : savedTab !== "roleDashboard");
+      (isGateKeeperOrAuditor
+        ? savedTab !== "performance"
+        : savedTab !== "roleDashboard");
 
     if (savedTab && savedTabValid) {
       setActiveTab(savedTab);
@@ -320,21 +319,21 @@ export const PlaygroundPage = () => {
                 user.role !== "call_agent" &&
                 user.role !== "gate_keeper" &&
                 user.role !== "auditor" && (
-                <TabsContent
-                  value="performance"
-                  className={cn(
-                    "mt-0 border-0 md:px-8 outline-none",
-                    "data-[state=active]:animate-in",
-                    "data-[state=active]:fade-in-0",
-                    "data-[state=active]:zoom-in-[0.98]",
-                    "data-[state=active]:slide-in-from-bottom-3",
-                    "duration-500 ease-out",
-                  )}
-                >
-                  {/* <PerformanceMatrics /> */}
-                  <Dashboard />
-                </TabsContent>
-              )}
+                  <TabsContent
+                    value="performance"
+                    className={cn(
+                      "mt-0 border-0 md:px-8 outline-none",
+                      "data-[state=active]:animate-in",
+                      "data-[state=active]:fade-in-0",
+                      "data-[state=active]:zoom-in-[0.98]",
+                      "data-[state=active]:slide-in-from-bottom-3",
+                      "duration-500 ease-out",
+                    )}
+                  >
+                    {/* <PerformanceMatrics /> */}
+                    <Dashboard />
+                  </TabsContent>
+                )}
               {user && (user.role === "expert" || user.role === "moderator") && (
                 <TabsContent
                   value="expertPerformance"
@@ -485,22 +484,6 @@ export const PlaygroundPage = () => {
 
               {user?.role === "call_agent" && (
                 <TabsContent
-                  value="call_dashboard"
-                  className={cn(
-                    "mt-0 border-0 md:px-8 outline-none",
-                    "data-[state=active]:animate-in",
-                    "data-[state=active]:fade-in-0",
-                    "data-[state=active]:zoom-in-[0.98]",
-                    "data-[state=active]:slide-in-from-bottom-3",
-                    "duration-500 ease-out",
-                  )}
-                >
-                  <CallAgentDashboard />
-                </TabsContent>
-              )}
-
-              {user?.role === "call_agent" && (
-                <TabsContent
                   value="call_interface"
                   className={cn(
                     "mt-0 border-0 md:px-8 outline-none",
@@ -600,21 +583,6 @@ export const PlaygroundPage = () => {
               )}
 
 
-              {user?.role === "admin" && (
-                <TabsContent
-                  value="manage_agents"
-                  className={cn(
-                    "mt-0 border-0 outline-none",
-                    "data-[state=active]:animate-in",
-                    "data-[state=active]:fade-in-0",
-                    "data-[state=active]:zoom-in-[0.98]",
-                    "data-[state=active]:slide-in-from-bottom-3",
-                    "duration-500 ease-out",
-                  )}
-                >
-                  <ManageCallAgents />
-                </TabsContent>
-              )}
               {/* {user && (
                 <TabsContent
                   value="history"

@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 try:
-    from .gemma_classifier import GEMMA_MODEL, filter_pending_duplicate_batch
+    from .gemma_classifier import classifier_model, filter_pending_duplicate_batch
     from .golden_core import (
         PendingQuestionCandidate,
         _crop_from_question_details,
@@ -20,7 +20,7 @@ try:
         pending_vector_search,
     )
 except ImportError:
-    from gemma_classifier import GEMMA_MODEL, filter_pending_duplicate_batch
+    from gemma_classifier import classifier_model, filter_pending_duplicate_batch
     from golden_core import (
         PendingQuestionCandidate,
         _crop_from_question_details,
@@ -103,7 +103,7 @@ def _build_no_duplicate_response(
         "created_before": created_before.isoformat() if created_before else None,
         "candidates_checked": candidates_checked,
         "audit": {
-            "model": GEMMA_MODEL,
+            "model": classifier_model(),
             "status": "no_duplicate",
         },
     }
@@ -132,7 +132,7 @@ def _build_duplicate_response(
         "created_before": created_before.isoformat() if created_before else None,
         "candidates_checked": candidates_checked,
         "audit": {
-            "model": GEMMA_MODEL,
+            "model": classifier_model(),
             "status": audit_status,
             "selected_question_id": winner.question_id,
             "returned_id": duplicate_return_id(winner),
@@ -148,6 +148,7 @@ async def check_pending_duplicate(
     crop: str | None = None,
     state: str | None = None,
     created_before: str | None = None,
+    embedding_field: str = "question_embedding",
 ) -> dict[str, Any]:
     exclude_id: str | None = None
     created_before_dt: datetime | None = None
@@ -225,6 +226,7 @@ async def check_pending_duplicate(
         state_norm,
         exclude_question_id=exclude_id,
         created_before=created_before_dt,
+        embedding_field=embedding_field,
     )
     if not vector_matches:
         log.info("check_pending_duplicate done path=empty (no vector hits)")

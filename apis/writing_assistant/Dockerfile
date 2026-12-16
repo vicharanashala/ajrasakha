@@ -12,9 +12,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 RUN chmod +x scripts/start.sh
 
-# No Tailscale image/binaries needed anymore - Gemini's public API is
-# directly reachable over HTTPS, unlike the old self-hosted MiniMax
-# model's tailnet-only address.
+# No Tailscale image/binaries needed - MiniMax's public API is directly
+# reachable over HTTPS, unlike the old self-hosted MiniMax-M2.7 model's
+# tailnet-only address this service used before.
 
 # Cloud Run injects its own $PORT (default 8080) and requires the
 # container to listen on it; 8004 stays the default for local/Render use
