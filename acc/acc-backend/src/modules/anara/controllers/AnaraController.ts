@@ -189,26 +189,33 @@ export class AnaraController {
   @Authorized()
   @OpenAPI({
     summary: 'Get AI-drafted queries for follow-up and SLA tracking',
-    description: 'Lists AI-drafted queries, filterable by reviewStatus and farmerFollowUpStatus.',
+    description: 'Lists AI-drafted queries scoped to the authenticated call agent or online-notified supervisor.',
   })
   async getFollowUps(
     @QueryParam('status') status?: string,
     @QueryParam('followUpStatus') followUpStatus?: string,
     @QueryParam('limit') limit?: number,
     @QueryParam('offset') offset?: number,
+    @CurrentUser() currentUser?: any,
   ) {
-    return await this.anaraService.getFollowUps(status, followUpStatus, limit, offset);
+    const role = currentUser?.role;
+    const userId = currentUser?._id ? String(currentUser._id) : '';
+    if (!userId || (role !== 'call_agent' && role !== 'supervisor')) {
+      return { queries: [], total: 0 };
+    }
+    return await this.anaraService.getFollowUps(status, followUpStatus, limit, offset, userId);
   }
 
   @Patch('/follow-ups/:queryId')
   @HttpCode(200)
-  @Authorized()
+  @Authorized(['call_agent', 'supervisor'])
   @OpenAPI({
     summary: 'Update farmer follow-up status (e.g. called, resolved)',
   })
   async updateFollowUp(
     @Param('queryId') queryId: string,
     @Body({ required: true }) body: UpdateFollowUpBodyDto,
+    @CurrentUser() currentUser?: any,
   ) {
     if (!queryId) {
       throw new BadRequestError('Query ID is required');
@@ -216,7 +223,8 @@ export class AnaraController {
     if (!body?.status) {
       throw new BadRequestError('Follow-up status is required');
     }
-    const updated = await this.anaraService.updateFollowUpStatus(queryId, body.status, body.notes);
+    const actorUserId = currentUser?._id ? String(currentUser._id) : undefined;
+    const updated = await this.anaraService.updateFollowUpStatus(queryId, body.status, body.notes, actorUserId);
     return { success: true, data: updated };
   }
 }

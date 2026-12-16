@@ -1,5 +1,6 @@
-import { create } from "zustand";
+﻿import { create } from "zustand";
 import { devtools, persist } from "zustand/middleware";
+import { clearSessionId, getSessionId } from "@/lib/session";
 
 export const ACCESS_TOKEN_KEY = "acc-access-token";
 export const REFRESH_TOKEN_KEY = "acc-refresh-token";
@@ -68,6 +69,7 @@ export const useAuthStore = create<AuthStore>()(
         },
 
         clearUser: () => {
+          clearSessionId();
           localStorage.removeItem(ACCESS_TOKEN_KEY);
           localStorage.removeItem(REFRESH_TOKEN_KEY);
           localStorage.removeItem("firebase-auth-token");
@@ -107,13 +109,15 @@ export const useAuthStore = create<AuthStore>()(
             try {
               const apiBase =
                 import.meta.env.VITE_API_BASE_URL || "http://localhost:4001/api";
+              const sessionId = getSessionId();
               await fetch(`${apiBase}/auth/logout`, {
                 method: "POST",
                 headers: {
                   "Content-Type": "application/json",
                   Authorization: `Bearer ${accessToken}`,
+                  ...(sessionId ? { "X-Session-Id": sessionId } : {}),
                 },
-                body: JSON.stringify({ refreshToken }),
+                body: JSON.stringify({ refreshToken, sessionId }),
               });
             } catch (err) {
               console.warn("Logout API call failed (clearing local session anyway):", err);

@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "moderator" | "expert" | "pae_expert" | "tester" | "district_coordinator" | "block_coordinator" | "village_volunteer" | "call_agent";
+export type UserRole = "admin" | "moderator" | "expert" | "pae_expert" | "tester" | "district_coordinator" | "block_coordinator" | "village_volunteer" | "call_agent" | "supervisor";
 
 export const COORDINATOR_ROLES = [
   "district_coordinator",
@@ -13,6 +13,7 @@ export const USER_ROLES = [
   "pae_expert",
   "tester",
   "call_agent",
+  "supervisor",
   ...COORDINATOR_ROLES,
 ] as const;
 

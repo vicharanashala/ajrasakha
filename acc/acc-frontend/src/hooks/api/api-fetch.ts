@@ -4,6 +4,7 @@ import {
   useAuthStore,
 } from "@/stores/auth-store";
 import { AuthService } from "@/hooks/services/authService";
+import { clearSessionId, getSessionId } from "@/lib/session";
 
 const authService = new AuthService();
 let refreshPromise: Promise<string | null> | null = null;
@@ -45,9 +46,11 @@ const executeFetch = async (
   timeoutMs: number
 ): Promise<Response> => {
   const isFormData = options.body instanceof FormData;
+  const sessionId = getSessionId();
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string>),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(sessionId ? { "X-Session-Id": sessionId } : {}),
     ...(isFormData ? {} : { "Content-Type": "application/json" }),
   };
 
@@ -98,6 +101,7 @@ export const apiFetch = async <T>(
     if (!res.ok) {
       if (res.status === 401) {
         console.warn("Unauthorized request, clearing user and redirecting to login");
+        clearSessionId();
         useAuthStore.getState().clearUser();
         if (!window.location.pathname.startsWith("/auth")) {
           window.location.href = "/auth";

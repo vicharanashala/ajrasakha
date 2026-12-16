@@ -11,7 +11,7 @@ import {
 import { ClientSession } from 'mongodb';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { appConfig } from '#root/config/app.js';
-import { IUser } from '#shared/interfaces/models.js';
+import { IUser, isVoiceHandlerRole } from '#shared/interfaces/models.js';
 import { BaseService } from '#shared/classes/BaseService.js';
 import { IUserRepository } from '#shared/database/interfaces/IUserRepository.js';
 import { MongoDatabase } from '#shared/database/providers/mongo/MongoDatabase.js';
@@ -164,6 +164,7 @@ export class JwtAuthService extends BaseService {
   async login(
     email: string,
     password: string,
+    sessionId?: string,
   ): Promise<{ accessToken: string; refreshToken: string; user: IUser }> {
     const cleanEmail = (email || '').trim().toLowerCase();
     if (!cleanEmail || !password) {
@@ -207,10 +208,32 @@ export class JwtAuthService extends BaseService {
       throw new UnauthorizedError('Account is blocked');
     }
 
-    const tokens = await this.issueTokens(user);
+    let activeUser = user;
+    if (isVoiceHandlerRole(activeUser.role)) {
+      if (!sessionId) {
+        throw new HttpError(400, 'Session ID is required for call agents and supervisors.');
+      }
+      const { claimed, user: claimedUser } = await this.userRepository.claimActiveSession(
+        activeUser._id!.toString(),
+        sessionId,
+        undefined,
+        true,
+      );
+      if (!claimed) {
+        throw new HttpError(
+          409,
+          'This account is already logged in on another tab or device. Please log out there or ask an Admin to unlock your session.',
+        );
+      }
+      if (claimedUser) {
+        activeUser = claimedUser;
+      }
+    }
+
+    const tokens = await this.issueTokens(activeUser);
     return {
       ...tokens,
-      user: this.sanitizeUser(user),
+      user: this.sanitizeUser(activeUser),
     };
   }
 
@@ -248,15 +271,21 @@ export class JwtAuthService extends BaseService {
     return await this.issueTokens(user);
   }
 
-  async logout(userId: string, refreshToken?: string): Promise<void> {
+  async logout(userId: string, refreshToken?: string, sessionId?: string): Promise<void> {
     if (refreshToken) {
       await this.userRepository.removeRefreshToken(userId, this.hashToken(refreshToken));
     } else {
       await this.userRepository.clearRefreshTokens(userId);
     }
+    if (sessionId) {
+      await this.userRepository.releaseActiveSession(userId, sessionId);
+    }
   }
 
-  async getCurrentUserFromToken(token: string): Promise<IUser> {
+  async getCurrentUserFromToken(
+    token: string,
+    options?: { sessionId?: string; enforceSession?: boolean },
+  ): Promise<IUser> {
     let decoded: AccessTokenPayload;
     try {
       decoded = jwt.verify(token, appConfig.jwt.secret) as AccessTokenPayload;
@@ -277,6 +306,13 @@ export class JwtAuthService extends BaseService {
       const changedTimestamp = Math.floor(new Date(user.passwordChangedAt).getTime() / 1000);
       if (decoded.iat < changedTimestamp - 1) {
         throw new UnauthorizedError('Token invalidated by recent password change');
+      }
+    }
+
+    if (options?.enforceSession && isVoiceHandlerRole(user.role)) {
+      const reqSessionId = (options.sessionId || '').trim();
+      if (!reqSessionId || !user.activeSessionId || user.activeSessionId !== reqSessionId) {
+        throw new UnauthorizedError('Your session is inactive or signed in from another tab/device.');
       }
     }
 
@@ -481,6 +517,7 @@ export class JwtAuthService extends BaseService {
   async setupPassword(
     email: string,
     newPassword: string,
+    sessionId?: string,
   ): Promise<{ accessToken: string; refreshToken: string; user: IUser }> {
     const cleanEmail = (email || '').trim().toLowerCase();
     if (!cleanEmail) {
@@ -510,12 +547,33 @@ export class JwtAuthService extends BaseService {
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 10);
-    const updatedUser = await this.userRepository.edit(user._id!.toString(), {
+    let updatedUser = await this.userRepository.edit(user._id!.toString(), {
       password: hashedPassword,
       passwordChangedAt: new Date(),
       isEmailVerified: true,
       refreshTokens: [],
     });
+
+    if (isVoiceHandlerRole(updatedUser.role)) {
+      if (!sessionId) {
+        throw new HttpError(400, 'Session ID is required for call agents and supervisors.');
+      }
+      const { claimed, user: claimedUser } = await this.userRepository.claimActiveSession(
+        updatedUser._id!.toString(),
+        sessionId,
+        undefined,
+        true,
+      );
+      if (!claimed) {
+        throw new HttpError(
+          409,
+          'This account is already logged in on another tab or device. Please log out there or ask an Admin to unlock your session.',
+        );
+      }
+      if (claimedUser) {
+        updatedUser = claimedUser;
+      }
+    }
 
     const tokens = await this.issueTokens(updatedUser);
     return {
