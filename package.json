@@ -6,6 +6,10 @@
   "scripts": {
     "report": "node apis/testing/generate-qa-report.js",
     "test:new": "node testing/templates/generate-test.js",
+    "test:build:diff": "node testing/generator/build-tests-from-diff.js",
+    "test:build:diff:dry": "node testing/generator/build-tests-from-diff.js --dry-run",
+    "test:build:diff:verify": "node testing/generator/build-tests-from-diff.js --verify --report",
+    "test:generator": "node --test testing/generator/tests/generator.test.mjs",
     "test:hybrid": "node testing/orchestrator.js",
     "test:all": "node testing/orchestrator.js --all",
     "test:apis": "npm --prefix apis/testing run test:agentic",

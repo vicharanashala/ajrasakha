@@ -1,12 +1,22 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { buildTestsFromDiff, parseCliArgs } from '../generator/build-tests-from-diff.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '../..');
 
 const args = process.argv.slice(2);
+if (args.includes('--from-diff')) {
+  const opts = parseCliArgs(args);
+  const summary = await buildTestsFromDiff(rootDir, opts);
+  console.log(`Diff-driven generation complete: ${summary.generated.length} test file(s) ${opts.dryRun ? 'planned' : 'written'}.`);
+  for (const g of summary.generated) {
+    console.log(`  - ${g.outRelPath} (${g.casesCount} cases from ${g.sourcePath})`);
+  }
+  process.exit(summary.verified.some((v) => !v.ok) ? 1 : 0);
+}
 const typeArg = args.find((a) => a.startsWith('--type='));
 const nameArg = args.find((a) => a.startsWith('--name='));
 const endpointArg = args.find((a) => a.startsWith('--endpoint='));

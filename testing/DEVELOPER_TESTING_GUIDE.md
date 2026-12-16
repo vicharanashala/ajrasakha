@@ -42,6 +42,20 @@ npm run test:new -- --type=backend --name=pesticideRecommender
 This scaffolds:
 `backend/src/modules/pesticideRecommender/tests/pesticideRecommenderService.test.ts`
 
+### Automated Diff-to-Test Case Building (From Repo Changes):
+To automatically inspect your git diff (`origin/main...HEAD`, `--staged`, or `--working`), parse changed controllers/services/FastAPI routes/MCP tools/TS modules, and generate missing test files or `*.diff.test.ts` cases:
+```bash
+# Preview what tests would be generated from your current branch diff
+npm run test:build:diff:dry
+
+# Generate missing tests for uncommitted local changes & verify immediately
+node testing/generator/build-tests-from-diff.js --working --verify
+
+# Generate tests from branch diff (including Playwright API specs) and write report
+npm run test:build:diff -- --playwright --verify --report
+```
+Optionally pass `--llm` when `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `MINIMAX_API_KEY` is set to enrich assertions beyond deterministic AST/schema stubs.
+
 ---
 
 ## 3. The 4 Essential Test Types Every New Feature Needs

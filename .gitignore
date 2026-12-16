@@ -72,6 +72,7 @@ mcp/reports/*.xml
 mcp/reports/mcp-validation-report.md
 testing/contracts/reports/
 testing/e2e-synthetic/reports/
+testing/generator/reports/
 testing/jenkins/secrets/
 .jenkins-venv/
 
