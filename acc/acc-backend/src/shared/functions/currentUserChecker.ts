@@ -1,6 +1,5 @@
-import { FirebaseAuthService } from '#root/modules/auth/services/FirebaseAuthService.js';
-import { getFromContainer, UnauthorizedError } from 'routing-controllers';
-import { CurrentUserChecker } from 'routing-controllers';
+import { JwtAuthService } from '#root/modules/auth/services/JwtAuthService.js';
+import { getFromContainer, UnauthorizedError, CurrentUserChecker } from 'routing-controllers';
 import { Request } from 'express';
 import { IUser } from '../interfaces/models.js';
 
@@ -8,7 +7,7 @@ export const currentUserChecker: CurrentUserChecker = async (
   action,
 ): Promise<IUser | null> => {
   const request = action.request as Request;
-  const authService = getFromContainer(FirebaseAuthService);
+  const authService = getFromContainer(JwtAuthService);
 
   const token =
     request.headers.authorization?.split(' ')[1] ||

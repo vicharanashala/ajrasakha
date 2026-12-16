@@ -27,8 +27,7 @@ import {
 } from "@/hooks/api/plivo/api";
 import { usePlivo } from "@/context/PlivoContext";
 import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
-import { getCurrentUser } from "@/hooks/api/api-fetch";
-import { getIdToken } from "firebase/auth";
+import { getAccessToken } from "@/hooks/api/api-fetch";
 import { getSessionId } from "@/lib/session";
 import { env } from "@/config/env";
 import { toast } from "sonner";
@@ -98,10 +97,8 @@ export const SupervisorLiveMonitor = ({ onJoinedCall }: SupervisorLiveMonitorPro
 
     const connectSse = async () => {
       try {
-        const fbUser = await getCurrentUser();
-        if (!fbUser || disposed) return;
-        const token = await getIdToken(fbUser);
-        if (disposed) return;
+        const token = getAccessToken();
+        if (!token || disposed) return;
 
         const sessionId = getSessionId();
         const sseUrl = `${env.apiBaseUrl()}/plivo/supervisor/live-stream?token=${encodeURIComponent(token)}${sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : ""}`;

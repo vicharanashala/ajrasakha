@@ -8,7 +8,7 @@ import type { UserService } from '#root/modules/user/services/UserService.js';
 import type { ICallDetailsRepository } from '#shared/database/interfaces/ICallDetailsRepository.js';
 import type { IUserRepository } from '#shared/database/interfaces/IUserRepository.js';
 import { getFromContainer } from 'routing-controllers';
-import { FirebaseAuthService } from '#root/modules/auth/services/FirebaseAuthService.js';
+import { JwtAuthService } from '#root/modules/auth/services/JwtAuthService.js';
 import { logger, maskPhone } from '#root/utils/logger.js';
 
 // Debounce audio transcription errors to max 1 log per 10 seconds per call
@@ -128,8 +128,8 @@ export const initWebSocket = (server: Server) => {
       const reqUrl = req.url || '';
       const qParams = parseQueryParams(reqUrl);
       if (qParams.token) {
-        const firebaseAuthService = getFromContainer(FirebaseAuthService);
-        const decodedUser = await firebaseAuthService.getCurrentUserFromToken(qParams.token, {
+        const jwtAuthService = getFromContainer(JwtAuthService);
+        const decodedUser = await jwtAuthService.getCurrentUserFromToken(qParams.token, {
           sessionId: qParams.sessionId,
           enforceSession: true,
         });

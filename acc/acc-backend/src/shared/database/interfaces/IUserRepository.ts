@@ -3,9 +3,14 @@ import { IAgentActivityLog, IUser } from '#root/shared/interfaces/models.js';
 
 export interface IUserRepository {
   findById(id: string | ObjectId, session?: ClientSession): Promise<IUser | null>;
+  findByIdWithCredentials(id: string | ObjectId, session?: ClientSession): Promise<IUser | null>;
   findByEmail(email: string, session?: ClientSession): Promise<IUser | null>;
+  findByEmailWithCredentials(email: string, session?: ClientSession): Promise<IUser | null>;
   findByFirebaseUID(firebaseUID: string, session?: ClientSession): Promise<IUser | null>;
   edit(userId: string, userData: Partial<IUser>, session?: ClientSession): Promise<IUser>;
+  addRefreshToken(userId: string, tokenHash: string, session?: ClientSession): Promise<void>;
+  removeRefreshToken(userId: string, tokenHash: string, session?: ClientSession): Promise<void>;
+  clearRefreshTokens(userId: string, session?: ClientSession): Promise<void>;
   findCallAgents(session?: ClientSession): Promise<IUser[]>;
   findSupervisors(session?: ClientSession): Promise<IUser[]>;
   findOnlineSupervisors(session?: ClientSession): Promise<IUser[]>;

@@ -10,6 +10,12 @@ export const appConfig = {
   module: env('APP_MODULE') || 'all',
   routePrefix: env('APP_ROUTE_PREFIX') || '/api',
   frontendUrl: env('FRONTEND_URL') || 'http://localhost:5173',
+  jwt: {
+    secret: env('JWT_SECRET') || 'acc-dev-jwt-secret-change-in-production',
+    refreshSecret: env('JWT_REFRESH_SECRET') || 'acc-dev-refresh-secret-change-in-production',
+    accessExpiresIn: env('JWT_ACCESS_EXPIRES_IN') || '1h',
+    refreshExpiresIn: env('JWT_REFRESH_EXPIRES_IN') || '7d',
+  },
   sarvamAPI: env('SARVAM_API_KEY'),
   firebase: {
     clientEmail: env('FIREBASE_CLIENT_EMAIL') || undefined,

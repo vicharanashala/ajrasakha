@@ -4,6 +4,11 @@ export type UserRole =
   | 'admin'
   | 'moderator'
   | 'expert'
+  | 'pae_expert'
+  | 'tester'
+  | 'district_coordinator'
+  | 'block_coordinator'
+  | 'village_volunteer'
   | 'call_agent'
   | 'supervisor';
 
@@ -28,8 +33,12 @@ export type UserStatus = 'active' | 'in-active';
 
 export interface IUser {
   _id?: string | ObjectId;
-  firebaseUID: string;
+  firebaseUID?: string;
   email: string;
+  password?: string;
+  isEmailVerified?: boolean;
+  refreshTokens?: string[];
+  passwordChangedAt?: Date;
   firstName: string;
   lastName?: string;
   preference?: IPreference | null;

@@ -1,39 +1,52 @@
-import { auth } from "@/config/firebase";
-import { useAuthStore } from "@/stores/auth-store";
-import { getIdToken, signOut, type User } from "firebase/auth";
-import { getSessionId, clearSessionId } from "@/lib/session";
+import {
+  ACCESS_TOKEN_KEY,
+  REFRESH_TOKEN_KEY,
+  useAuthStore,
+} from "@/stores/auth-store";
+import { AuthService } from "@/hooks/services/authService";
+import { clearSessionId, getSessionId } from "@/lib/session";
 
-export const getCurrentUser = (): Promise<User | null> => {
-  if (auth.currentUser) {
-    return Promise.resolve(auth.currentUser);
-  }
-  return new Promise((resolve) => {
-    const unsubscribe = auth.onAuthStateChanged((user) => {
-      unsubscribe();
-      resolve(user);
-    });
-  });
+const authService = new AuthService();
+let refreshPromise: Promise<string | null> | null = null;
+
+export const getAccessToken = (): string | null => {
+  return (
+    useAuthStore.getState().accessToken ||
+    localStorage.getItem(ACCESS_TOKEN_KEY)
+  );
 };
 
-export const apiFetch = async <T>(
-  url: string,
-  options: RequestInit = {},
-  timeoutMs: number = 60000
-): Promise<T | null> => {
-  const firebaseUser = await getCurrentUser();
+export const refreshAccessToken = async (): Promise<string | null> => {
+  if (refreshPromise) return refreshPromise;
 
-  let token: string | null = null;
-  if (firebaseUser) {
+  const refresh =
+    useAuthStore.getState().refreshToken ||
+    localStorage.getItem(REFRESH_TOKEN_KEY);
+  if (!refresh) return null;
+
+  refreshPromise = (async () => {
     try {
-      token = await getIdToken(firebaseUser);
-    } catch (err) {
-      console.error("Failed to get token:", err);
+      const res = await authService.refreshToken(refresh);
+      useAuthStore.getState().setTokens(res.accessToken, res.refreshToken);
+      return res.accessToken;
+    } catch {
+      return null;
+    } finally {
+      refreshPromise = null;
     }
-  }
+  })();
 
+  return refreshPromise;
+};
+
+const executeFetch = async (
+  url: string,
+  options: RequestInit,
+  token: string | null,
+  timeoutMs: number
+): Promise<Response> => {
   const isFormData = options.body instanceof FormData;
   const sessionId = getSessionId();
-
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string>),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -43,10 +56,29 @@ export const apiFetch = async <T>(
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
-    const res = await fetch(url, { ...options, headers, signal: controller.signal });
+    return await fetch(url, { ...options, headers, signal: controller.signal });
+  } finally {
     clearTimeout(timeoutId);
+  }
+};
+
+export const apiFetch = async <T>(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs: number = 60000
+): Promise<T | null> => {
+  try {
+    let token = getAccessToken();
+    let res = await executeFetch(url, options, token, timeoutMs);
+
+    if (res.status === 401) {
+      const newToken = await refreshAccessToken();
+      if (newToken) {
+        token = newToken;
+        res = await executeFetch(url, options, token, timeoutMs);
+      }
+    }
 
     if (res.status === 204) {
       return undefined as T;
@@ -70,14 +102,13 @@ export const apiFetch = async <T>(
       if (res.status === 401) {
         console.warn("Unauthorized request, clearing user and redirecting to login");
         clearSessionId();
-        signOut(auth).catch(() => {});
-        const { clearUser } = useAuthStore.getState();
-        clearUser();
+        useAuthStore.getState().clearUser();
         if (!window.location.pathname.startsWith("/auth")) {
           window.location.href = "/auth";
         }
         return null;
       }
+
       let errorMessage = `Request failed with status ${res.status}`;
       if (data?.message) {
         errorMessage = data.message;
@@ -92,7 +123,6 @@ export const apiFetch = async <T>(
 
     return data as T;
   } catch (error: any) {
-    clearTimeout(timeoutId);
     if (error.name === "AbortError") {
       throw new Error("Request timed out. Please try again.");
     }

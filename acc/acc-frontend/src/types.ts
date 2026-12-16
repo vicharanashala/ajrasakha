@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "moderator" | "expert" | "pae_expert" | "tester" | "district_coordinator" | "block_coordinator" | "village_volunteer" | "call_agent" | "supervisor";
+﻿export type UserRole = "admin" | "moderator" | "expert" | "pae_expert" | "tester" | "district_coordinator" | "block_coordinator" | "village_volunteer" | "call_agent" | "supervisor";
 
 export interface IMyPreference {
   state: string;
