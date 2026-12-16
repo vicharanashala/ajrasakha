@@ -5,14 +5,11 @@ import { canManageUsers, hasFullUserManagement } from "@/lib/roles";
 import {
   Filter,
   MapPin,
-  Search,
-  X,
   Eye,
   EyeOff,
 } from "lucide-react";
 import { toast } from "@/shared/components/toast";
 import { AdminUserService } from "@/hooks/services/adminService";
-import { Input } from "./atoms/input";
 import { Badge } from "./atoms/badge";
 import { UsersTable } from "./user-table";
 import {
@@ -34,6 +31,7 @@ import { PaeDashboard } from "./PaeDashboard";
 import { Dashboard } from "./dashboard";
 import { Button } from "./atoms/button";
 import { UserFiltersDialog } from "./UserFiltersDialog";
+import { UserSearchAutocomplete } from "./UserSearchAutocomplete";
 
 export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
   const [selectExpertId, setSelectExpertId] = useState<string>("");
@@ -286,28 +284,15 @@ export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
           <div className="flex flex-wrap items-start justify-between gap-4 w-full bg-card py-4 px-2 rounded">
             {/* LEFT — Search & Buttons */}
             <div className="flex items-center gap-3 flex-1 min-w-[250px] max-w-[750px] order-1">
-              <div className="relative flex-1 min-w-[180px]">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-
-                <Input
-                  placeholder="Search users..."
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setPage(1);
-                  }}
-                  className="pl-9 pr-9 bg-background"
-                />
-
-                {search && (
-                  <button
-                    onClick={() => setSearch("")}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
+              {/* Trie-backed autocomplete; admins can also match by email */}
+              <UserSearchAutocomplete
+                value={search}
+                onChange={(value) => {
+                  setSearch(value);
+                  setPage(1);
+                }}
+                includeEmail={isAdmin}
+              />
 
               {/* Toggle Phone & University columns — admin only */}
               {isAdmin && (
