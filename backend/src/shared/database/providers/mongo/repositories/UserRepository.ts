@@ -396,6 +396,22 @@ export class UserRepository implements IUserRepository {
           {firstName: {$regex: search, $options: 'i'}},
           {lastName: {$regex: search, $options: 'i'}},
           {email: {$regex: search, $options: 'i'}},
+          // Full name ("First Last"), so a picked autocomplete suggestion matches.
+          {
+            $expr: {
+              $regexMatch: {
+                input: {
+                  $concat: [
+                    {$ifNull: ['$firstName', '']},
+                    ' ',
+                    {$ifNull: ['$lastName', '']},
+                  ],
+                },
+                regex: search,
+                options: 'i',
+              },
+            },
+          },
         ];
       }
 
@@ -1734,6 +1750,22 @@ export class UserRepository implements IUserRepository {
         matchQuery.$or = [
           {firstName: {$regex: search, $options: 'i'}},
           {lastName: {$regex: search, $options: 'i'}},
+          // Full name ("First Last"), so a picked autocomplete suggestion matches.
+          {
+            $expr: {
+              $regexMatch: {
+                input: {
+                  $concat: [
+                    {$ifNull: ['$firstName', '']},
+                    ' ',
+                    {$ifNull: ['$lastName', '']},
+                  ],
+                },
+                regex: search,
+                options: 'i',
+              },
+            },
+          },
         ];
       }
 

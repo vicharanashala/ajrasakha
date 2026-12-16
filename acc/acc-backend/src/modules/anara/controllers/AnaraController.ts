@@ -142,7 +142,7 @@ export class AnaraController {
 
     const agentUserId = currentUser?._id
       ? String(currentUser._id)
-      : (currentUser?.agent || currentUser?._id?.toString() || req?.user?.id || req?.user?._id || req?.user?.uid);
+      : (currentUser?.agent || currentUser?.firebaseUID || req?.user?.id || req?.user?._id || req?.user?.uid);
 
     // console.log(`[AnaraController] Submitting AI draft for review (callUuid: ${body.callUuid}, agent: ${agentUserId || 'unknown'})`);
 
