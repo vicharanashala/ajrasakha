@@ -52,17 +52,3 @@ jobs:
           push: true
           platforms: linux/amd64
           tags: ${{ steps.meta.outputs.tags }}
-
-      - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.GCP_GH_SA_KEY }}
-
-      - name: Deploy to Cloud Run (Staging)
-        uses: google-github-actions/deploy-cloudrun@v2
-        with:
-          service: ${{ env.GCP_SERVICE }}
-          region: ${{ env.GCP_REGION }}
-          image: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKER_IMAGE }}:latest-${{ steps.meta.outputs.sha }}
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
-          flags: --allow-unauthenticated

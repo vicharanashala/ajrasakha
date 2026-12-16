@@ -5,7 +5,7 @@ import {
 } from '#shared/index.js';
 import { GLOBAL_TYPES } from './types.js';
 import { dbConfig } from './config/db.js';
-import { JwtAuthService } from './modules/auth/services/JwtAuthService.js';
+import { FirebaseAuthService } from './modules/auth/services/FirebaseAuthService.js';
 
 export const sharedContainerModule = new ContainerModule(options => {
   const uri = dbConfig.url;
@@ -15,7 +15,7 @@ export const sharedContainerModule = new ContainerModule(options => {
   options.bind(GLOBAL_TYPES.dbName).toConstantValue(dbName);
 
   // Auth
-  options.bind(JwtAuthService).toSelf().inSingletonScope();
+  options.bind(FirebaseAuthService).toSelf().inSingletonScope();
   
   // Database
   options.bind(GLOBAL_TYPES.Database).to(MongoDatabase).inSingletonScope();

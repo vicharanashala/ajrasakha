@@ -9,23 +9,11 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as VerifyEmailRouteImport } from './routes/verify-email'
-import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ProfileIndexRouteImport } from './routes/profile/index'
 import { Route as CallAgentDashboardIndexRouteImport } from './routes/call-agent-dashboard/index'
 import { Route as AuthIndexRouteImport } from './routes/auth/index'
 
-const VerifyEmailRoute = VerifyEmailRouteImport.update({
-  id: '/verify-email',
-  path: '/verify-email',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ResetPasswordRoute = ResetPasswordRouteImport.update({
-  id: '/reset-password',
-  path: '/reset-password',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
@@ -49,16 +37,12 @@ const AuthIndexRoute = AuthIndexRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/reset-password': typeof ResetPasswordRoute
-  '/verify-email': typeof VerifyEmailRoute
   '/auth/': typeof AuthIndexRoute
   '/call-agent-dashboard/': typeof CallAgentDashboardIndexRoute
   '/profile/': typeof ProfileIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/reset-password': typeof ResetPasswordRoute
-  '/verify-email': typeof VerifyEmailRoute
   '/auth': typeof AuthIndexRoute
   '/call-agent-dashboard': typeof CallAgentDashboardIndexRoute
   '/profile': typeof ProfileIndexRoute
@@ -66,43 +50,20 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/reset-password': typeof ResetPasswordRoute
-  '/verify-email': typeof VerifyEmailRoute
   '/auth/': typeof AuthIndexRoute
   '/call-agent-dashboard/': typeof CallAgentDashboardIndexRoute
   '/profile/': typeof ProfileIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths:
-    | '/'
-    | '/reset-password'
-    | '/verify-email'
-    | '/auth/'
-    | '/call-agent-dashboard/'
-    | '/profile/'
+  fullPaths: '/' | '/auth/' | '/call-agent-dashboard/' | '/profile/'
   fileRoutesByTo: FileRoutesByTo
-  to:
-    | '/'
-    | '/reset-password'
-    | '/verify-email'
-    | '/auth'
-    | '/call-agent-dashboard'
-    | '/profile'
-  id:
-    | '__root__'
-    | '/'
-    | '/reset-password'
-    | '/verify-email'
-    | '/auth/'
-    | '/call-agent-dashboard/'
-    | '/profile/'
+  to: '/' | '/auth' | '/call-agent-dashboard' | '/profile'
+  id: '__root__' | '/' | '/auth/' | '/call-agent-dashboard/' | '/profile/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  ResetPasswordRoute: typeof ResetPasswordRoute
-  VerifyEmailRoute: typeof VerifyEmailRoute
   AuthIndexRoute: typeof AuthIndexRoute
   CallAgentDashboardIndexRoute: typeof CallAgentDashboardIndexRoute
   ProfileIndexRoute: typeof ProfileIndexRoute
@@ -110,20 +71,6 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/verify-email': {
-      id: '/verify-email'
-      path: '/verify-email'
-      fullPath: '/verify-email'
-      preLoaderRoute: typeof VerifyEmailRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/reset-password': {
-      id: '/reset-password'
-      path: '/reset-password'
-      fullPath: '/reset-password'
-      preLoaderRoute: typeof ResetPasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/': {
       id: '/'
       path: '/'
@@ -157,8 +104,6 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  ResetPasswordRoute: ResetPasswordRoute,
-  VerifyEmailRoute: VerifyEmailRoute,
   AuthIndexRoute: AuthIndexRoute,
   CallAgentDashboardIndexRoute: CallAgentDashboardIndexRoute,
   ProfileIndexRoute: ProfileIndexRoute,

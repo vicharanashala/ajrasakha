@@ -1,4 +1,5 @@
-import { apiFetch, getAccessToken } from "../../api/api-fetch";
+import { apiFetch, getCurrentUser } from "../../api/api-fetch";
+import { getIdToken } from "firebase/auth";
 import { env } from "@/config/env";
 
 const API_BASE_URL = env.apiBaseUrl();
@@ -583,7 +584,15 @@ export class PlivoService {
     const rawUrl = `${this._baseUrl}/download-acc-queries${queryParams.toString() ? `?${queryParams.toString()}` : ''}`;
     const url = rawUrl.includes('localhost:4000') ? rawUrl.replace('localhost:4000', 'localhost:4001') : rawUrl;
 
-    const token = getAccessToken();
+    const firebaseUser = await getCurrentUser();
+    let token: string | null = null;
+    if (firebaseUser) {
+      try {
+        token = await getIdToken(firebaseUser);
+      } catch (err) {
+        console.error("Failed to get Firebase token for CSV download:", err);
+      }
+    }
 
     const response = await fetch(url, {
       headers: {
