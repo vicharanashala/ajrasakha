@@ -28,7 +28,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/atoms/dialog";
-import { updateUserPassword, verifyCurrentPassword } from "@/lib/firebase";
+import { AuthService } from "@/hooks/services/authService";
+import { getAccessToken } from "@/hooks/api/api-fetch";
 import { calculatePasswordStrength } from "@/components/auth-form";
 import { toast } from "sonner";
 
@@ -387,14 +388,14 @@ function ProfileForm({ user, onSubmit, isUpdating }: ProfileFormProps) {
               Update your account password periodically to keep it secure
             </p>
           </div>
-          <ChangePasswordDialog email={formData.email} />
+          <ChangePasswordDialog />
         </div>
       </div>
     </div>
   );
 }
 
-function ChangePasswordDialog({ email }: { email: string }) {
+function ChangePasswordDialog() {
   const [open, setOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -437,17 +438,13 @@ function ChangePasswordDialog({ email }: { email: string }) {
     setIsSubmitting(true);
 
     try {
-      // 1. Verify current password
-      const reauth = await verifyCurrentPassword(email, currentPassword);
-      if (!reauth.success) {
-        throw new Error("Incorrect current password.");
+      const token = getAccessToken();
+      if (!token) {
+        throw new Error("You must be signed in to change your password.");
       }
 
-      // 2. Update to new password
-      const updateResult = await updateUserPassword(newPassword);
-      if (!updateResult.success) {
-        throw new Error("Failed to update password.");
-      }
+      const authService = new AuthService();
+      await authService.changePassword(token, currentPassword, newPassword);
 
       toast.success("Password changed successfully!");
       handleOpenChange(false);

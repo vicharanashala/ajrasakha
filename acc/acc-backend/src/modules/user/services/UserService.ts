@@ -6,7 +6,6 @@ import type { IUserRepository } from '#shared/database/interfaces/IUserRepositor
 import { MongoDatabase } from '#shared/database/providers/mongo/MongoDatabase.js';
 import { BaseService } from '#shared/classes/BaseService.js';
 import type { IUser } from '#shared/interfaces/models.js';
-import { FirebaseAuthService } from '#root/modules/auth/services/FirebaseAuthService.js';
 
 @injectable()
 export class UserService extends BaseService {
@@ -374,18 +373,10 @@ export class UserService extends BaseService {
       if (sanitizedData.firstName !== undefined && !sanitizedData.firstName.trim())
         throw new BadRequestError('Firstname cannot be empty or blank space');
 
-      const authService = getFromContainer(FirebaseAuthService);
-
       return this._withTransaction(async (session: ClientSession) => {
         const updatedUser = await this.userRepo.edit(userId, sanitizedData, session);
         if (!updatedUser)
           throw new NotFoundError(`User with ID ${userId} not found`);
-        if (sanitizedData.firstName || sanitizedData.lastName) {
-          await authService.updateFirebaseUser(updatedUser.firebaseUID, {
-            firstName: sanitizedData.firstName ?? updatedUser.firstName,
-            lastName: sanitizedData.lastName ?? updatedUser.lastName,
-          });
-        }
         return updatedUser;
       });
     } catch (error) {

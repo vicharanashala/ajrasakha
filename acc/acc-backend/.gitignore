@@ -20,3 +20,5 @@ tsconfig.tsbuildinfo
 .vscode
 .idea
 .gemini
+
+/acc-sop-images/

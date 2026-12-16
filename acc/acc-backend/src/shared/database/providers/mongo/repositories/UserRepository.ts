@@ -21,7 +21,28 @@ export class UserRepository implements IUserRepository {
     }
   }
 
+  private sanitizeUser(user: any): IUser {
+    const { password: _password, refreshTokens: _refreshTokens, ...rest } = user;
+    return {
+      ...rest,
+      _id: user._id.toString(),
+    } as IUser;
+  }
+
   async findById(
+    id: string | ObjectId,
+    session?: ClientSession,
+  ): Promise<IUser | null> {
+    await this.init();
+    const user = await this.usersCollection.findOne(
+      { _id: new ObjectId(id) },
+      { session, projection: { password: 0, refreshTokens: 0 } },
+    );
+    if (!user) return null;
+    return this.sanitizeUser(user);
+  }
+
+  async findByIdWithCredentials(
     id: string | ObjectId,
     session?: ClientSession,
   ): Promise<IUser | null> {
@@ -42,6 +63,19 @@ export class UserRepository implements IUserRepository {
     session?: ClientSession,
   ): Promise<IUser | null> {
     await this.init();
+    const user = await this.usersCollection.findOne(
+      { email },
+      { session, projection: { password: 0, refreshTokens: 0 } },
+    );
+    if (!user) return null;
+    return this.sanitizeUser(user);
+  }
+
+  async findByEmailWithCredentials(
+    email: string,
+    session?: ClientSession,
+  ): Promise<IUser | null> {
+    await this.init();
     const user = await this.usersCollection.findOne({ email }, { session });
     if (!user) return null;
     return {
@@ -55,12 +89,12 @@ export class UserRepository implements IUserRepository {
     session?: ClientSession,
   ): Promise<IUser | null> {
     await this.init();
-    const user = await this.usersCollection.findOne({ firebaseUID }, { session });
+    const user = await this.usersCollection.findOne(
+      { firebaseUID },
+      { session, projection: { password: 0, refreshTokens: 0 } },
+    );
     if (!user) return null;
-    return {
-      ...user,
-      _id: user._id.toString(),
-    } as IUser;
+    return this.sanitizeUser(user);
   }
 
   async edit(
@@ -84,12 +118,55 @@ export class UserRepository implements IUserRepository {
 
     const updatedUser = await this.usersCollection.findOne(
       { _id: new ObjectId(userId) },
+      { session, projection: { password: 0, refreshTokens: 0 } },
+    );
+    return this.sanitizeUser(updatedUser);
+  }
+
+  async addRefreshToken(
+    userId: string,
+    tokenHash: string,
+    session?: ClientSession,
+  ): Promise<void> {
+    await this.init();
+    await this.usersCollection.updateOne(
+      { _id: new ObjectId(userId) },
+      {
+        $push: { refreshTokens: { $each: [tokenHash], $slice: -10 } } as any,
+        $set: { updatedAt: new Date() },
+      },
       { session },
     );
-    return {
-      ...updatedUser,
-      _id: updatedUser._id.toString(),
-    } as IUser;
+  }
+
+  async removeRefreshToken(
+    userId: string,
+    tokenHash: string,
+    session?: ClientSession,
+  ): Promise<void> {
+    await this.init();
+    await this.usersCollection.updateOne(
+      { _id: new ObjectId(userId) },
+      {
+        $pull: { refreshTokens: tokenHash } as any,
+        $set: { updatedAt: new Date() },
+      },
+      { session },
+    );
+  }
+
+  async clearRefreshTokens(
+    userId: string,
+    session?: ClientSession,
+  ): Promise<void> {
+    await this.init();
+    await this.usersCollection.updateOne(
+      { _id: new ObjectId(userId) },
+      {
+        $set: { refreshTokens: [], updatedAt: new Date() },
+      },
+      { session },
+    );
   }
 
   async findCallAgents(session?: ClientSession): Promise<IUser[]> {
@@ -270,12 +347,12 @@ export class UserRepository implements IUserRepository {
     const total = await this.usersCollection.countDocuments(matchCriteria, { session });
     const skip = (page - 1) * limit;
     const rawUsers = await this.usersCollection
-      .find(matchCriteria, { session })
+      .find(matchCriteria, { session, projection: { password: 0, refreshTokens: 0 } })
       .skip(skip)
       .limit(limit)
       .toArray();
 
-    const users = rawUsers.map((u: any) => ({ ...u, _id: u._id.toString() }));
+    const users = rawUsers.map((u: any) => this.sanitizeUser(u));
     return { users, total };
   }
 }

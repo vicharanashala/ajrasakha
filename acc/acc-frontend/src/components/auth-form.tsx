@@ -7,7 +7,6 @@ import { Label } from "./atoms/label";
 import { Input } from "./atoms/input";
 import { useNavigate } from "@tanstack/react-router";
 import { Eye, EyeOff, UserPlus, LogIn, ArrowLeft, Mail } from "lucide-react";
-import { loginWithEmail, signUpWithEmail } from "@/lib/firebase";
 import { AuthService } from "@/hooks/services/authService";
 import { toast } from "sonner";
 
@@ -36,6 +35,10 @@ export const calculatePasswordStrength = (password: string) => {
 export const AuthForm = ({ className, ...props }: AuthFormProps) => {
   const [isSignUpMode, setIsSignUpMode] = useState(false);
   const [isForgotPasswordMode, setIsForgotPasswordMode] = useState(false);
+  const [isSetupPasswordMode, setIsSetupPasswordMode] = useState(false);
+  const [setupNewPassword, setSetupNewPassword] = useState("");
+  const [setupConfirmPassword, setSetupConfirmPassword] = useState("");
+  const [isSetupLoading, setIsSetupLoading] = useState(false);
   const [forgotEmail, setForgotEmail] = useState("");
   const [isForgotLoading, setIsForgotLoading] = useState(false);
 
@@ -49,7 +52,7 @@ export const AuthForm = ({ className, ...props }: AuthFormProps) => {
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  const { setUser } = useAuthStore();
+  const { setAuth } = useAuthStore();
   const navigate = useNavigate();
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -94,60 +97,105 @@ export const AuthForm = ({ className, ...props }: AuthFormProps) => {
 
       if (isSignUpMode) {
         // Handle Sign Up
-        const result = await signUpWithEmail(
+        await authService.signup({
           firstName,
           lastName,
           email,
           password,
-        );
-        const displayName =
-          `${firstName} ${lastName}`.trim() || email.split("@")[0];
-
-        setUser({
-          uid: result.user.uid,
-          email: result.user.email || "",
-          name: displayName,
-          avatar: result.user.photoURL || "",
         });
         toast.success(
-          "Account created! A verification link has been sent to your email.",
+          "Account created! Please check your email to verify your account, then sign in.",
         );
-        navigate({ to: "/call-agent-dashboard" });
+        setIsSignUpMode(false);
+        setFormData((prev) => ({ ...prev, password: "" }));
       } else {
         // Handle Sign In
-        const result = await loginWithEmail(email, password);
+        const result = await authService.login({ email, password });
+        const dbUser = result.user;
+        const displayName =
+          `${dbUser.firstName || ""} ${dbUser.lastName || ""}`.trim() ||
+          dbUser.email?.split("@")[0] ||
+          "";
 
-        setUser({
-          uid: result!.user.uid,
-          email: result!.user.email || "",
-          name: result!.user.displayName || email.split("@")[0],
-          avatar: result!.user.photoURL || "",
-        });
+        setAuth(
+          {
+            uid: dbUser._id,
+            email: dbUser.email,
+            name: displayName,
+            avatar: dbUser.avatar || "",
+            role: dbUser.role,
+            firstName: dbUser.firstName,
+            lastName: dbUser.lastName,
+          },
+          result.accessToken,
+          result.refreshToken,
+        );
         toast.success("Signed in successfully!");
         navigate({ to: "/call-agent-dashboard" });
       }
     } catch (error: any) {
       console.error("Auth error:", error);
-      let errorMessage = "An error occurred during authentication.";
+      const rawMessage = error?.message || "An error occurred during authentication.";
 
-      if (error.code === "auth/email-already-in-use") {
-        errorMessage = "An account with this email already exists.";
-      } else if (
-        error.code === "auth/wrong-password" ||
-        error.code === "auth/invalid-credential"
-      ) {
-        errorMessage = "Invalid email or password.";
-      } else if (error.code === "auth/user-not-found") {
-        errorMessage = "No account found with this email.";
-      } else if (error.code === "auth/weak-password") {
-        errorMessage = "Password should be at least 6 characters.";
-      } else if (error.message) {
-        errorMessage = error.message;
+      if (rawMessage.includes("PASSWORD_NOT_SET")) {
+        toast.info(
+          "Your existing account does not have a password yet. Please set a new password to continue.",
+        );
+        setSetupNewPassword("");
+        setSetupConfirmPassword("");
+        setIsSetupPasswordMode(true);
+      } else if (rawMessage.includes("EMAIL_NOT_VERIFIED")) {
+        toast.error(rawMessage.replace("EMAIL_NOT_VERIFIED: ", ""));
+      } else {
+        toast.error(rawMessage);
       }
-
-      toast.error(errorMessage);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleSetupPasswordSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (setupNewPassword.length < 6) {
+      toast.error("Password must be at least 6 characters.");
+      return;
+    }
+    if (setupNewPassword !== setupConfirmPassword) {
+      toast.error("Passwords do not match.");
+      return;
+    }
+
+    setIsSetupLoading(true);
+    try {
+      const result = await authService.setupPassword({
+        email: formData.email,
+        newPassword: setupNewPassword,
+      });
+      const dbUser = result.user;
+      const displayName =
+        `${dbUser.firstName || ""} ${dbUser.lastName || ""}`.trim() ||
+        dbUser.email?.split("@")[0] ||
+        "";
+
+      setAuth(
+        {
+          uid: dbUser._id,
+          email: dbUser.email,
+          name: displayName,
+          avatar: dbUser.avatar || "",
+          role: dbUser.role,
+          firstName: dbUser.firstName,
+          lastName: dbUser.lastName,
+        },
+        result.accessToken,
+        result.refreshToken,
+      );
+      toast.success("Password set and signed in successfully!");
+      navigate({ to: "/call-agent-dashboard" });
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to set password.");
+    } finally {
+      setIsSetupLoading(false);
     }
   };
 
@@ -206,23 +254,85 @@ export const AuthForm = ({ className, ...props }: AuthFormProps) => {
       <Card className="w-full max-w-md relative z-10 rounded-2xl border bg-card text-card-foreground shadow-xl transition-all duration-300">
         <CardHeader className="text-center pb-4 pt-6">
           <CardTitle className="text-xl font-bold tracking-tight">
-            {isForgotPasswordMode
-              ? "Reset Password"
-              : isSignUpMode
-                ? "Create an Account"
-                : "Welcome to Annam Call Centre"}
+            {isSetupPasswordMode
+              ? "Set Your Password"
+              : isForgotPasswordMode
+                ? "Reset Password"
+                : isSignUpMode
+                  ? "Create an Account"
+                  : "Welcome to Annam Call Centre"}
           </CardTitle>
           <p className="text-xs text-muted-foreground mt-1">
-            {isForgotPasswordMode
-              ? "Enter your email address to receive a secure password reset link."
-              : isSignUpMode
-                ? "Sign up to join as a call agent or administrator"
-                : "Enter your credentials to access the call center portal"}
+            {isSetupPasswordMode
+              ? `Create a password for ${formData.email} to sign in.`
+              : isForgotPasswordMode
+                ? "Enter your email address to receive a secure password reset link."
+                : isSignUpMode
+                  ? "Sign up to join as a call agent or administrator"
+                  : "Enter your credentials to access the call center portal"}
           </p>
         </CardHeader>
 
         <CardContent className="px-6 pb-6">
-          {isForgotPasswordMode ? (
+          {isSetupPasswordMode ? (
+            <form onSubmit={handleSetupPasswordSubmit}>
+              <div className="grid gap-4">
+                <div className="grid gap-1.5">
+                  <Label
+                    htmlFor="setupNewPassword"
+                    className="text-xs font-semibold text-gray-700 dark:text-gray-300"
+                  >
+                    New Password *
+                  </Label>
+                  <Input
+                    id="setupNewPassword"
+                    type="password"
+                    placeholder="Minimum 6 characters"
+                    value={setupNewPassword}
+                    onChange={(e) => setSetupNewPassword(e.target.value)}
+                    className="h-10 border-2 focus:border-green-400 transition-colors duration-300 text-sm"
+                    autoFocus
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label
+                    htmlFor="setupConfirmPassword"
+                    className="text-xs font-semibold text-gray-700 dark:text-gray-300"
+                  >
+                    Confirm Password *
+                  </Label>
+                  <Input
+                    id="setupConfirmPassword"
+                    type="password"
+                    placeholder="Re-enter new password"
+                    value={setupConfirmPassword}
+                    onChange={(e) => setSetupConfirmPassword(e.target.value)}
+                    className="h-10 border-2 focus:border-green-400 transition-colors duration-300 text-sm"
+                  />
+                </div>
+                <Button
+                  className="w-full h-11 rounded-xl font-bold shadow-lg hover:shadow-xl transition-all duration-300 transform hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center cursor-pointer btn-primary-emerald mt-2 gap-2"
+                  type="submit"
+                  disabled={isSetupLoading}
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span className="text-sm font-semibold">
+                    {isSetupLoading ? "Saving..." : "Set Password & Sign In"}
+                  </span>
+                </Button>
+                <div className="text-center pt-3 border-t border-border">
+                  <button
+                    type="button"
+                    onClick={() => setIsSetupPasswordMode(false)}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-primary-accent hover:underline bg-transparent border-none cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Back to Sign In
+                  </button>
+                </div>
+              </div>
+            </form>
+          ) : isForgotPasswordMode ? (
             <form onSubmit={handleForgotPasswordSubmit}>
               <div className="grid gap-4">
                 <div className="grid gap-1.5">
