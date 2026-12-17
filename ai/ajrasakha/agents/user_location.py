@@ -27,6 +27,15 @@ EXPLICIT_LOCATION_SOURCES = frozenset({
     "default_all_when_state_only",
 })
 
+# Used only when the farmer profile API cannot be reached (not configured,
+# network/HTTP error). Punjab, around Rupnagar.
+FALLBACK_LOCATION: dict[str, Any] = {
+    "state": "Punjab",
+    "district": "all",
+    "latitude": 30.967432,
+    "longitude": 76.475039,
+}
+
 
 def normalize_district_name(district: str | None, *, allow_all: bool = False) -> str | None:
     if not district:
@@ -93,8 +102,7 @@ def fetch_farmer_profile_location(user_id: str) -> dict[str, Any] | None:
     """The farmer profile location from the Ajrasakha client API (``GET /user/{id}``)."""
     base_url = os.getenv("AJRASAKHA_CLIENT_BASE_URL", "").strip().rstrip("/")
     if not base_url:
-        logger.warning("AJRASAKHA_CLIENT_BASE_URL is not set: no farmer profile location")
-        return None
+        raise RuntimeError("AJRASAKHA_CLIENT_BASE_URL is not set")
     resp = httpx.get(
         f"{base_url}/user/{user_id}",
         headers={"x-api-key": os.getenv("AJRASAKHA_CLIENT_API_KEY", "")},
@@ -116,15 +124,25 @@ def fetch_farmer_profile_location(user_id: str) -> dict[str, Any] | None:
 
 
 def load_user_location(user_id: str | None) -> dict[str, str] | None:
-    """The farmer profile location from the client API, or None (no fallback:
-    the planner then asks the farmer for the location)."""
+    """The farmer profile location from the client API.
+
+    None when the API answers but has no usable location for the user (the
+    planner then asks the farmer). FALLBACK_LOCATION when the API cannot be
+    used (not configured, network or HTTP error).
+    """
     if not user_id:
         return None
     try:
-        return sanitize_stored_location(fetch_farmer_profile_location(user_id))
-    except Exception:
-        logger.exception("Failed to load farmerProfile location for user_id=%s", user_id)
-        return None
+        profile_location = fetch_farmer_profile_location(user_id)
+    except Exception as exc:
+        logger.warning(
+            "Farmer profile API failed for user_id=%s (%s: %s): using fallback location",
+            user_id,
+            type(exc).__name__,
+            exc,
+        )
+        return dict(FALLBACK_LOCATION)
+    return sanitize_stored_location(profile_location)
 
 
 def is_explicit_location_source(state_source: str | None, district_source: str | None) -> bool:
