@@ -14,7 +14,7 @@ import {
 } from '#root/shared/interfaces/models.js';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { inject } from 'inversify';
-import { ClientSession, Collection, Document, ObjectId } from 'mongodb';
+import { ClientSession, Collection, Document, FindCursor, ObjectId } from 'mongodb';
 import { MongoDatabase } from '../MongoDatabase.js';
 import { isValidObjectId } from '#root/utils/isValidObjectId.js';
 import {
@@ -396,6 +396,11 @@ export class QuestionRepository implements IQuestionRepository {
         this.QuestionCollection.createIndex(
           { 'details.state': 1, _id: 1 },
           { name: 'questions_list_sort_state' },
+        ),
+        // Answers column sort (both directions).
+        this.QuestionCollection.createIndex(
+          { totalAnswersCount: 1, _id: 1 },
+          { name: 'questions_list_sort_answers' },
         ),
 
         // ── Queue-details: expert sections ────────────────────────────────
@@ -1075,11 +1080,19 @@ export class QuestionRepository implements IQuestionRepository {
 
       const escapeRegex = (str: string) =>
         str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // Matches the value as sent, lowercase, uppercase and capitalised. Exact values
+      // let MongoDB seek straight to them in the index; a case-insensitive regex
+      // (/^value$/i) cannot narrow the index range and scans the whole field.
       const caseInsensitiveStringFilter = (field: string, value?: string) => {
         if (value && value !== 'all') {
-          const escapedValue = escapeRegex(value);
-          // filter[field] = {$regex: `^${value}$`, $options: 'i'};
-          filter[field] = { $regex: `^${escapedValue}$`, $options: 'i' };
+          const lower = value.toLowerCase();
+          const variants = new Set([
+            value,
+            lower,
+            value.toUpperCase(),
+            lower.charAt(0).toUpperCase() + lower.slice(1),
+          ]);
+          filter[field] = { $in: Array.from(variants) };
         }
       };
 
@@ -1949,21 +1962,14 @@ export class QuestionRepository implements IQuestionRepository {
         // Escape special regex characters so literal strings like "How to control weeds?"
         // are matched as-is rather than being interpreted as regex patterns.
         const escapedSearch = escapeRegex(search.trim());
+        // Search only the question text and threadId. A full question id is matched
+        // exactly on _id, which is an index lookup.
         filter.$or = [
           { question: { $regex: escapedSearch, $options: 'i' } },
-          { 'details.crop': { $regex: escapedSearch, $options: 'i' } },
-          { 'details.state': { $regex: escapedSearch, $options: 'i' } },
-          { 'details.domain': { $regex: escapedSearch, $options: 'i' } },
           { threadId: { $regex: escapedSearch, $options: 'i' } },
-          {
-            $expr: {
-              $regexMatch: {
-                input: { $toString: '$_id' },
-                regex: escapedSearch,
-                options: 'i',
-              },
-            },
-          },
+          ...(/^[0-9a-fA-F]{24}$/.test(search.trim())
+            ? [{ _id: new ObjectId(search.trim()) }]
+            : []),
         ];
       }
 
@@ -2096,8 +2102,15 @@ export class QuestionRepository implements IQuestionRepository {
       // The total count and the page are independent, so run them together.
       // Lean rows: only what the questions table renders. The rest is fetched on
       // demand with ?questionId=<id> (see findDetailedQuestionById).
+      // A text search cannot use an index, so an exact count reads every question.
+      // Stop counting at SEARCH_COUNT_CAP matches; the page rows are unaffected.
+      const SEARCH_COUNT_CAP = 1000;
+      const isTextSearch = Boolean(search && search.trim() !== '');
       const [matchingCount, pageRows] = await Promise.all([
-        questionsCollection.countDocuments(filter),
+        questionsCollection.countDocuments(
+          filter,
+          isTextSearch ? { limit: SEARCH_COUNT_CAP } : undefined,
+        ),
         questionsCollection
           .aggregate([...aggregationPipeline, ...buildQuestionListRowStages()])
           .toArray(),
@@ -7228,6 +7241,97 @@ export class QuestionRepository implements IQuestionRepository {
 
     return await query.toArray();
   }
+
+  /** Cursor over the questions matching `filters` (newest first). The driver pulls
+   *  `batchSize` docs per round-trip, so callers can stream any number of rows
+   *  without materialising the whole result set. Caller must close the cursor. */
+  async streamQuestionsByFilters(
+    filters: any,
+    projection?: Document,
+    batchSize = 500,
+  ): Promise<FindCursor<IQuestion>> {
+    await this.init();
+    const cursor = this.QuestionCollection.find(filters, {
+      ...(projection ? { projection } : {}),
+      batchSize,
+      allowDiskUse: true,
+    }).sort({ createdAt: -1 });
+    return cursor as unknown as FindCursor<IQuestion>;
+  }
+
+  async countQuestionsByFilters(filters: any): Promise<number> {
+    await this.init();
+    return this.QuestionCollection.countDocuments(filters);
+  }
+
+  /** Random sample of matching question ids (server-side $sample; only ids leave Mongo). */
+  async sampleQuestionIdsByFilters(
+    filters: any,
+    size: number,
+  ): Promise<ObjectId[]> {
+    await this.init();
+    if (size <= 0) return [];
+    const docs = await this.QuestionCollection.aggregate<{ _id: ObjectId }>(
+      [{ $match: filters }, { $sample: { size } }, { $project: { _id: 1 } }],
+      { allowDiskUse: true },
+    ).toArray();
+    return docs.map(d => d._id);
+  }
+
+  /** Everything a streamed report must know before writing its header row, computed
+   *  inside Mongo: matching count, the longest submission history (→ number of
+   *  Author/Level columns) and whether any question has a closedAt. */
+  async getFilteredReportShape(filters: any): Promise<{
+    count: number;
+    maxHistoryLength: number;
+    hasClosedAt: boolean;
+  }> {
+    await this.init();
+    const [shape] = await this.QuestionCollection.aggregate<{
+      count: number;
+      maxHistoryLength: number;
+      hasClosedAt: number;
+    }>(
+      [
+        { $match: filters },
+        { $project: { _id: 1, closedAt: 1 } },
+        {
+          $lookup: {
+            from: 'question_submissions',
+            let: { qid: '$_id' },
+            pipeline: [
+              { $match: { $expr: { $eq: ['$questionId', '$$qid'] } } },
+              {
+                $project: {
+                  _id: 0,
+                  n: { $size: { $ifNull: ['$history', []] } },
+                },
+              },
+            ],
+            as: 'sub',
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            count: { $sum: 1 },
+            maxHistoryLength: { $max: { $ifNull: [{ $max: '$sub.n' }, 0] } },
+            hasClosedAt: {
+              $max: { $cond: [{ $ifNull: ['$closedAt', false] }, 1, 0] },
+            },
+          },
+        },
+      ],
+      { allowDiskUse: true },
+    ).toArray();
+
+    return {
+      count: shape?.count ?? 0,
+      maxHistoryLength: shape?.maxHistoryLength ?? 0,
+      hasClosedAt: (shape?.hasClosedAt ?? 0) === 1,
+    };
+  }
+
   async getAllQuestionEmbeddings(
     session?: ClientSession,
   ): Promise<{ _id: ObjectId; embedding: number[] }[]> {

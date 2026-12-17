@@ -41,6 +41,11 @@ RUN pnpm install --frozen-lockfile
 
 COPY frontend/ ./
 
+# The frontend also imports code from ../acc/acc-frontend/src, which resolves its packages
+# (react, recharts, ...) from the frontend's node_modules.
+COPY acc/acc-frontend/src /repo/acc/acc-frontend/src
+RUN ln -s /repo/frontend/node_modules /repo/acc/acc-frontend/node_modules
+
 # Same origin: the backend serves the app and /api on one port, so the API base is relative.
 ARG VITE_API_BASE_URL=/api
 ARG VITE_ENABLE_MOCKS=false
