@@ -17,7 +17,7 @@ const TIERS = [
 ];
 
 const PIPELINES = [
-  { value: 0, label: "0", title: "Pipeline 0 — one call per page transcribes and translates" },
+  { value: 0, label: "0", title: "Pipeline 0 — Bodhan reads each page (OCR), then translates it" },
   { value: 1, label: "1", title: "Pipeline 1 — OCR transcribes each page, then a second model translates it" },
 ];
 
@@ -48,15 +48,18 @@ function Segmented({ label, options, value, onChange, isDisabled }) {
 }
 
 // Global translation settings (pipeline, mode, model tier) — applies to every translation started
-// from here on, replacing the per-row mode dropdowns. Rendered for admins only.
+// from here on, replacing the per-row mode dropdowns. Rendered for admins only. Pipeline 0 runs in
+// normal mode with its one model, so mode is fixed and model hidden there; what was picked for
+// pipeline 1 is kept for switching back (translateRequestBody in api.ts leaves it out).
 export default function TranslateSettingsToggle() {
   const { mode, pipeline, model, setMode, setPipeline, setModel } = useTranslateSettings();
+  const bodhan = pipeline === 0;
   return (
     <div className="flex items-center gap-3 rounded-lg border border-border bg-card px-2.5 py-1 shadow-sm">
       <Languages size={13} className="text-primary shrink-0" />
       <Segmented label="Pipeline" options={PIPELINES} value={pipeline} onChange={setPipeline} />
-      <Segmented label="Mode" options={MODES} value={mode} onChange={setMode} />
-      <div className="flex items-center gap-1.5">
+      <Segmented label="Mode" options={MODES} value={bodhan ? "normal" : mode} onChange={setMode} isDisabled={(v) => bodhan && v !== "normal"} />
+      {!bodhan && <div className="flex items-center gap-1.5">
         <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Model</span>
         <Select value={model} onValueChange={setModel}>
           <SelectTrigger size="sm" className="h-6 gap-1 rounded-md border-0 bg-muted px-2 py-0 text-[11px] font-medium shadow-none">
@@ -70,7 +73,7 @@ export default function TranslateSettingsToggle() {
             ))}
           </SelectContent>
         </Select>
-      </div>
+      </div>}
     </div>
   );
 }
