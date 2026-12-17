@@ -17,6 +17,11 @@ export const appConfig = {
     refreshExpiresIn: env('JWT_REFRESH_EXPIRES_IN') || '7d',
   },
   sarvamAPI: env('SARVAM_API_KEY'),
+  bodhan: {
+    sttApiKey: env('BODHAN_STT_API_KEY') || env('BODHAN_API_KEY'),
+    translateApiKey: env('BODHAN_TRANSLATE_API_KEY') || env('BODHAN_API_KEY'),
+    baseUrl: env('BODHAN_API_BASE_URL') || 'https://api.bodhan.ai',
+  },
   firebase: {
     clientEmail: env('FIREBASE_CLIENT_EMAIL') || undefined,
     privateKey: env('FIREBASE_PRIVATE_KEY')?.replace(/\\n/g, '\n') || undefined,

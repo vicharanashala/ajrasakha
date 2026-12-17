@@ -567,7 +567,7 @@ export const CallHistory = ({
         }
 
         setIsSttTranscribing(true);
-        const toastId = toast.loading("Transcribing speech & identifying language with Sarvam AI...");
+        const toastId = toast.loading("Transcribing speech & identifying language with Bodhan AI...");
         try {
           const res = await transcribeAudioWithSarvamDetailed(fullAudioBlob, "unknown");
           const text = res.transcript?.trim();

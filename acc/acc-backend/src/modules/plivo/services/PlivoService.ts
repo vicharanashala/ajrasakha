@@ -2,16 +2,13 @@
 // import path from 'path';
 import { inject, injectable } from 'inversify';
 import { appConfig } from '../../../config/app.js';
-import { aiConfig } from '../../../config/ai.js';
 import { WebSocket } from 'ws';
-import { SocksProxyAgent } from 'socks-proxy-agent';
 import plivo from 'plivo';
-import axios, { AxiosInstance } from 'axios';
 import { ObjectId } from 'mongodb';
 import { PLIVO_TYPES } from '../types.js';
 import type { ICallDetailsRepository, CallTranscriptMessage } from '#shared/database/interfaces/ICallDetailsRepository.js';
 import { logger } from '#root/utils/logger.js';
-
+import { BodhanService } from '#shared/services/BodhanService.js';
 
 interface WsSession {
   ws: WebSocket;
@@ -62,8 +59,6 @@ export class PlivoService {
   }
   */
   private sarvamApiKey: string;
-  // private readonly TIMEOUT = aiConfig.accAgentTimeout;
-  // private readonly translateApiUrl = aiConfig.accTranslateApiUrl || 'http://100.100.108.44:8110/v1/translate/to-english';
   private activeTranscriptions: Map<string, string> = new Map();
   private activeTranslations: Map<string, string> = new Map();
   private activeTranscriptTurns: Map<string, CallTranscriptMessage[]> = new Map();
@@ -204,7 +199,7 @@ export class PlivoService {
   */
 
   /**
-   * Fast text translation using Sarvam AI's sarvam-translate:v1 model.
+   * Fast text translation using Bodhan AI's indic-translate model.
    * Auto-detects English / ASCII and returns instantly (0ms).
    * Gracefully falls back to original text on timeout / error so stream never hangs.
    */
@@ -218,51 +213,14 @@ export class PlivoService {
       return cleanText;
     }
 
-    if (!this.sarvamApiKey) {
+    if (!appConfig.bodhan.translateApiKey) {
       return cleanText;
     }
 
     try {
-      const sourceLangCode = sourceLang && sourceLang !== 'unknown' ? sourceLang : 'auto';
-
-      const response = await axios.post(
-        'https://api.sarvam.ai/translate',
-        {
-          input: cleanText,
-          source_language_code: sourceLangCode,
-          target_language_code: 'en-IN',
-          model: 'sarvam-translate:v1',
-          mode: 'formal',
-        },
-        {
-          headers: {
-            'api-subscription-key': this.sarvamApiKey,
-            'Content-Type': 'application/json',
-          },
-          timeout: 5000,
-        }
-      );
-
-      /*
-      // Previously used VM endpoint via SOCKS5 proxy:
-      const api = this.createAxiosInstance();
-      const response = await api.post(
-        this.translateApiUrl,
-        {
-          text: cleanText,
-          source_language: sourceLangCode,
-        },
-        {
-          headers: { 'Content-Type': 'application/json' },
-          timeout: this.TIMEOUT,
-        }
-      );
-      */
-
-      const translated = response.data?.translated_text?.trim();
-      return translated || cleanText;
+      return await BodhanService.translateText(cleanText, 'en-IN', sourceLang, 5000);
     } catch (err: any) {
-      console.warn(`⚠️ [PLIVO-SERVICE] Translation API warning (${err.message}). Falling back to original text.`);
+      console.warn(`⚠️ [PLIVO-SERVICE] Bodhan Translation API warning (${err.message}). Falling back to original text.`);
       return cleanText;
     }
   }

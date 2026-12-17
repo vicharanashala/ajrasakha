@@ -377,9 +377,9 @@ export const IncomingCallBox = ({
         }
 
         setIsSttTranscribing(true);
-        const toastId = toast.loading("Transcribing speech & identifying language with Sarvam AI...");
+        const toastId = toast.loading("Transcribing speech & identifying language with Bodhan AI...");
         try {
-          // Use Sarvam Saaras v3 STT with automatic language identification ("unknown")
+          // Use Bodhan Indic-Transcribe STT with automatic language identification ("unknown")
           const res = await transcribeAudioWithSarvamDetailed(audioBlob, "unknown");
           const transcript = res.transcript?.trim();
           const detectedLang = res.languageCode || "unknown";
@@ -397,7 +397,7 @@ export const IncomingCallBox = ({
             toast.info("No speech detected.");
           }
         } catch (err: any) {
-          console.error("Sarvam STT transcription error:", err);
+          console.error("Bodhan STT transcription error:", err);
           toast.dismiss(toastId);
           if (hasLiveTextRef.current) {
             toast.info("Transcribed using local speech preview.");

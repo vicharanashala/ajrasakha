@@ -1158,7 +1158,7 @@ export const CallInterface = () => {
         const processingToastId = toast.loading("Transcribing regional speech & translating to English...");
 
         try {
-          // Step 1: Transcribe with Sarvam Saaras v3 STT & detect regional language
+          // Step 1: Transcribe with Bodhan Indic-Transcribe STT & detect regional language
           const sttRes = await transcribeAudioWithSarvamDetailed(audioBlob, "unknown");
           const nativeTranscript = sttRes.transcript.trim();
           const detectedLang = sttRes.languageCode || "unknown";

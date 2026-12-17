@@ -25,7 +25,7 @@ export class TranslationController {
   @Post('/')
   @HttpCode(200)
   @Authorized()
-  @OpenAPI({ summary: 'Translate text via Sarvam AI' })
+  @OpenAPI({ summary: 'Translate text via Bodhan AI' })
   async translate(
     @Body() body: { text: string; targetLang: string; sourceLang?: string },
   ): Promise<{ translated_text: string }> {
