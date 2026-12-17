@@ -754,6 +754,29 @@ class DateRangeRequest {
   emails!: string[];
 }
 
+class GetQuestionSuggestionsQuery {
+  @JSONSchema({
+    description: 'Search query prefix/term',
+    example: 'rice',
+    type: 'string',
+  })
+  @IsOptional()
+  @IsString()
+  q?: string;
+
+  @JSONSchema({
+    description: 'Maximum number of suggestions to return',
+    example: 8,
+    type: 'number',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  limit?: number;
+}
+
 class GetDetailedQuestionsQuery {
   @JSONSchema({ description: 'Search term', example: 'wheat', type: 'string' })
   @IsOptional()
@@ -1190,6 +1213,7 @@ export const QUESTION_VALIDATORS = [
   QuestionIdParam,
   GenerateQuestionsBody,
   GetDetailedQuestionsQuery,
+  GetQuestionSuggestionsQuery,
   AddQuestionBodyDto,
   AllocateExpertsRequest,
   BulkPaeAllocateRequest,
@@ -1219,6 +1243,7 @@ export {
   GenerateQuestionsBody,
   GeneratedQuestionResponse,
   GetDetailedQuestionsQuery,
+  GetQuestionSuggestionsQuery,
   AddQuestionBodyDto,
   AllocateExpertsRequest,
   BulkPaeAllocateRequest,

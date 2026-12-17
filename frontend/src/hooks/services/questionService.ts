@@ -440,6 +440,44 @@ export class QuestionService {
     );
   }
 
+  async getQuestionSuggestions(
+    query: string,
+    limit = 8,
+    signal?: AbortSignal,
+  ): Promise<
+    {
+      _id: string;
+      question: string;
+      crop?: string;
+      state?: string;
+      domain?: string;
+      status?: string;
+      source?: string;
+    }[]
+  > {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) return [];
+
+    const params = new URLSearchParams({
+      q: trimmed,
+      limit: String(limit),
+    });
+
+    const data = await apiFetch<{
+      suggestions: {
+        _id: string;
+        question: string;
+        crop?: string;
+        state?: string;
+        domain?: string;
+        status?: string;
+        source?: string;
+      }[];
+    } | null>(`${this._baseUrl}/suggestions?${params.toString()}`, { signal });
+
+    return data?.suggestions ?? [];
+  }
+
   async useGetAllocatedQuestions(
     pageParam: number,
     limit: number,

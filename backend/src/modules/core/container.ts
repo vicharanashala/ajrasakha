@@ -70,6 +70,7 @@ import { PendingPopUploadRepository } from '#root/shared/database/providers/mong
 import { PopService } from '../pop/services/PopService.js';
 import { PopController } from '../pop/controllers/PopController.js';
 import { NewSourceRepository } from '#root/shared/database/providers/mongo/repositories/NewSourceRepository.js';
+import { CallDetailsRepository } from '#root/shared/database/providers/mongo/repositories/CallDetailsRepository.js';
 import { NewSourceService } from '../newSource/services/NewSourceService.js';
 import { NewSourceController } from '../newSource/controllers/NewSourceController.js';
 export const coreContainerModule = new ContainerModule(options => {
@@ -210,4 +211,5 @@ export const coreContainerModule = new ContainerModule(options => {
   options.bind(CORE_TYPES.PopRepository).to(PopRepository).inSingletonScope()
   options.bind(CORE_TYPES.PendingPopUploadRepository).to(PendingPopUploadRepository).inSingletonScope()
   options.bind(CORE_TYPES.NewSourceRepository).to(NewSourceRepository).inSingletonScope()
+  options.bind(Symbol.for('CallDetailsRepository')).to(CallDetailsRepository).inSingletonScope()
 });

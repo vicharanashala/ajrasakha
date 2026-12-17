@@ -6,7 +6,6 @@ import {
   TooltipProvider,
 } from "@/components/atoms/tooltip";
 import { Button } from "../../components/atoms/button";
-import { Input } from "../../components/atoms/input";
 
 // import { Select, SelectTrigger, SelectItem, SelectContent, SelectValue } from "../../components/atoms/select";
 
@@ -17,7 +16,6 @@ import {
   Plus,
   RefreshCcw,
   RotateCcw,
-  Search,
   Trash,
   X,
   Filter,
@@ -91,6 +89,7 @@ import {
   DropdownMenuSeparator,
 } from "@/components/atoms/dropdown-menu";
 import { AnswerModeSwitcher, type DedicatedSubTab } from "./AnswerModeSwitcher";
+import { QuestionSearchAutosuggest } from "./QuestionSearchAutosuggest";
 import { BulkUploadAllocationModal } from "./BulkUploadAllocationModal";
 import { UserCheck, LayoutDashboard, Phone } from "lucide-react";
 import { NewBadge } from "@/components/atoms/new-badge";
@@ -830,29 +829,13 @@ export const QuestionsFilters = ({
       <div className="flex items-center gap-2 w-full border-t border-gray-100 dark:border-white/[0.05] pt-3">
         {/* Search bar — capped width */}
         <div className="w-full max-w-xs sm:max-w-sm min-w-0">
-          <div className="relative w-full">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Search questions..."
-              aria-label="Search questions"
-              value={search}
-              onChange={(e) => {
-                if (userRole !== "expert") onReset();
-                setSearch(e.target.value);
-              }}
-              className="h-9 pl-9 pr-9 bg-background text-sm"
-            />
-            {search && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => setSearch("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+          <QuestionSearchAutosuggest
+            value={search}
+            onChange={(val) => {
+              if (val && userRole !== "expert") onReset();
+              setSearch(val);
+            }}
+          />
         </div>
 
         {/* Sub-tabs for dedicated view: Questions and Feedbacks - shown right of search */}

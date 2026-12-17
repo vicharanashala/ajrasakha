@@ -36,6 +36,7 @@ import {
   BulkDeleteQuestionDto,
   DateRangeRequest,
   GetDetailedQuestionsQuery,
+  GetQuestionSuggestionsQuery,
   QuestionIdParam,
   QuestionResponse,
   ExportQuestionsByStateBodyDto,
@@ -158,6 +159,21 @@ export class QuestionController {
     @QueryParams() query: GetDetailedQuestionsQuery,
   ): Promise<QuestionLevelResponse> {
     return this.questionService.getQuestionAndReviewLevel(query);
+  }
+
+  @Get('/suggestions')
+  @HttpCode(200)
+  @Authorized()
+  @OpenAPI({ summary: 'Get question search autosuggestions' })
+  @ResponseSchema(BadRequestErrorResponse, { statusCode: 400 })
+  async getQuestionSuggestions(
+    @QueryParams() query: GetQuestionSuggestionsQuery,
+  ) {
+    const suggestions = await this.questionService.getQuestionSuggestions(
+      query.q ?? '',
+      query.limit ?? 8,
+    );
+    return { suggestions };
   }
 
   @Post('/check-status')
