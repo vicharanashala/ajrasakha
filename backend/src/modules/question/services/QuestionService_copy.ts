@@ -11688,4 +11688,8 @@ export class QuestionService extends BaseService implements IQuestionService {
   async exportQuestionsByState(state: string): Promise<Buffer | null> {
     throw new Error('Method deprecated in QuestionService_copy. Use QuestionService directly.');
   }
+
+  async getQuestionSuggestions(query: string, limit = 8): Promise<any[]> {
+    throw new Error('Method deprecated in QuestionService_copy. Use QuestionService directly.');
+  }
 }
