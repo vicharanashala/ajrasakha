@@ -34,21 +34,19 @@ export const CHATBOT_SEARCH_DEFAULTS: Required<ChatbotSearch> = {
 };
 
 // ─── source: URL <-> internal value mapping ────────────────────────────────
-// AnnamDashboard_dev's internal `source` union is "annam" | "whatsapp" | "acc".
+// AnnamDashboard_dev's internal `source` union is "annam" | "whatsapp".
 // "annam" is an internal/legacy name, so the URL uses the clearer
 // "web-application" instead. Everything else round-trips unchanged.
-type InternalSource = "annam" | "whatsapp" | "acc";
+type InternalSource = "annam" | "whatsapp";
 
 const SOURCE_URL_TO_INTERNAL: Record<string, InternalSource> = {
   "web-application": "annam",
   whatsapp: "whatsapp",
-  acc: "acc",
 };
 
 const SOURCE_INTERNAL_TO_URL: Record<InternalSource, string> = {
   annam: "web-application",
   whatsapp: "whatsapp",
-  acc: "acc",
 };
 
 export function sourceToInternal(urlValue: string): InternalSource {

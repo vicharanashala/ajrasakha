@@ -55,7 +55,7 @@ export const PlaygroundPage = () => {
 
   const [activeTab, setActiveTab] = useState<string>("all_questions");
   const [chatbotSource, setChatbotSource] = useState<
-    "annam" | "whatsapp" | "acc"
+    "annam" | "whatsapp"
   >("annam");
   useEffect(() => {
     const saved = localStorage.getItem("application-filter");
@@ -63,8 +63,7 @@ export const PlaygroundPage = () => {
     if (
       saved === "annam" ||
       // saved === "vicharanashala" ||
-      saved === "whatsapp" ||
-      saved === "acc"
+      saved === "whatsapp"
     ) {
       setChatbotSource(saved);
     }

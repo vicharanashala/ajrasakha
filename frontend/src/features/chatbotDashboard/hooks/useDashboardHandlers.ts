@@ -15,7 +15,7 @@ interface SectionRefs {
 }
 
 interface DashboardHandlersProps {
-  source: "annam" | "whatsapp" | "acc";
+  source: "annam" | "whatsapp";
   loadImmediately: boolean;
   onSetActiveView: (view: DashboardView) => void;
   onSetUserDetailsInitialFilters: (filters: any) => void;
