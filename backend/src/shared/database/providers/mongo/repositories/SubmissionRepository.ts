@@ -203,12 +203,20 @@ export class QuestionSubmissionRepository implements IQuestionSubmissionReposito
     questionId: string,
     expertIds: ObjectId[],
     session?: ClientSession,
+    expectedQueueLength?: number,
   ) {
     try {
       await this.init();
 
+      const filter: Record<string, unknown> = {
+        questionId: new ObjectId(questionId),
+      };
+      if (expectedQueueLength !== undefined) {
+        filter.$expr = {$eq: [{$size: '$queue'}, expectedQueueLength]};
+      }
+
       return await this.QuestionSubmissionCollection.findOneAndUpdate(
-        {questionId: new ObjectId(questionId)},
+        filter,
         {$push: {queue: {$each: expertIds}}},
         {session, returnDocument: 'after'},
       );

@@ -14,7 +14,7 @@ import {
 } from '#root/shared/interfaces/models.js';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { inject } from 'inversify';
-import { ClientSession, Collection, ObjectId } from 'mongodb';
+import { ClientSession, Collection, Document, FindCursor, ObjectId } from 'mongodb';
 import { MongoDatabase } from '../MongoDatabase.js';
 import { isValidObjectId } from '#root/utils/isValidObjectId.js';
 import {
@@ -64,6 +64,262 @@ const EMBEDDING_FIELD = 'embedding';
 const VECTOR_NUM_CANDIDATES = 200;
 const VECTOR_COUNT_LIMIT = 20000;
 
+// Only the fields the questions table shows: its columns (question, priority, state,
+// crop, domain, status, answers, review level, created/closed), the row badges
+// (source, PAE, dynamic, duplicate), the row timer (hold fields) and the tab filters
+// (source, status, pae_review, isTrainingQuestion). Everything else is loaded on
+// demand through findDetailedQuestions({questionId}).
+const QUESTION_LIST_ROW_FIELDS = {
+  _id: 1,
+  question: 1,
+  priority: 1,
+  source: 1,
+  status: 1,
+  tag: 1,
+  auditorReviewType: 1,
+  'details.state': 1,
+  'details.crop': 1,
+  'details.normalised_crop': 1,
+  'details.domain': 1,
+  pae_review: 1,
+  similarityScore: 1,
+  referenceQuestionId: 1,
+  referenceQuestion: 1,
+  referenceSource: 1,
+  isDuplicateCancelled: 1,
+  totalAnswersCount: 1,
+  review_level_number: 1,
+  createdAt: 1,
+  closedAt: 1,
+  holdAt: 1,
+  accumulatedHoldMs: 1,
+  moderatorId: 1,
+  isTrainingQuestion: 1,
+} as const;
+
+// Answer fields the question details view needs before the submission history is
+// opened: enough to tell who answered, approved or rejected what. The answer text,
+// sources, remarks and reviews are loaded on demand.
+const ANSWER_SUMMARY_FIELDS = {
+  _id: 1,
+  questionId: 1,
+  authorId: 1,
+  answerIteration: 1,
+  approvalCount: 1,
+  isFinalAnswer: 1,
+  approvedBy: 1,
+  status: 1,
+  createdAt: 1,
+  updatedAt: 1,
+} as const;
+
+// Joins only the submission history length instead of the whole submission document.
+function submissionHistoryCountLookupStage(): Document {
+  return {
+    $lookup: {
+      from: 'question_submissions',
+      let: { questionId: '$_id' },
+      pipeline: [
+        { $match: { $expr: { $eq: ['$questionId', '$$questionId'] } } },
+        { $limit: 1 },
+        {
+          $project: {
+            _id: 0,
+            historyCount: { $size: { $ifNull: ['$history', []] } },
+          },
+        },
+      ],
+      as: 'submissionData',
+    },
+  };
+}
+
+// Reads the history length joined by submissionHistoryCountLookupStage (0 when missing).
+function submissionHistoryCountExpression(): Document {
+  return {
+    $ifNull: [{ $arrayElemAt: ['$submissionData.historyCount', 0] }, 0],
+  };
+}
+
+// Stages applied after pagination to shape the lean rows of the questions table.
+function buildQuestionListRowStages(): Document[] {
+  return [
+    submissionHistoryCountLookupStage(),
+    {
+      $addFields: {
+        review_level_number: {
+          $let: {
+            vars: { len: submissionHistoryCountExpression() },
+            in: {
+              $cond: {
+                if: { $lte: ['$$len', 1] }, // length 0 or 1 → Author
+                then: 'Author',
+                else: { $subtract: ['$$len', 1] }, // length >=2 → length-1
+              },
+            },
+          },
+        },
+      },
+    },
+    { $project: QUESTION_LIST_ROW_FIELDS },
+  ];
+}
+
+// Stages that build the full row (context, submission queue/history, authors history)
+// that the list used to return for every question. Now used for a single question only.
+function buildFullQuestionRowStages(): Document[] {
+  return [
+    // JOIN submissions → extract history length
+    {
+      $lookup: {
+        from: 'question_submissions',
+        localField: '_id',
+        foreignField: 'questionId',
+        as: 'submissionData',
+      },
+    },
+    {
+      $addFields: {
+        review_level_number: {
+          $let: {
+            vars: {
+              len: {
+                $cond: {
+                  if: { $gt: [{ $size: '$submissionData' }, 0] },
+                  then: {
+                    $size: { $arrayElemAt: ['$submissionData.history', 0] },
+                  },
+                  else: 0,
+                },
+              },
+            },
+            in: {
+              $cond: {
+                if: { $lte: ['$$len', 1] }, // length 0 or 1 → return 0
+                then: 'Author',
+                else: { $subtract: ['$$len', 1] }, // length >=2 → length-1
+              },
+            },
+          },
+        },
+      },
+    },
+
+    {
+      $lookup: {
+        from: 'contexts',
+        localField: 'contextId',
+        foreignField: '_id',
+        as: 'contextDoc',
+      },
+    },
+    {
+      $addFields: {
+        context: {
+          $ifNull: ['$context', { $arrayElemAt: ['$contextDoc.text', 0] }],
+        },
+      },
+    },
+
+    // JOIN submissions to get queue and history for timer calculation
+    {
+      $lookup: {
+        from: 'question_submissions',
+        localField: '_id',
+        foreignField: 'questionId',
+        as: 'submission',
+      },
+    },
+    {
+      $addFields: {
+        submission: {
+          $cond: {
+            if: { $gt: [{ $size: '$submission' }, 0] },
+            then: { $arrayElemAt: ['$submission', 0] },
+            else: null,
+          },
+        },
+      },
+    },
+    // Convert ObjectIds to strings for submission data
+    {
+      $addFields: {
+        submission: {
+          $cond: {
+            if: { $ne: ['$submission', null] },
+            then: {
+              _id: { $toString: '$submission._id' },
+              questionId: { $toString: '$submission.questionId' },
+              createdAt: '$submission.createdAt',
+              updatedAt: '$submission.updatedAt',
+              queue: {
+                $map: {
+                  input: { $ifNull: ['$submission.queue', []] },
+                  as: 'q',
+                  in: { $toString: '$$q' },
+                },
+              },
+              history: {
+                $map: {
+                  input: { $ifNull: ['$submission.history', []] },
+                  as: 'h',
+                  in: {
+                    updatedBy: {
+                      _id: {
+                        $toString: {
+                          $ifNull: ['$$h.updatedBy._id', '$$h.updatedBy'],
+                        },
+                      },
+                      name: '$$h.updatedBy.name',
+                    },
+                    status: '$$h.status',
+                    createdAt: '$$h.createdAt',
+                  },
+                },
+              },
+            },
+            else: null,
+          },
+        },
+      },
+    },
+    // JOIN authors_history from question document
+    {
+      $addFields: {
+        authors_history: {
+          $map: {
+            input: { $ifNull: ['$authors_history', []] },
+            as: 'ah',
+            in: {
+              authorId: {
+                $toString: { $ifNull: ['$$ah.authorId', '$$ah.authorId'] },
+              },
+              newAuthorId: {
+                $toString: {
+                  $ifNull: ['$$ah.newAuthorId', '$$ah.newAuthorId'],
+                },
+              },
+              createdAt: '$$ah.createdAt',
+              reasonForChange: '$$ah.reasonForChange',
+            },
+          },
+        },
+      },
+    },
+    {
+      $project: {
+        submissionData: 0,
+        userId: 0,
+        updatedAt: 0,
+        contextId: 0,
+        metrics: 0,
+        embedding: 0,
+        contextDoc: 0,
+      },
+    },
+  ];
+}
+
 export class QuestionRepository implements IQuestionRepository {
   private QuestionCollection: Collection<IQuestion>;
   private DuplicateQuestionCollection: Collection<ISimilarQuestion>;
@@ -109,6 +365,43 @@ export class QuestionRepository implements IQuestionRepository {
       await Promise.all([
         // Existing status/time index (kept).
         this.QuestionCollection.createIndex({ status: 1, createdAt: 1 }),
+
+        // ── All-questions table (findDetailedQuestions / getQuestionStatusSummary) ──
+        // Matches the table's default sort so a page is read in index order and the
+        // query stops after `limit` rows instead of reading and sorting every question.
+        this.QuestionCollection.createIndex(
+          { createdAt: -1, _id: -1 },
+          { name: 'questions_list_sort' },
+        ),
+        // Holds every field of the table's default filter (including the answers-count
+        // range the UI always sends), so the total count and the status/source summaries
+        // are answered from the index alone, without loading each question document
+        // (embeddings make those large).
+        this.QuestionCollection.createIndex(
+          {
+            status: 1,
+            source: 1,
+            isTesting: 1,
+            isTrainingQuestion: 1,
+            pae_review: 1,
+            totalAnswersCount: 1,
+          },
+          { name: 'questions_list_filter_counts' },
+        ),
+        // Crop and State column sorts on the questions table (both directions).
+        this.QuestionCollection.createIndex(
+          { 'details.crop': 1, _id: 1 },
+          { name: 'questions_list_sort_crop' },
+        ),
+        this.QuestionCollection.createIndex(
+          { 'details.state': 1, _id: 1 },
+          { name: 'questions_list_sort_state' },
+        ),
+        // Answers column sort (both directions).
+        this.QuestionCollection.createIndex(
+          { totalAnswersCount: 1, _id: 1 },
+          { name: 'questions_list_sort_answers' },
+        ),
 
         // ── Queue-details: expert sections ────────────────────────────────
         // received / allocated / autoAllocateOff / autoAllocateOpen /
@@ -169,10 +462,9 @@ export class QuestionRepository implements IQuestionRepository {
         // Every queue-details section that reads submission queue/history does
         // a $lookup from question_submissions on questionId. Without this the
         // join scans the whole collection per question — the biggest win here.
-        this.QuestionSubmissionCollection.createIndex(
-          { questionId: 1 },
-          { name: 'submission_questionId' },
-        ),
+        // Default name (questionId_1) so it matches the index that already exists in the
+        // database instead of failing with "Index already exists with a different name".
+        this.QuestionSubmissionCollection.createIndex({ questionId: 1 }),
         // "Stuck" section: submissions allocated >45min ago and never opened.
         this.QuestionSubmissionCollection.createIndex(
           { currentExpertAllocatedAt: 1 },
@@ -735,6 +1027,28 @@ export class QuestionRepository implements IQuestionRepository {
     }
   }
 
+  // Loads questions by id with only the fields the questions table renders.
+  async findQuestionListRowsByIds(ids: ObjectId[]): Promise<IQuestion[]> {
+    try {
+      await this.init();
+
+      if (!ids || ids.length === 0) {
+        return [];
+      }
+
+      const questions = await this.QuestionCollection.find(
+        { _id: { $in: ids } },
+        { projection: QUESTION_LIST_ROW_FIELDS },
+      ).toArray();
+
+      return questions.map(q => ({ ...q, _id: q._id?.toString() }));
+    } catch (error) {
+      throw new InternalServerError(
+        `Failed to find question rows by IDs: ${error}`,
+      );
+    }
+  }
+
   /** Find questions that reference the given question (referenceQuestionId), optionally
    *  filtered by status. Used to propagate a close to queue-duplicate children. */
   async findByReferenceQuestionId(
@@ -757,13 +1071,28 @@ export class QuestionRepository implements IQuestionRepository {
   ): Promise<{ questions: IQuestion[]; totalPages: number; totalCount: number }> {
     try {
       await this.init();
+
+      // On-demand fetch of one question's full row (e.g. the edit dialog). The
+      // paginated list below only returns the fields the table renders.
+      if (query.questionId) {
+        return this.findDetailedQuestionById(query.questionId);
+      }
+
       const escapeRegex = (str: string) =>
         str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // Matches the value as sent, lowercase, uppercase and capitalised. Exact values
+      // let MongoDB seek straight to them in the index; a case-insensitive regex
+      // (/^value$/i) cannot narrow the index range and scans the whole field.
       const caseInsensitiveStringFilter = (field: string, value?: string) => {
         if (value && value !== 'all') {
-          const escapedValue = escapeRegex(value);
-          // filter[field] = {$regex: `^${value}$`, $options: 'i'};
-          filter[field] = { $regex: `^${escapedValue}$`, $options: 'i' };
+          const lower = value.toLowerCase();
+          const variants = new Set([
+            value,
+            lower,
+            value.toUpperCase(),
+            lower.charAt(0).toUpperCase() + lower.slice(1),
+          ]);
+          filter[field] = { $in: Array.from(variants) };
         }
       };
 
@@ -819,10 +1148,9 @@ export class QuestionRepository implements IQuestionRepository {
         filter.pae_review = { $eq: true };
       }
       if (!pae_review) {
-        filter.$or = [
-          { pae_review: { $eq: false } },
-          { pae_review: { $exists: false } },
-        ];
+        // Same result as "false or missing" (pae_review is only ever set to true), but
+        // unlike $exists:false it can be answered from the questions_list_filter_counts index.
+        filter.pae_review = { $ne: true };
       }
 
       // --- Hidden question filter ---
@@ -1634,26 +1962,16 @@ export class QuestionRepository implements IQuestionRepository {
         // Escape special regex characters so literal strings like "How to control weeds?"
         // are matched as-is rather than being interpreted as regex patterns.
         const escapedSearch = escapeRegex(search.trim());
+        // Search only the question text and threadId. A full question id is matched
+        // exactly on _id, which is an index lookup.
         filter.$or = [
           { question: { $regex: escapedSearch, $options: 'i' } },
-          { 'details.crop': { $regex: escapedSearch, $options: 'i' } },
-          { 'details.state': { $regex: escapedSearch, $options: 'i' } },
-          { 'details.domain': { $regex: escapedSearch, $options: 'i' } },
           { threadId: { $regex: escapedSearch, $options: 'i' } },
-          {
-            $expr: {
-              $regexMatch: {
-                input: { $toString: '$_id' },
-                regex: escapedSearch,
-                options: 'i',
-              },
-            },
-          },
+          ...(/^[0-9a-fA-F]{24}$/.test(search.trim())
+            ? [{ _id: new ObjectId(search.trim()) }]
+            : []),
         ];
       }
-
-      totalCount = await questionsCollection.countDocuments(filter);
-      const totalPages = Math.ceil(totalCount / limit);
 
       // Determine sort order
       // let sortStage: any = { statusOrder: 1, createdAt: -1, _id: -1 };
@@ -1669,30 +1987,30 @@ export class QuestionRepository implements IQuestionRepository {
           lastUnderscore === -1 ? 'desc' : sort.slice(lastUnderscore + 1);
         const sortOrder = order === 'asc' ? 1 : -1;
 
+        // Column sorts no longer put closed questions last: that needed a computed
+        // statusOrder on every question, which forced a full read and sort of the
+        // collection. The _id tie-breaker follows the column's direction so a single
+        // { field: 1, _id: 1 } index serves both ascending and descending sorts.
         if (field === 'question') {
-          sortStage = { statusOrder: 1, question: sortOrder, _id: -1 };
+          sortStage = { question: sortOrder, _id: sortOrder };
         } else if (field === 'state') {
-          sortStage = { statusOrder: 1, 'details.state': sortOrder, _id: -1 };
+          sortStage = { 'details.state': sortOrder, _id: sortOrder };
         } else if (field === 'crop') {
-          sortStage = { statusOrder: 1, 'details.crop': sortOrder, _id: -1 };
+          sortStage = { 'details.crop': sortOrder, _id: sortOrder };
         } else if (field === 'domain') {
-          sortStage = { statusOrder: 1, 'details.domain': sortOrder, _id: -1 };
+          sortStage = { 'details.domain': sortOrder, _id: sortOrder };
         } else if (field === 'priority') {
           needsPriorityMapping = true;
-          sortStage = { statusOrder: 1, priorityOrder: sortOrder, _id: -1 };
+          sortStage = { priorityOrder: sortOrder, _id: sortOrder };
         } else if (field === 'status') {
-          sortStage = { statusOrder: sortOrder, _id: -1 };
+          sortStage = { statusOrder: sortOrder, _id: sortOrder };
         } else if (field === 'answers') {
-          sortStage = { statusOrder: 1, totalAnswersCount: sortOrder, _id: -1 };
+          sortStage = { totalAnswersCount: sortOrder, _id: sortOrder };
         } else if (field === 'created') {
-          sortStage = { statusOrder: 1, createdAt: sortOrder, _id: -1 };
+          sortStage = { createdAt: sortOrder, _id: sortOrder };
         } else if (field === 'review_level') {
           needsReviewLevelSort = true;
-          sortStage = {
-            statusOrder: 1,
-            review_level_sort_value: sortOrder,
-            _id: -1,
-          };
+          sortStage = { review_level_sort_value: sortOrder, _id: sortOrder };
         }
       }
 
@@ -1709,9 +2027,13 @@ export class QuestionRepository implements IQuestionRepository {
         })
         .toArray();*/
 
-      const aggregationPipeline: any[] = [
-        { $match: filter },
-        {
+      const aggregationPipeline: any[] = [{ $match: filter }];
+
+      // Only compute statusOrder when the chosen sort uses it. A computed field before
+      // $sort forces MongoDB to scan and sort every matching document, which is what
+      // made the default (createdAt) listing slow on large collections.
+      if ('statusOrder' in sortStage) {
+        aggregationPipeline.push({
           $addFields: {
             statusOrder: {
               $switch: {
@@ -1727,8 +2049,8 @@ export class QuestionRepository implements IQuestionRepository {
               },
             },
           },
-        },
-      ];
+        });
+      }
 
       // Add priority mapping if needed
       if (needsPriorityMapping) {
@@ -1751,29 +2073,12 @@ export class QuestionRepository implements IQuestionRepository {
 
       if (needsReviewLevelSort) {
         aggregationPipeline.push(
-          {
-            $lookup: {
-              from: 'question_submissions',
-              localField: '_id',
-              foreignField: 'questionId',
-              as: 'submissionData',
-            },
-          },
+          submissionHistoryCountLookupStage(),
           {
             $addFields: {
               review_level_sort_value: {
                 $let: {
-                  vars: {
-                    len: {
-                      $cond: {
-                        if: { $gt: [{ $size: '$submissionData' }, 0] },
-                        then: {
-                          $size: { $arrayElemAt: ['$submissionData.history', 0] },
-                        },
-                        else: 0,
-                      },
-                    },
-                  },
+                  vars: { len: submissionHistoryCountExpression() },
                   in: {
                     $cond: {
                       if: { $lte: ['$$len', 1] },
@@ -1794,162 +2099,25 @@ export class QuestionRepository implements IQuestionRepository {
         { $limit: limit },
       );
 
-      result = await questionsCollection
-        .aggregate([
-          ...aggregationPipeline,
-
-          // JOIN submissions → extract history length
-          {
-            $lookup: {
-              from: 'question_submissions',
-              localField: '_id',
-              foreignField: 'questionId',
-              as: 'submissionData',
-            },
-          },
-          {
-            $addFields: {
-              review_level_number: {
-                $let: {
-                  vars: {
-                    len: {
-                      $cond: {
-                        if: { $gt: [{ $size: '$submissionData' }, 0] },
-                        then: {
-                          $size: { $arrayElemAt: ['$submissionData.history', 0] },
-                        },
-                        else: 0,
-                      },
-                    },
-                  },
-                  in: {
-                    $cond: {
-                      if: { $lte: ['$$len', 1] }, // length 0 or 1 → return 0
-                      then: 'Author',
-                      else: { $subtract: ['$$len', 1] }, // length >=2 → length-1
-                    },
-                  },
-                },
-              },
-            },
-          },
-
-          {
-            $lookup: {
-              from: 'contexts',
-              localField: 'contextId',
-              foreignField: '_id',
-              as: 'contextDoc',
-            },
-          },
-          {
-            $addFields: {
-              context: {
-                $ifNull: ['$context', { $arrayElemAt: ['$contextDoc.text', 0] }],
-              },
-            },
-          },
-
-          // JOIN submissions to get queue and history for timer calculation
-          {
-            $lookup: {
-              from: 'question_submissions',
-              localField: '_id',
-              foreignField: 'questionId',
-              as: 'submission',
-            },
-          },
-          {
-            $addFields: {
-              submission: {
-                $cond: {
-                  if: { $gt: [{ $size: '$submission' }, 0] },
-                  then: { $arrayElemAt: ['$submission', 0] },
-                  else: null,
-                },
-              },
-            },
-          },
-          // Convert ObjectIds to strings for submission data
-          {
-            $addFields: {
-              submission: {
-                $cond: {
-                  if: { $ne: ['$submission', null] },
-                  then: {
-                    _id: { $toString: '$submission._id' },
-                    questionId: { $toString: '$submission.questionId' },
-                    createdAt: '$submission.createdAt',
-                    updatedAt: '$submission.updatedAt',
-                    queue: {
-                      $map: {
-                        input: { $ifNull: ['$submission.queue', []] },
-                        as: 'q',
-                        in: { $toString: '$$q' },
-                      },
-                    },
-                    history: {
-                      $map: {
-                        input: { $ifNull: ['$submission.history', []] },
-                        as: 'h',
-                        in: {
-                          updatedBy: {
-                            _id: {
-                              $toString: {
-                                $ifNull: ['$$h.updatedBy._id', '$$h.updatedBy'],
-                              },
-                            },
-                            name: '$$h.updatedBy.name',
-                          },
-                          status: '$$h.status',
-                          createdAt: '$$h.createdAt',
-                        },
-                      },
-                    },
-                  },
-                  else: null,
-                },
-              },
-            },
-          },
-          // JOIN authors_history from question document
-          {
-            $addFields: {
-              authors_history: {
-                $map: {
-                  input: { $ifNull: ['$authors_history', []] },
-                  as: 'ah',
-                  in: {
-                    authorId: {
-                      $toString: { $ifNull: ['$$ah.authorId', '$$ah.authorId'] },
-                    },
-                    newAuthorId: {
-                      $toString: {
-                        $ifNull: ['$$ah.newAuthorId', '$$ah.newAuthorId'],
-                      },
-                    },
-                    createdAt: '$$ah.createdAt',
-                    reasonForChange: '$$ah.reasonForChange',
-                  },
-                },
-              },
-            },
-          },
-          {
-            $project: {
-              submissionData: 0,
-              userId: 0,
-              updatedAt: 0,
-              contextId: 0,
-              metrics: 0,
-              embedding: 0,
-              contextDoc: 0,
-              priorityOrder: 0,
-              review_level_sort_value: 0,
-            },
-          },
-        ])
-        .toArray();
+      // The total count and the page are independent, so run them together.
+      // Lean rows: only what the questions table renders. The rest is fetched on
+      // demand with ?questionId=<id> (see findDetailedQuestionById).
+      // A text search cannot use an index, so an exact count reads every question.
+      // Stop counting at SEARCH_COUNT_CAP matches; the page rows are unaffected.
+      const SEARCH_COUNT_CAP = 1000;
+      const isTextSearch = Boolean(search && search.trim() !== '');
+      const [matchingCount, pageRows] = await Promise.all([
+        questionsCollection.countDocuments(
+          filter,
+          isTextSearch ? { limit: SEARCH_COUNT_CAP } : undefined,
+        ),
+        questionsCollection
+          .aggregate([...aggregationPipeline, ...buildQuestionListRowStages()])
+          .toArray(),
+      ]);
+      totalCount = matchingCount;
+      result = pageRows;
+      const totalPages = Math.ceil(totalCount / limit);
 
       // // --- Total count for pagination ---
       // const totalCount = await this.QuestionCollection.countDocuments(filter);
@@ -1980,6 +2148,29 @@ export class QuestionRepository implements IQuestionRepository {
     } catch (error) {
       throw new InternalServerError(`Failed to get Questions: ${error}`);
     }
+  }
+
+  // Returns one question with the full row data (context, submission, authors history)
+  // in the same response shape as the paginated list.
+  private async findDetailedQuestionById(
+    questionId: string,
+  ): Promise<{ questions: IQuestion[]; totalPages: number; totalCount: number }> {
+    const rows = await this.QuestionCollection.aggregate([
+      { $match: { _id: new ObjectId(questionId) } },
+      ...buildFullQuestionRowStages(),
+    ]).toArray();
+
+    const questions: IQuestion[] = rows.map((q: any) => ({
+      ...q,
+      _id: q._id.toString(),
+      details: { ...q.details },
+    }));
+
+    return {
+      questions,
+      totalPages: questions.length,
+      totalCount: questions.length,
+    };
   }
 
   async getAllocatedQuestions(
@@ -2346,10 +2537,14 @@ export class QuestionRepository implements IQuestionRepository {
     }
   }
 
+  // Builds the question details view. Without answer details (the default for the
+  // details endpoint) history answers carry only the ids/flags the allocation timeline
+  // needs; text, sources and reviews are fetched on demand with includeAnswerDetails.
   async getQuestionWithFullData(
     questionId: string,
     userId: string,
     isExpert: boolean,
+    includeAnswerDetails = true,
   ) {
     await this.init();
 
@@ -2431,17 +2626,36 @@ export class QuestionRepository implements IQuestionRepository {
         new Set(allAnswerIds.map(id => id.toString())),
       ).map(id => new ObjectId(id));
 
-      // 5 Fetch all related users
-      const users = await this.UsersCollection.find({
-        // _id: {$in: [lastRespondedId, ...allUpdatedByIds]},
-      }).toArray();
+      // 5 Fetch only the users this question references (history, reroutes, queue,
+      // last responder). Loading the whole users collection here made every
+      // question-details request slower as the user base grew.
+      const relatedUserIds = [
+        lastRespondedId,
+        ...allUpdatedByIds.map(id => id?.toString()),
+        ...(submission?.queue ?? []).map(id => id?.toString()),
+      ].filter((id): id is string => !!id && ObjectId.isValid(id));
+      const uniqueRelatedUserIds = Array.from(new Set(relatedUserIds)).map(
+        id => new ObjectId(id),
+      );
+      const users = uniqueRelatedUserIds.length
+        ? await this.UsersCollection.find(
+          { _id: { $in: uniqueRelatedUserIds } },
+          { projection: { firstName: 1, lastName: 1, email: 1, avatar: 1 } },
+        ).toArray()
+        : [];
 
       const usersMap = new Map(users.map(u => [u._id?.toString(), u]));
 
-      // 6 Fetch all related answers and reviews
-      const answers = await this.AnswersCollection.find({
-        _id: { $in: uniqueAnswerIds },
-      }).toArray();
+      // 6 Fetch all related answers and reviews. Answer embeddings are never sent to
+      // the UI; without answer details only the summary fields are loaded.
+      const answers = await this.AnswersCollection.find(
+        { _id: { $in: uniqueAnswerIds } },
+        {
+          projection: includeAnswerDetails
+            ? { embedding: 0 }
+            : ANSWER_SUMMARY_FIELDS,
+        },
+      ).toArray();
 
       const normalizedAnswers = answers.map(a => ({
         ...a,
@@ -2465,22 +2679,27 @@ export class QuestionRepository implements IQuestionRepository {
         .map(id => id.toString())
         .includes(userId);
 
-      // Fetch associated reviews and reviewer details
-      const reviews = await this.ReviewCollection.find({
-        questionId: new ObjectId(questionId),
-        answerId: { $in: uniqueAnswerIds },
-      })
-        .sort({ createdAt: -1 })
-        .toArray();
+      // Fetch associated reviews and reviewer details (only shown with answer details)
+      const reviews = includeAnswerDetails
+        ? await this.ReviewCollection.find({
+          questionId: new ObjectId(questionId),
+          answerId: { $in: uniqueAnswerIds },
+        })
+          .sort({ createdAt: -1 })
+          .toArray()
+        : [];
 
       const reviewerIds: ObjectId[] = reviews
         .map(r => r.reviewerId.toString())
         .filter(Boolean)
         .map(id => new ObjectId(id));
 
-      const reviewerUsers = await this.UsersCollection.find({
-        _id: { $in: reviewerIds },
-      }).toArray();
+      const reviewerUsers = reviewerIds.length
+        ? await this.UsersCollection.find(
+          { _id: { $in: reviewerIds } },
+          { projection: { firstName: 1, lastName: 1, email: 1 } },
+        ).toArray()
+        : [];
 
       const reviewerMap = new Map(
         reviewerUsers.map(u => [u._id.toString(), u]),
@@ -2722,18 +2941,32 @@ export class QuestionRepository implements IQuestionRepository {
             email: !isExpert && usersMap.get(lastRespondedId)?.email,
           }
           : null,
-        queue: submission?.queue?.map(q => ({
-          _id: q.toString(),
-          name: isExpert
-            ? getReviewerQueuePosition(submission.queue, q.toString()) == 0
-              ? 'Author'
-              : `Reviewer ${getReviewerQueuePosition(
-                submission.queue,
-                q.toString(),
-              )}`
-            : usersMap.get(q.toString())?.firstName,
-          email: !isExpert && usersMap.get(q.toString())?.email,
-        })),
+        queue: submission?.queue?.flatMap(q => {
+          const qId = q.toString();
+          const u = usersMap.get(qId);
+          const hasActed = submission?.history?.some(
+            h =>
+              h.updatedBy?.toString() === qId &&
+              (!!h.answer || h.status === 'reviewed' || h.status === 'approved'),
+          );
+          // Skip unsubmitted queue entries whose user record no longer exists
+          // so the timeline doesn't render a blank "Waiting" node.
+          if (!u && !hasActed) return [];
+          return [
+            {
+              _id: qId,
+              name: isExpert
+                ? getReviewerQueuePosition(submission.queue, qId) == 0
+                  ? 'Author'
+                  : `Reviewer ${getReviewerQueuePosition(
+                    submission.queue,
+                    qId,
+                  )}`
+                : u?.firstName || u?.email || 'Unknown Expert',
+              email: !isExpert && u?.email,
+            },
+          ];
+        }),
         authorTimeline: reviewTimeline[0],
         history: combinedHistory,
         // When the current (first-queue) expert was allocated — used by the UI to
@@ -2754,10 +2987,10 @@ export class QuestionRepository implements IQuestionRepository {
           question.status === 'duplicate_closed') &&
         (submission?.queue?.length ?? 0) === 0
       ) {
-        const fa = await this.AnswersCollection.findOne({
-          questionId: questionObjectId,
-          isFinalAnswer: true,
-        });
+        const fa = await this.AnswersCollection.findOne(
+          { questionId: questionObjectId, isFinalAnswer: true },
+          { projection: { embedding: 0 } },
+        );
         if (fa) {
           closedFinalAnswer = {
             ...fa,
@@ -7008,6 +7241,97 @@ export class QuestionRepository implements IQuestionRepository {
 
     return await query.toArray();
   }
+
+  /** Cursor over the questions matching `filters` (newest first). The driver pulls
+   *  `batchSize` docs per round-trip, so callers can stream any number of rows
+   *  without materialising the whole result set. Caller must close the cursor. */
+  async streamQuestionsByFilters(
+    filters: any,
+    projection?: Document,
+    batchSize = 500,
+  ): Promise<FindCursor<IQuestion>> {
+    await this.init();
+    const cursor = this.QuestionCollection.find(filters, {
+      ...(projection ? { projection } : {}),
+      batchSize,
+      allowDiskUse: true,
+    }).sort({ createdAt: -1 });
+    return cursor as unknown as FindCursor<IQuestion>;
+  }
+
+  async countQuestionsByFilters(filters: any): Promise<number> {
+    await this.init();
+    return this.QuestionCollection.countDocuments(filters);
+  }
+
+  /** Random sample of matching question ids (server-side $sample; only ids leave Mongo). */
+  async sampleQuestionIdsByFilters(
+    filters: any,
+    size: number,
+  ): Promise<ObjectId[]> {
+    await this.init();
+    if (size <= 0) return [];
+    const docs = await this.QuestionCollection.aggregate<{ _id: ObjectId }>(
+      [{ $match: filters }, { $sample: { size } }, { $project: { _id: 1 } }],
+      { allowDiskUse: true },
+    ).toArray();
+    return docs.map(d => d._id);
+  }
+
+  /** Everything a streamed report must know before writing its header row, computed
+   *  inside Mongo: matching count, the longest submission history (→ number of
+   *  Author/Level columns) and whether any question has a closedAt. */
+  async getFilteredReportShape(filters: any): Promise<{
+    count: number;
+    maxHistoryLength: number;
+    hasClosedAt: boolean;
+  }> {
+    await this.init();
+    const [shape] = await this.QuestionCollection.aggregate<{
+      count: number;
+      maxHistoryLength: number;
+      hasClosedAt: number;
+    }>(
+      [
+        { $match: filters },
+        { $project: { _id: 1, closedAt: 1 } },
+        {
+          $lookup: {
+            from: 'question_submissions',
+            let: { qid: '$_id' },
+            pipeline: [
+              { $match: { $expr: { $eq: ['$questionId', '$$qid'] } } },
+              {
+                $project: {
+                  _id: 0,
+                  n: { $size: { $ifNull: ['$history', []] } },
+                },
+              },
+            ],
+            as: 'sub',
+          },
+        },
+        {
+          $group: {
+            _id: null,
+            count: { $sum: 1 },
+            maxHistoryLength: { $max: { $ifNull: [{ $max: '$sub.n' }, 0] } },
+            hasClosedAt: {
+              $max: { $cond: [{ $ifNull: ['$closedAt', false] }, 1, 0] },
+            },
+          },
+        },
+      ],
+      { allowDiskUse: true },
+    ).toArray();
+
+    return {
+      count: shape?.count ?? 0,
+      maxHistoryLength: shape?.maxHistoryLength ?? 0,
+      hasClosedAt: (shape?.hasClosedAt ?? 0) === 1,
+    };
+  }
+
   async getAllQuestionEmbeddings(
     session?: ClientSession,
   ): Promise<{ _id: ObjectId; embedding: number[] }[]> {
@@ -7304,7 +7628,7 @@ export class QuestionRepository implements IQuestionRepository {
     if (query.pae_review) {
       filter.pae_review = { $eq: true };
     } else {
-      filter.$or = [{ pae_review: { $eq: false } }, { pae_review: { $exists: false } }];
+      filter.pae_review = { $ne: true };
     }
 
     // Apply is_non_agri / dynamic filter exactly matching findDetailedQuestions logic

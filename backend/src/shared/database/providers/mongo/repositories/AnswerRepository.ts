@@ -9,7 +9,7 @@ import {
 } from '#root/shared/interfaces/models.js';
 import {GLOBAL_TYPES} from '#root/types.js';
 import {inject} from 'inversify';
-import {ClientSession, Collection, ObjectId} from 'mongodb';
+import {AggregationCursor, ClientSession, Collection, ObjectId} from 'mongodb';
 import {MongoDatabase} from '../MongoDatabase.js';
 import {isValidObjectId} from '#root/utils/isValidObjectId.js';
 import {BadRequestError, InternalServerError} from 'routing-controllers';
@@ -2468,20 +2468,121 @@ export class AnswerRepository implements IAnswerRepository {
     }
   }
 
+  /**
+   * Cursor over per-question modification/rejection reasons for the question report
+   * (same rows as `groupbyquestion().reasons`, minus rows with no reasons). Read it
+   * with `for await` so the report streams instead of loading every row.
+   */
+  async streamQuestionReasons(
+    startDate?: Date,
+    endDate?: Date,
+    isTrainingUser?: boolean,
+    isAdmin?: boolean,
+  ): Promise<
+    AggregationCursor<{
+      question: string;
+      reasonForModification: string[];
+      reasonForRejection: string[];
+      createdAt: Date;
+    }>
+  > {
+    await this.init();
+
+    const rangeStart = startDate || new Date('2025-09-01T00:00:00.000Z');
+    let rangeEnd = endDate || new Date();
+    if (endDate) {
+      rangeEnd = new Date(endDate);
+      rangeEnd.setHours(23, 59, 59, 999);
+    }
+
+    const nonEmpty = (field: string) => ({
+      $filter: {
+        input: field,
+        as: 'r',
+        cond: {$and: [{$ne: ['$$r', null]}, {$ne: ['$$r', '']}]},
+      },
+    });
+
+    const pipeline: any[] = [
+      // Filter on the submission date before unwinding so the index can be used.
+      {$match: {createdAt: {$gte: rangeStart, $lte: rangeEnd}}},
+      {$unwind: '$history'},
+      {
+        $group: {
+          _id: '$questionId',
+          createdAt: {$first: '$createdAt'},
+          reasonForModification: {
+            $addToSet: '$history.reasonForLastModification',
+          },
+          reasonForRejection: {$addToSet: '$history.reasonForRejection'},
+        },
+      },
+      {
+        $project: {
+          createdAt: 1,
+          reasonForModification: nonEmpty('$reasonForModification'),
+          reasonForRejection: nonEmpty('$reasonForRejection'),
+        },
+      },
+      // Only questions that actually have a reason (skip the question lookup otherwise).
+      {
+        $match: {
+          $or: [
+            {'reasonForModification.0': {$exists: true}},
+            {'reasonForRejection.0': {$exists: true}},
+          ],
+        },
+      },
+      {$sort: {createdAt: 1}},
+      {
+        $lookup: {
+          from: 'questions',
+          localField: '_id',
+          foreignField: '_id',
+          pipeline: [{$project: {question: 1, isTrainingQuestion: 1}}],
+          as: 'q',
+        },
+      },
+      {$unwind: '$q'},
+    ];
+
+    if (!isAdmin && isTrainingUser === true) {
+      pipeline.push({$match: {'q.isTrainingQuestion': true}});
+    } else if (!isAdmin && isTrainingUser === false) {
+      pipeline.push({$match: {'q.isTrainingQuestion': {$ne: true}}});
+    }
+
+    pipeline.push({
+      $project: {
+        _id: 0,
+        question: '$q.question',
+        reasonForModification: 1,
+        reasonForRejection: 1,
+        createdAt: 1,
+      },
+    });
+
+    return this.QuestionSubmissionCollection.aggregate<any>(pipeline, {
+      allowDiskUse: true,
+      batchSize: 500,
+    });
+  }
+
   async getFinalAnswersByQuestionIds(
     questionIds: string[],
     session?: ClientSession,
+    projection?: Record<string, 0 | 1>,
   ): Promise<IAnswer[]> {
     try {
       await this.init();
       const objectIds = questionIds.map(id => new ObjectId(id));
-      
+
       const answers = await this.AnswerCollection.find(
         {
           questionId: {$in: objectIds},
           isFinalAnswer: true,
         },
-        {session},
+        {session, ...(projection ? {projection} : {})},
       ).toArray();
 
       return answers.map(a => ({

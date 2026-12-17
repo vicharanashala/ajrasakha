@@ -328,10 +328,11 @@ export class PerformanceService extends BaseService implements IPerformanceServi
     });
   }
 
+  // Read-only counts. Run without a transaction: the repository issues them in parallel,
+  // and parallel operations on one transaction's session fail with "transaction number
+  // ... does not match any in-progress transactions".
   getShiftBasedMetrics(startDate:string, shift: string, source: string, from:string, to:string, isTrainingUser?: boolean, isAdmin?: boolean): Promise<any> {
-    return this._withTransaction(async (session: ClientSession) => {
-      return await this.questionRepo.getShiftBasedMetrics(startDate, shift, source, from, to, isTrainingUser, isAdmin, session);
-    });
+    return this.questionRepo.getShiftBasedMetrics(startDate, shift, source, from, to, isTrainingUser, isAdmin);
   }
 
   getShiftBasedTrends(startDate:string, shift: string, source: string, from:string, to:string, isTrainingUser?: boolean, isAdmin?: boolean): Promise<any> {

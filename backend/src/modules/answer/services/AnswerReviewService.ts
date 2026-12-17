@@ -723,8 +723,10 @@ export class AnswerReviewService extends BaseService implements IAnswerReviewSer
             question.source === 'AGRI_EXPERT' ||
             question.source === 'OUTREACH';
 
+          // If the queue already has a pre-allocated next expert (e.g. from manual
+          // multi-expert allocation), advance to them regardless of source/single-allocation
+          // mode — the single-allocation cron only handles histLen >= queueLen.
           if (
-            !isSingleAllocation &&
             isNotLast &&
             currentSubmissionHistory.length < 10
           ) {

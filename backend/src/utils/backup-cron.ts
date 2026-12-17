@@ -1,6 +1,9 @@
 import {spawn} from 'child_process';
 import archiver from 'archiver';
-import {MongoClient} from 'mongodb';
+import {
+  connectMongoClient,
+  createMongoClient,
+} from '#root/shared/database/providers/mongo/mongoClient.js';
 import {Bucket, Storage} from '@google-cloud/storage';
 // GCS client uses Application Default Credentials (ADC).
 // - On Cloud Run Jobs: resolves to the Job's service account automatically.
@@ -22,10 +25,10 @@ const getTimestamp = () => {
 };
 
 const getAllDatabases = async (mongoUri: string) => {
-  const client = new MongoClient(mongoUri);
+  const client = createMongoClient(mongoUri, 'backup');
 
   try {
-    await client.connect();
+    await connectMongoClient(client, 'backup');
 
     const admin = client.db().admin();
     const result = await admin.listDatabases();
@@ -43,10 +46,10 @@ const getAllDatabases = async (mongoUri: string) => {
 };
 
 const getCollectionsFromDB = async (mongoUri: string, dbName: string) => {
-  const client = new MongoClient(mongoUri);
+  const client = createMongoClient(mongoUri, 'backup');
 
   try {
-    await client.connect();
+    await connectMongoClient(client, 'backup');
     const collections = await client.db(dbName).listCollections().toArray();
     return collections.map(c => c.name);
   } finally {

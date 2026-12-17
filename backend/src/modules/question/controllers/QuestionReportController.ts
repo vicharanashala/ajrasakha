@@ -25,6 +25,23 @@ import { AUDIT_TRAILS_TYPES } from '#root/modules/auditTrails/types.js';
 import { IAuditTrailsService } from '#root/modules/auditTrails/interfaces/IAuditTrailsService.js';
 import { roleAuditActor } from './helpers/questionAuditHelper.js';
 
+const XLSX_MIME =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/** Headers for an .xlsx streamed straight into the response. */
+const setXlsxDownloadHeaders = (response: any, filename: string) => {
+  response.setHeader('Content-Type', XLSX_MIME);
+  response.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+};
+
+/** "No data" reply for a streamed report: nothing has been written yet, so undo the
+ *  xlsx headers (res.json keeps an existing Content-Type) and answer with JSON. */
+const sendNoDataJson = (response: any, message: string) => {
+  response.removeHeader('Content-Disposition');
+  response.setHeader('Content-Type', 'application/json; charset=utf-8');
+  response.status(200).json({ success: false, message });
+};
+
 @OpenAPI({
   tags: ['questions'],
   description: 'Operations for downloading questions Excel reports',
@@ -60,7 +77,12 @@ export class QuestionReportController {
 
     const startDate = query.startDate ? new Date(query.startDate) : undefined;
     const endDate = query.endDate ? new Date(query.endDate) : undefined;
-    let data;
+
+    // The workbook is streamed straight into the response (Mongo cursor → xlsx
+    // zip → HTTP), so headers go out before the first row is read.
+    setXlsxDownloadHeaders(response, 'question-report.xlsx');
+
+    let hasData = false;
     let auditPayload: ModeratorAuditTrail = {
       category: AuditCategory.DOWNLOAD_REPORTS,
       action: AuditAction.DOWNLOAD,
@@ -76,12 +98,13 @@ export class QuestionReportController {
     };
     try {
       const isAdmin = user.role === 'admin';
-      data = await this.questionService.generateQuestionReport(
+      hasData = await this.questionService.streamQuestionReport(
         consecutiveApprovals,
         startDate,
         endDate,
         user.isTrainingUser ?? false,
         isAdmin ?? false,
+        response,
       );
     } catch (err: any) {
       auditPayload = {
@@ -97,6 +120,12 @@ export class QuestionReportController {
         },
       };
       this.auditTrailsService.createAuditTrail(auditPayload);
+      // Part of the file is already on the wire: abort it so the client sees a failed
+      // download instead of a truncated .xlsx.
+      if (response.headersSent) {
+        response.destroy(err);
+        return response;
+      }
       if (err instanceof InternalServerError) {
         throw new InternalServerError(err.message);
       }
@@ -106,15 +135,10 @@ export class QuestionReportController {
     }
     this.auditTrailsService.createAuditTrail(auditPayload);
 
-    if (!data) {
-      response.status(200).json({
-        success: false,
-        message: 'No data found for the selected filters',
-      });
-      return;
+    if (!hasData) {
+      sendNoDataJson(response, 'No data found for the selected filters');
     }
-
-    return Buffer.from(data as ArrayBuffer);
+    return response;
   }
 
   @Get('/download-tat-report')
@@ -320,9 +344,12 @@ export class QuestionReportController {
         status: OutComeStatus.SUCCESS,
       },
     };
-    let data;
+    // Streamed: Mongo cursor → xlsx zip → HTTP response; no row cap.
+    setXlsxDownloadHeaders(response, 'filtered-questions-report.xlsx');
+
+    let hasData = false;
     try {
-      data = await this.questionService.generateStateCropQuestionReport({
+      hasData = await this.questionService.streamStateCropQuestionReport({
         state: query.state,
         crop: query.crop,
         normalised_crop: query.normalised_crop,
@@ -336,7 +363,7 @@ export class QuestionReportController {
         endDate: query.endDate,
         allUsers: query.allUsers,
         totalCount: query.totalCount,
-      });
+      }, response);
     } catch (err: any) {
       auditPayload = {
         ...auditPayload,
@@ -352,6 +379,10 @@ export class QuestionReportController {
         },
       };
       this.auditTrailsService.createAuditTrail(auditPayload);
+      if (response.headersSent) {
+        response.destroy(err);
+        return response;
+      }
       if (err instanceof InternalServerError) {
         throw new InternalServerError(err.message);
       }
@@ -361,15 +392,10 @@ export class QuestionReportController {
     }
 
     this.auditTrailsService.createAuditTrail(auditPayload);
-    if (!data) {
-      response.status(200).json({
-        success: false,
-        message: 'No questions found for the selected filters',
-      });
-      return;
+    if (!hasData) {
+      sendNoDataJson(response, 'No questions found for the selected filters');
     }
-
-    return Buffer.from(data);
+    return response;
   }
 
   @Get('/download-duplicate-questions-report')

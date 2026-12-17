@@ -14,6 +14,9 @@ import express from 'express';
 import bodyParser from 'body-parser';
 import { useExpressServer, RoutingControllersOptions } from 'routing-controllers';
 import { appConfig } from './config/app.js';
+import { assertLocalAuthConfigured } from './utils/localAuthToken.js';
+import { stripSensitiveResponseFields } from './utils/sensitiveResponseFields.js';
+import { requestValidationOptions } from './config/validation.js';
 import { loggingHandler } from './shared/middleware/loggingHandler.js';
 import { HttpErrorHandler } from './shared/index.js';
 import { loadAppModules } from './bootstrap/loadModules.js';
@@ -32,6 +35,7 @@ import { createProxyMiddleware } from 'http-proxy-middleware';
 import { faqPopConfig } from './config/faqPop.js';
 import { aiConfig } from './config/ai.js';
 import { installTailnetProxy, tailnetAgentFor } from './bootstrap/tailnetProxy.js';
+import { checkDatabaseHealth } from './bootstrap/dbHealth.js';
 
 
 // Must run before any service issues a request: the AI / agent / GDB / WhatsApp servers
@@ -39,6 +43,8 @@ import { installTailnetProxy, tailnetAgentFor } from './bootstrap/tailnetProxy.j
 if (aiConfig.useTailnetProxy) installTailnetProxy();
 
 const app = express();
+// Password hashes are stored on user documents; never let one be serialised into a response.
+app.set('json replacer', stripSensitiveResponseFields);
 // Express generates a weak ETag for every JSON response by default and will reply 304 Not
 // Modified whenever a client's If-None-Match happens to match it — fine for static/cacheable
 // content, wrong here: every route in this API serves live, frequently-changing data (notably
@@ -54,6 +60,20 @@ app.get(`${appConfig.routePrefix}/health`, (_req, res) => {
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
     environment: NODE_ENV,
+  });
+});
+
+// Liveness check for Cloud Run: returns 503 when this instance cannot reach MongoDB
+// (for example through a broken Tailscale route), so the instance gets restarted
+// instead of failing every database request after a timeout.
+app.get(`${appConfig.routePrefix}/health/db`, async (_req, res) => {
+  const result = await checkDatabaseHealth();
+  if (!result.healthy) {
+    console.error(`[health] MongoDB ping failed after ${result.latencyMs}ms: ${result.error}`);
+  }
+  res.status(result.healthy ? 200 : 503).json({
+    status: result.healthy ? 'healthy' : 'unhealthy',
+    latencyMs: result.latencyMs,
   });
 });
 
@@ -105,7 +125,7 @@ const moduleOptions: RoutingControllersOptions = {
   currentUserChecker,
   defaultErrorHandler: true,
   development: appConfig.isDevelopment,
-  validation: true,
+  validation: requestValidationOptions,
   cors: corsOptions,
 };
 
@@ -206,6 +226,7 @@ app.use(
   }),
 );
 
+assertLocalAuthConfigured();
 const server = http.createServer(app);
 
 server.listen(appConfig.port, () => {

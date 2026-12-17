@@ -596,7 +596,9 @@ export class QuestionService extends BaseService implements IQuestionService {
           });
 
           const feedbackQuestions =
-            await this.questionRepo.findByIds(feedbackQuestionIds);
+            await this.questionRepo.findQuestionListRowsByIds(
+              feedbackQuestionIds,
+            );
           const feedbackQuestionsWithFlag = feedbackQuestions.map(q => ({
             ...q,
             isFeedbackQuestion: true,
@@ -1882,9 +1884,12 @@ export class QuestionService extends BaseService implements IQuestionService {
     };
   }
 
+  // Loads the question details view; answer text, sources and reviews are included
+  // only when includeAnswerDetails is true.
   async getQuestionFullData(
     questionId: string,
     userId: string,
+    includeAnswerDetails = true,
   ): Promise<{
     question: IQuestion | null;
     approved_moderator: { name: string; email: string };
@@ -1902,6 +1907,7 @@ export class QuestionService extends BaseService implements IQuestionService {
         questionId,
         userId,
         isExpert,
+        includeAnswerDetails,
       );
       if (!question) {
         return null;
@@ -2167,19 +2173,21 @@ export class QuestionService extends BaseService implements IQuestionService {
     );
   }
 
-  async generateQuestionReport(
-    consecutiveApprovals?: number,
-    startDate?: Date,
-    endDate?: Date,
-    isTrainingUser?: boolean,
-    isAdmin?: boolean,
-  ) {
-    return this.questionReportService.generateQuestionReport(
+  async streamQuestionReport(
+    consecutiveApprovals: number | undefined,
+    startDate: Date | undefined,
+    endDate: Date | undefined,
+    isTrainingUser: boolean | undefined,
+    isAdmin: boolean | undefined,
+    outputStream: any,
+  ): Promise<boolean> {
+    return this.questionReportService.streamQuestionReport(
       consecutiveApprovals,
       startDate,
       endDate,
       isTrainingUser,
       isAdmin,
+      outputStream,
     );
   }
 
@@ -2219,12 +2227,16 @@ export class QuestionService extends BaseService implements IQuestionService {
     );
   }
 
-  async generateStateCropQuestionReport(
+  async streamStateCropQuestionReport(
     filters: Parameters<
-      IQuestionReportService['generateStateCropQuestionReport']
+      IQuestionReportService['streamStateCropQuestionReport']
     >[0],
-  ): Promise<ArrayBuffer | null> {
-    return this.questionReportService.generateStateCropQuestionReport(filters);
+    outputStream: any,
+  ): Promise<boolean> {
+    return this.questionReportService.streamStateCropQuestionReport(
+      filters,
+      outputStream,
+    );
   }
 
   async generateDuplicateQuestionReport(

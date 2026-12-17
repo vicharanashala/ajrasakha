@@ -1,4 +1,4 @@
-import { apiFetch } from "../../api/api-fetch";
+import { apiFetch, getAuthToken } from "../../api/api-fetch";
 import { env } from "@/config/env";
 
 const API_BASE_URL = env.apiBaseUrl();
@@ -274,6 +274,102 @@ export class PlivoService {
       console.error(`PlivoService.getACCAnalytics: Error fetching analytics:`, error);
       throw error;
     }
+  }
+
+  private buildAccQueryParams(params?: {
+    startDate?: string;
+    endDate?: string;
+    search?: string;
+    domain?: string;
+    state?: string;
+    district?: string;
+    block?: string;
+    crop?: string;
+    season?: string;
+    limit?: number;
+    page?: number;
+  }): URLSearchParams {
+    const queryParams = new URLSearchParams();
+    if (params?.startDate) queryParams.append('startDate', params.startDate);
+    if (params?.endDate) queryParams.append('endDate', params.endDate);
+    if (params?.search) queryParams.append('search', params.search);
+    if (params?.domain) queryParams.append('domain', params.domain);
+    if (params?.state) queryParams.append('state', params.state);
+    if (params?.district) queryParams.append('district', params.district);
+    if (params?.block) queryParams.append('block', params.block);
+    if (params?.crop) queryParams.append('crop', params.crop);
+    if (params?.season) queryParams.append('season', params.season);
+    if (params?.limit) queryParams.append('limit', params.limit.toString());
+    if (params?.page) queryParams.append('page', params.page.toString());
+    return queryParams;
+  }
+
+  private resolveAccUrl(path: string, queryParams: URLSearchParams): string {
+    const qs = queryParams.toString();
+    const rawUrl = `${this._baseUrl}/${path}${qs ? `?${qs}` : ''}`;
+    return rawUrl.includes('localhost:4000')
+      ? rawUrl.replace('localhost:4000', 'localhost:4001')
+      : rawUrl;
+  }
+
+  async getQueries(params?: {
+    startDate?: string;
+    endDate?: string;
+    search?: string;
+    domain?: string;
+    state?: string;
+    district?: string;
+    block?: string;
+    crop?: string;
+    season?: string;
+    limit?: number;
+    page?: number;
+  }): Promise<{ queries: any[]; total: number }> {
+    const queryParams = this.buildAccQueryParams(params);
+    const url = this.resolveAccUrl('acc-queries', queryParams);
+    try {
+      const response = await apiFetch<{ queries: any[]; total: number }>(url);
+      return response || { queries: [], total: 0 };
+    } catch (error) {
+      console.error(`PlivoService.getQueries: Error fetching queries:`, error);
+      throw error;
+    }
+  }
+
+  async downloadQueries(params?: {
+    startDate?: string;
+    endDate?: string;
+    search?: string;
+    domain?: string;
+    state?: string;
+    district?: string;
+    block?: string;
+    crop?: string;
+    season?: string;
+  }): Promise<void> {
+    const queryParams = this.buildAccQueryParams(params);
+    const url = this.resolveAccUrl('download-acc-queries', queryParams);
+    const token = await getAuthToken();
+
+    const response = await fetch(url, {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error(`Failed to download queries CSV: ${response.statusText}`);
+    }
+
+    const blob = await response.blob();
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = `acc_queries_${Date.now()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
   }
 }
 
