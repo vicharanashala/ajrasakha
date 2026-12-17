@@ -67,10 +67,6 @@ describe('Question Controllers Modular Refactoring', () => {
     );
     expect(controller).toBeDefined();
     expect(typeof controller.addQuestion).toBe('function');
-    expect(typeof controller.createAccAgentThread).toBe('function');
-    expect(typeof controller.extractAccAgentData).toBe('function');
-    expect(typeof controller.updateAccAgentState).toBe('function');
-    expect(typeof controller.resumeAccAgentAndGetAnswer).toBe('function');
     expect(typeof controller.getQuestionFromRawContext).toBe('function');
     expect(typeof controller.getQuestionFromCallContext).toBe('function');
     expect(typeof controller.getCallSummary).toBe('function');

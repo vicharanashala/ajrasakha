@@ -48,22 +48,6 @@ export const appConfig = {
   WEB_WEBHOOK_API_URL: env("WEB_WEBHOOK_API_URL") || "http://localhost:3080/api/webhooks/notifications",
   WEB_WEBHOOK_API_KEY: env("WEB_WEBHOOK_API_KEY") || "",
   langGraphUrl: `http://${env('LANGRAPH_SERVER_IP')}:${env('LANGRAPH_SERVER_PORT')}`,
-  plivo: {
-    streamUrl: env('PLIVO_STREAM_URL') || 'wss://dummy-stream-url.example.com',
-    authId: env('PLIVO_AUTH_ID') || 'dummy-plivo-auth-id',
-    authToken: env('PLIVO_AUTH_TOKEN') || 'dummy-plivo-auth-token',
-    plivo_number: env('PLIVO_NUMBER') || '+15551234567',
-    getAgentCredentials: (agentNumber: string) => {
-      // Convert agent_1 to AGENT_1 to match frontend naming convention
-      const formattedAgentNumber = agentNumber.toUpperCase().replace('AGENT_', 'AGENT_');
-      const username = env(`PLIVO_${formattedAgentNumber}_USERNAME`);
-      const password = env(`PLIVO_${formattedAgentNumber}_PASSWORD`);
-      // console.log(`🔍 [APPCONFIG] Getting credentials for ${agentNumber} -> PLIVO_${formattedAgentNumber}_USERNAME`);
-      // console.log(`🔍 [APPCONFIG] Username found:`, username ? 'YES' : 'NO - MISSING ENV VAR');
-      // console.log(`🔍 [APPCONFIG] Password found:`, password ? 'YES' : 'NO - MISSING ENV VAR');
-      return { username, password };
-    },
-  },
   fast2sms: {
     apiKey: env('FAST2SMS_API_KEY'),
   },

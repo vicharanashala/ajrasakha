@@ -218,38 +218,6 @@ export function PlaygroundHeader({
                 </TabsTrigger>
               )}
 
-              {user?.role === "call_agent" && (
-                <>
-                  <TabsTrigger
-                    value="call_dashboard"
-                    className={tabTriggerClassName}
-                  >
-                    <span>Dashboard</span>
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="call_interface"
-                    className={tabTriggerClassName}
-                  >
-                    <span>Call Interface</span>
-                  </TabsTrigger>
-                  <TabsTrigger
-                    value="call_history"
-                    className={tabTriggerClassName}
-                  >
-                    <span>Call History</span>
-                  </TabsTrigger>
-                </>
-              )}
-
-              {user?.role === "admin" && (
-                <TabsTrigger
-                  value="manage_agents"
-                  className={tabTriggerClassName}
-                >
-                  <span>Manage Agents</span>
-                </TabsTrigger>
-              )}
-
               {user &&
                 (user.role === "admin" ||
                 user.role === "moderator") && (

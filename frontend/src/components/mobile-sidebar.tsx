@@ -78,13 +78,11 @@ export const MobileSidebar = ({
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState(
-    user?.role === "call_agent"
-      ? "call_interface"
-      : user?.role === "gate_keeper" || user?.role === "auditor"
-        ? "roleDashboard"
-        : user?.role !== "expert"
-          ? "performance"
-          : "questions",
+    user?.role === "gate_keeper" || user?.role === "auditor"
+      ? "roleDashboard"
+      : user?.role !== "expert"
+        ? "performance"
+        : "questions",
   );
   const isCoordinator = isCoordinatorRole(user?.role);
   const handleClick = (value: string) => {
@@ -167,7 +165,6 @@ export const MobileSidebar = ({
 
     ...(user && (user.role === "admin" || user.role === "gate_keeper")
       ? [
-          { id: "manage_agents", label: "Manage Agents", icon: Users },
           { id: "testers_dashboard", label: "Testers Dashboard", icon: ClipboardList },
           { id: "gdb_cleaning", label: "GDB Cleaning", icon: ListChecks },
         ]

@@ -36,18 +36,6 @@ export default defineConfig({
       allow: [resolve(__dirname, ".."), resolve(__dirname)],
     },
     proxy: {
-      "/api/plivo/acc-analytics": {
-        target: "http://localhost:4001",
-        changeOrigin: true,
-      },
-      "/api/plivo/acc-queries": {
-        target: "http://localhost:4001",
-        changeOrigin: true,
-      },
-      "/api/plivo/download-acc-queries": {
-        target: "http://localhost:4001",
-        changeOrigin: true,
-      },
       "/api": {
         target: "http://localhost:4000",
         changeOrigin: true,

@@ -21,16 +21,10 @@ import { NotificationModal } from "./NotificationModal";
 import { AnnamDashboard_dev as AnnamDashboard } from "../features/chatbotDashboard/AnnamDashboard_dev";
 import { cn } from "@/lib/utils";
 import { canManageUsers } from "@/lib/roles";
-import { CallInterface } from "./CallInterface";
-import { CallHistory } from "./CallHistory";
-import { ManageCallAgents } from "./ManageCallAgents";
-import { env } from "@/config/env";
 import { DataProcessingDashboard } from "../features/faq-pop/DataProcessingDashboard";
 import { TestersDashboard } from "@testers-dashboard/TestersDashboard";
 import { GdbCleaningPage } from "@/features/gdb-cleaning/GdbCleaningPage";
 import { TesterLogPage } from "@testers-dashboard/testerLog/TesterLogPage";
-import { CallAgentDashboard } from "./CallAgentDashboard";
-import { UserService } from "@/hooks/services/userService";
 import { canLogTestCases } from "@/lib/roles";
 
 export const PlaygroundPage = () => {
@@ -112,13 +106,11 @@ export const PlaygroundPage = () => {
     const defaultTab =
       user.role === "expert"
         ? "questions"
-        : user.role === "call_agent"
-          ? "call_interface"
-          : user.role === "gate_keeper" || user.role === "auditor"
-            ? "roleDashboard"
-            : user.role === "tester"
-              ? "tester_log"
-              : "performance";
+        : user.role === "gate_keeper" || user.role === "auditor"
+          ? "roleDashboard"
+          : user.role === "tester"
+            ? "tester_log"
+            : "performance";
 
     // A tab saved before the role changed (or before roleDashboard existed) can point at
     // content this role no longer renders, leaving a blank page. Drop it in that case.
@@ -138,28 +130,6 @@ export const PlaygroundPage = () => {
       localStorage.setItem(storageKey, defaultTab);
     }
   }, [user?.role, user?.email, explicitSelectionTab]);
-
-  // Heartbeat for Call Agents
-  useEffect(() => {
-    if (!user || user.role !== "call_agent" || !user.isCallAgentActive) return;
-
-    const userService = new UserService();
-    const sendHeartbeat = async () => {
-      try {
-        await userService.sendHeartbeat();
-      } catch (err) {
-        console.error("Failed to send heartbeat:", err);
-      }
-    };
-
-    // Send immediately on mount or status change
-    sendHeartbeat();
-
-    // Send every 30 seconds
-    const interval = setInterval(sendHeartbeat, 30000);
-
-    return () => clearInterval(interval);
-  }, [user?.role, user?.isCallAgentActive]);
 
   // The selection this effect last navigated for. Navigation must happen only when the
   // selection itself changes — NOT when the `user` object merely gets a new identity
@@ -478,39 +448,6 @@ export const PlaygroundPage = () => {
                     <div className=" mx-auto py-8 pt-0">
                       <VoiceRecorderCard />
                     </div>
-                  </div>
-                </TabsContent>
-              )}
-
-              {user?.role === "call_agent" && (
-                <TabsContent
-                  value="call_interface"
-                  className={cn(
-                    "mt-0 border-0 md:px-8 outline-none",
-                    "data-[state=active]:animate-in",
-                    "data-[state=active]:fade-in-0",
-                    "data-[state=active]:zoom-in-[0.98]",
-                    "data-[state=active]:slide-in-from-bottom-3",
-                    "duration-500 ease-out",
-                  )}
-                >
-                  <CallInterface />
-                </TabsContent>
-              )}
-              {user?.role === "call_agent" && (
-                <TabsContent
-                  value="call_history"
-                  className={cn(
-                    "mt-0 border-0 md:px-8 outline-none",
-                    "data-[state=active]:animate-in",
-                    "data-[state=active]:fade-in-0",
-                    "data-[state=active]:zoom-in-[0.98]",
-                    "data-[state=active]:slide-in-from-bottom-3",
-                    "duration-500 ease-out",
-                  )}
-                >
-                  <div className="w-full max-w-full px-4 md:px-6 py-2">
-                    <CallHistory onRedial={() => { }} />
                   </div>
                 </TabsContent>
               )}

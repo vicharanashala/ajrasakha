@@ -207,42 +207,6 @@ export class UserService {
     return apiFetch<any>(`${this._baseUrl}/user-history?${params.toString()}`);
   }
 
-  async getCallAgents(): Promise<IUser[] | null> {
-    return apiFetch<IUser[]>(`${this._baseUrl}/call-agents`);
-  }
-
-  async setCallAgentStatus(userId: string, isCallAgent: boolean, isCallAgentActive: boolean): Promise<IUser | null> {
-    return apiFetch<IUser>(`${this._baseUrl}/set-call-agents`, {
-      method: "POST",
-      body: JSON.stringify({ userId, isCallAgent, isCallAgentActive }),
-    });
-  }
-
-  async toggleCallAgentActive(userId: string): Promise<IUser | null> {
-    return apiFetch<IUser>(`${this._baseUrl}/call-agents/${userId}/toggle-active`, {
-      method: "PATCH",
-    });
-  }
-
-  async toggleAgentStatus(online: boolean): Promise<IUser | null> {
-    return apiFetch<IUser>(`${this._baseUrl}/call-agents/toggle-status`, {
-      method: "POST",
-      body: JSON.stringify({ online }),
-    });
-  }
-
-  async sendHeartbeat(): Promise<{ success: boolean } | null> {
-    return apiFetch<{ success: boolean }>(`${this._baseUrl}/call-agents/heartbeat`, {
-      method: "POST",
-    });
-  }
-
-  async markAgentAsAvailable(): Promise<IUser | null> {
-    return apiFetch<IUser>(`${this._baseUrl}/call-agents/available`, {
-      method: "POST",
-    });
-  }
-
   /**
    * Get unverified users with search capability
    * @param page - Page number (default: 1)

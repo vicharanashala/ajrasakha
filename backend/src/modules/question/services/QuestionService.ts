@@ -636,45 +636,6 @@ export class QuestionService extends BaseService implements IQuestionService {
     return this.questionAiService.getCallSummary(query);
   }
 
-  async createAccAgentThread() {
-    return this.questionAiService.createAccAgentThread();
-  }
-
-  async extractAccAgentData(threadId: string, transcript: string) {
-    return this.questionAiService.extractAccAgentData(threadId, transcript);
-  }
-
-  async updateAccAgentState(
-    threadId: string,
-    correctedData: Parameters<
-      IQuestionAiService['updateAccAgentState']
-    >[1],
-  ) {
-    return this.questionAiService.updateAccAgentState(threadId, correctedData);
-  }
-
-  async resumeAccAgentAndGetAnswer(
-    threadId: string,
-    callUuid?: string,
-    metadata?: Parameters<
-      IQuestionAiService['resumeAccAgentAndGetAnswer']
-    >[2],
-  ) {
-    return this.questionAiService.resumeAccAgentAndGetAnswer(
-      threadId,
-      callUuid,
-      metadata,
-    );
-  }
-
-  async getAccAgentState(
-    threadId: string,
-    callUuid?: string,
-    metadata?: Parameters<IQuestionAiService['getAccAgentState']>[2],
-  ) {
-    return this.questionAiService.getAccAgentState(threadId, callUuid, metadata);
-  }
-
   // ── Duplicate detection delegates to DuplicateService ──
   async checkDuplicateQuestion(
     baseQuestion: IQuestion,

@@ -10,9 +10,4 @@ export type IQuestionAiService = Pick<
   | 'getQuestionFromRawContext'
   | 'getQuestionFromCallContext'
   | 'getCallSummary'
-  | 'createAccAgentThread'
-  | 'extractAccAgentData'
-  | 'updateAccAgentState'
-  | 'resumeAccAgentAndGetAnswer'
-  | 'getAccAgentState'
 >;

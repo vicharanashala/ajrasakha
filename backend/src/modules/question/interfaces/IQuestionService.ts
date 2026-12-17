@@ -15,7 +15,6 @@ import {
 } from '../classes/validators/QuestionVaidators.js';
 import { QuestionLevelResponse } from '#root/modules/question/classes/transformers/QuestionLevel.js';
 import { ClientSession, ObjectId } from 'mongodb';
-import type { QAMetadata } from '#root/shared/database/interfaces/ICallDetailsRepository.js';
 import type {
   PaeValidationAnswer,
   PaeValidationQuestion,
@@ -444,52 +443,6 @@ export interface IQuestionService {
     query: string,
   ): Promise<any>;
 
-  /** HIL Flow: Create thread for ACC Agent */
-  createAccAgentThread(): Promise<{ thread_id: string }>;
-
-  /** HIL Flow: Extract data from transcript */
-  extractAccAgentData(
-    threadId: string,
-    transcript: string
-  ): Promise<{
-    extracted_query: string;
-    extracted_crop: string;
-    extracted_state: string;
-    extracted_district: string;
-    extracted_domain?: string | string[];
-    extracted_name?: string;
-    extracted_phone?: string;
-    extracted_age?: number;
-    extracted_gender?: string;
-    extracted_village?: string;
-    extracted_block?: string;
-    extracted_primary_crop?: string;
-  }>;
-
-  /** HIL Flow: Update state with human corrections */
-  updateAccAgentState(
-    threadId: string,
-    correctedData: {
-      query: string;
-      crop: string;
-      state: string;
-      district: string;
-      domain: string | string[];
-      season: string;
-      farmerName?: string;
-      farmerPhone?: string;
-      farmerAge?: number;
-      farmerGender?: string;
-      farmerVillage?: string;
-      farmerBlock?: string;
-      farmerPrimaryCrop?: string;
-    }
-  ): Promise<void>;
-
-  /** HIL Flow: Resume and get final answer */
-  resumeAccAgentAndGetAnswer(threadId: string, callUuid?: string, metadata?: QAMetadata): Promise<{ final_answer: string }>;
-  /** HIL Flow: Get ACC Agent thread state */
-  getAccAgentState(threadId: string, callUuid?: string, metadata?: QAMetadata): Promise<any>;
   /** Manually trigger duplicate check for a question without a reference */
   manualCheckDuplicate(
     questionId: string,

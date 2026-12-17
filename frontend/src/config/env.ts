@@ -81,20 +81,6 @@ export const env = {
 
   vapidPublicKey: () => getEnv("VITE_VAPID_PUBLIC_KEY", true, "dummy-vapid-public-key"),
 
-  plivo: {
-    endpointUsername: () => getEnv("VITE_PLIVO_ENDPOINT_USERNAME", false, "dummy_endpoint_username"),
-    endpointPassword: () => getEnv("VITE_PLIVO_ENDPOINT_PASSWORD", false, "dummy_endpoint_password"),
-    streamUrl: () => getEnv("VITE_PLIVO_STREAM_URL", false, "wss://dummy-stream-url.plivo.com"),
-    agent1Username: () => resolveEnv("VITE_PLIVO_AGENT_1_USERNAME", import.meta.env.VITE_PLIVO_AGENT_1_USERNAME) || "",
-    agent1Password: () => resolveEnv("VITE_PLIVO_AGENT_1_PASSWORD", import.meta.env.VITE_PLIVO_AGENT_1_PASSWORD) || "",
-    agent2Username: () => resolveEnv("VITE_PLIVO_AGENT_2_USERNAME", import.meta.env.VITE_PLIVO_AGENT_2_USERNAME) || "",
-    agent2Password: () => resolveEnv("VITE_PLIVO_AGENT_2_PASSWORD", import.meta.env.VITE_PLIVO_AGENT_2_PASSWORD) || "",
-    agent3Username: () => resolveEnv("VITE_PLIVO_AGENT_3_USERNAME", import.meta.env.VITE_PLIVO_AGENT_3_USERNAME) || "",
-    agent3Password: () => resolveEnv("VITE_PLIVO_AGENT_3_PASSWORD", import.meta.env.VITE_PLIVO_AGENT_3_PASSWORD) || "",
-    agent4Username: () => resolveEnv("VITE_PLIVO_AGENT_4_USERNAME", import.meta.env.VITE_PLIVO_AGENT_4_USERNAME) || "",
-    agent4Password: () => resolveEnv("VITE_PLIVO_AGENT_4_PASSWORD", import.meta.env.VITE_PLIVO_AGENT_4_PASSWORD) || "",
-  },
-
   internalApiKey: () => getEnv("VITE_INTERNAL_API_KEY", true, "dummy-internal-api-key"),
 
   // FAQ and POP are served by the backend's proxy (/api/faq, /api/pop), so they hang off

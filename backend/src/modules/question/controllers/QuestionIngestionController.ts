@@ -16,7 +16,6 @@ import { OpenAPI, ResponseSchema } from 'routing-controllers-openapi';
 import { inject, injectable } from 'inversify';
 import { GLOBAL_TYPES } from '#root/types.js';
 import { IUser } from '#root/shared/interfaces/models.js';
-import type { QAMetadata } from '#root/shared/database/interfaces/ICallDetailsRepository.js';
 import { BadRequestErrorResponse } from '#shared/middleware/errorHandler.js';
 import { verifyNotTester } from '#root/shared/functions/verifyNotTester.js';
 import {
@@ -42,7 +41,7 @@ import { flattenPayload } from './helpers/questionAuditHelper.js';
 
 @OpenAPI({
   tags: ['questions'],
-  description: 'Operations for question creation, ingestion, and ACC agent HITL flow',
+  description: 'Operations for question creation and ingestion',
 })
 @injectable()
 @JsonController('/questions')
@@ -54,116 +53,6 @@ export class QuestionIngestionController {
     @inject(AUDIT_TRAILS_TYPES.AuditTrailsService)
     private readonly auditTrailsService: IAuditTrailsService,
   ) {}
-
-  // ─── HITL Flow Endpoints ───────────────────────────────────────────────────
-
-  @Post('/acc-agent/thread')
-  @HttpCode(200)
-  @Authorized()
-  @OpenAPI({ summary: 'Create ACC Agent thread for HITL flow' })
-  async createAccAgentThread(): Promise<{ thread_id: string }> {
-    try {
-      const result = await this.questionService.createAccAgentThread();
-      return result;
-    } catch (error) {
-      console.error('[QuestionIngestionController] createAccAgentThread: Error', error);
-      throw error;
-    }
-  }
-
-  @Post('/acc-agent/extract')
-  @HttpCode(200)
-  @Authorized()
-  @OpenAPI({ summary: 'Extract data from transcript using ACC Agent' })
-  async extractAccAgentData(
-    @Body() body: { threadId: string; transcript: string },
-  ): Promise<{
-    extracted_query: string;
-    extracted_crop: string;
-    extracted_state: string;
-    extracted_district: string;
-    extracted_domain?: string | string[];
-    extracted_name?: string;
-    extracted_phone?: string;
-    extracted_age?: number;
-    extracted_gender?: string;
-    extracted_village?: string;
-    extracted_block?: string;
-    extracted_primary_crop?: string;
-  }> {
-    try {
-      const result = await this.questionService.extractAccAgentData(
-        body.threadId,
-        body.transcript,
-      );
-      return result;
-    } catch (error) {
-      console.error('[QuestionIngestionController] extractAccAgentData: Error', error);
-      throw error;
-    }
-  }
-
-  @Post('/acc-agent/update-state')
-  @HttpCode(200)
-  @Authorized()
-  @OpenAPI({ summary: 'Update ACC Agent state with human corrections' })
-  async updateAccAgentState(
-    @Body()
-    body: {
-      threadId: string;
-      correctedData: {
-        query: string;
-        crop: string;
-        state: string;
-        district: string;
-        domain: string | string[];
-        season: string;
-        farmerName?: string;
-        farmerPhone?: string;
-        farmerAge?: number;
-        farmerGender?: string;
-        farmerVillage?: string;
-        farmerBlock?: string;
-        farmerPrimaryCrop?: string;
-      };
-    },
-  ): Promise<{ success: boolean }> {
-    try {
-      await this.questionService.updateAccAgentState(
-        body.threadId,
-        body.correctedData,
-      );
-      return { success: true };
-    } catch (error) {
-      console.error('[QuestionIngestionController] updateAccAgentState: Error', error);
-      throw error;
-    }
-  }
-
-  @Post('/acc-agent/resume')
-  @HttpCode(200)
-  @Authorized()
-  @OpenAPI({ summary: 'Resume ACC Agent and get final answer' })
-  async resumeAccAgentAndGetAnswer(
-    @Body()
-    body: {
-      threadId: string;
-      callUuid?: string;
-      metadata?: QAMetadata;
-    },
-  ): Promise<any> {
-    try {
-      const result = await this.questionService.getAccAgentState(
-        body.threadId,
-        body.callUuid,
-        body.metadata,
-      );
-      return result;
-    } catch (error) {
-      console.error('[QuestionIngestionController] resumeAccAgentAndGetAnswer: Error', error);
-      throw error;
-    }
-  }
 
   // ─── Question Ingestion (Single / Bulk) ────────────────────────────────────
 

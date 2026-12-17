@@ -60,7 +60,6 @@ import { RequestService } from '../request/services/RequestService.js';
 import { UserRepository } from '#root/shared/database/providers/mongo/repositories/UserRepository.js';
 import { DuplicateQuestionRepository } from '#root/shared/database/providers/mongo/repositories/DuplicateQuestionRepository.js';
 import { FeedbackRepository } from '#root/shared/database/providers/mongo/repositories/FeedbackRepository.js';
-import { AccAgentService } from '../acc-agent/services/AccAgentService.js';
 import { CheckOverlapsService } from '../question/services/CheckOverlapsService.js';
 import { OrganizationRepository } from '#root/shared/database/providers/mongo/repositories/OrganizationRepository.js';
 import { OrganizationService } from '../organization/services/OrganizationService.js';
@@ -173,7 +172,6 @@ export const coreContainerModule = new ContainerModule(options => {
   options.bind(CORE_TYPES.OrganizationService).to(OrganizationService).inSingletonScope();
   options.bind(CORE_TYPES.PopService).to(PopService).inSingletonScope();
   options.bind(CORE_TYPES.NewSourceService).to(NewSourceService).inSingletonScope();
-  options.bind(GLOBAL_TYPES.AccAgentService).to(AccAgentService).inSingletonScope();
   options.bind(CORE_TYPES.CheckOverlapsService).to(CheckOverlapsService).inSingletonScope();
   // Repositories
   options
