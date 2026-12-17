@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "moderator" | "expert" | "pae_expert" | "tester" | "district_coordinator" | "block_coordinator" | "village_volunteer" | "call_agent";
+﻿export type UserRole = "admin" | "moderator" | "expert" | "pae_expert" | "tester" | "district_coordinator" | "block_coordinator" | "village_volunteer" | "call_agent" | "supervisor";
 
 export interface IMyPreference {
   state: string;
@@ -28,8 +28,14 @@ export interface IUser {
   currentCallUuid?: string | null;
   currentCallPhoneNumber?: string | null;
   lastAgentActiveAt?: string | Date;
+  lastCallAssignedAt?: string | Date;
+  lastCallEndedAt?: string | Date | null;
+  lastOnlineAt?: string | Date | null;
+  dailyCallTarget?: number;
   networkQuality?: 'healthy' | 'weak';
   networkRtt?: number;
   avatar?: string;
   mobile?: string;
+  activeSessionId?: string | null;
+  activeSessionCreatedAt?: string | Date | null;
 }
