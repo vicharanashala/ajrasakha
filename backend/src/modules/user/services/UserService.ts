@@ -125,11 +125,11 @@ export class UserService extends BaseService {
       return this._withTransaction(async (session: ClientSession) => {
         if (query.role == 'moderator') {
           const moderatorResult =
-            await this.questionSubmissionRepo.getModeratorReviewLevel(query,isTrainingUser,isAdmin);
+            await this.questionSubmissionRepo.getModeratorReviewLevel(query, isTrainingUser, isAdmin);
           return moderatorResult;
         }
         const result =
-          await this.questionSubmissionRepo.getUserReviewLevel(query,isTrainingUser,isAdmin);
+          await this.questionSubmissionRepo.getUserReviewLevel(query, isTrainingUser, isAdmin);
 
         return result;
       });
@@ -205,7 +205,7 @@ export class UserService extends BaseService {
             }
             return { state: '', district: '', name: toTitleCase(item) };
           })
-          .filter((item: {name: string}) => item.name);
+          .filter((item: { name: string }) => item.name);
       }
 
       // Store preference district and domain in Title Case (preserving the "all" sentinel).
@@ -504,12 +504,12 @@ export class UserService extends BaseService {
     const fmtKvk = (v: any): string =>
       Array.isArray(v)
         ? v
-            .map((k: any) =>
-              [k?.state, k?.district].filter(Boolean).join(' / ') +
-              (k?.name ? ` — ${k.name}` : ''),
-            )
-            .filter(s => s.trim())
-            .join('; ')
+          .map((k: any) =>
+            [k?.state, k?.district].filter(Boolean).join(' / ') +
+            (k?.name ? ` — ${k.name}` : ''),
+          )
+          .filter(s => s.trim())
+          .join('; ')
         : '';
 
     // Curated, human-readable columns only.
@@ -613,7 +613,7 @@ export class UserService extends BaseService {
     try {
       return await this._withTransaction(async session => {
         const me = await this.userRepo.findById(userId, session);
-        const users = await this.userRepo.findAll(session,isTrainingUser,canViewAllUsers);
+        const users = await this.userRepo.findAll(session, isTrainingUser, canViewAllUsers);
         // The caller is excluded by default: most manual-select flows are handing work
         // to someone else (re-routing an answer, reallocating a question). Gate keepers /
         // auditors assigning a question to themselves pass includeSelf.
@@ -721,11 +721,11 @@ export class UserService extends BaseService {
           const nonBlockedExpertsCount =
             await this.userRepo.countNonBlockedExperts(session);
 
-         /* if (nonBlockedExpertsCount <= 10) {
-            throw new BadRequestError(
-              'Minimum 10 active experts required. Cannot block more experts.',
-            );
-          }*/
+          /* if (nonBlockedExpertsCount <= 10) {
+             throw new BadRequestError(
+               'Minimum 10 active experts required. Cannot block more experts.',
+             );
+           }*/
         }
       }
       return await this.userRepo.updateIsBlocked(userId, action, session);
@@ -777,11 +777,11 @@ export class UserService extends BaseService {
       if (status === 'in-active') {
         const activeExpertsCount =
           await this.userRepo.countActiveExperts(session);
-      /*  if (activeExpertsCount <= 10) {
-          throw new BadRequestError(
-            'Minimum 10 active experts required. Cannot mark more experts inactive.',
-          );
-        }*/
+        /*  if (activeExpertsCount <= 10) {
+            throw new BadRequestError(
+              'Minimum 10 active experts required. Cannot mark more experts inactive.',
+            );
+          }*/
       }
       return await this.userRepo.updateActivityStatus(userId, status, session);
     });
@@ -804,7 +804,7 @@ export class UserService extends BaseService {
         // so they can access the platform after approval
         const updatedUser = await this.userRepo.edit(
           userId,
-          { 
+          {
             isVerified,
             isBlocked: false,
             status: 'active' as const,
@@ -960,7 +960,7 @@ export class UserService extends BaseService {
               ? question.question.substring(0, 50) + '...'
               : question.question
             : 'Question';
-          
+
           await this.notificationService.saveTheNotifications(
             `You have been removed from the allocation. All your allocations have been cleared by an administrator.`,
             'Allocation Removed',
@@ -1189,7 +1189,7 @@ export class UserService extends BaseService {
       );
     }
   }
-  
+
   async getCallAgents(): Promise<IUser[]> {
     return await this._withTransaction(async (session: ClientSession) => {
       return await this.userRepo.findCallAgents(session);
@@ -1425,10 +1425,10 @@ export class UserService extends BaseService {
       const activeAgents = await this.userRepo.findCallAgents(session);
       // Filter agents that are active, not busy, and have an assigned agent number
       const availableAgents = activeAgents.filter(
-        agent => 
-          agent.isCallAgentActive === true && 
-          agent.isBusy === false && 
-          agent.agent && 
+        agent =>
+          agent.isCallAgentActive === true &&
+          agent.isBusy === false &&
+          agent.agent &&
           agent.agent !== 'not_available'
       );
 
@@ -1478,13 +1478,13 @@ export class UserService extends BaseService {
     }
   }
 
-   async updateTrainingUserStatus(userId: string, action: string): Promise<void> {
+  async updateTrainingUserStatus(userId: string, action: string): Promise<void> {
     return await this._withTransaction(async (session: ClientSession) => {
       await this.userRepo.updateTrainingUserStatus(userId, action, session);
     });
-   }
+  }
 
-   async getWorkingHours(query: { userId: string; startDateTime: string; endDateTime: string }): Promise<{ workingHours: number }> {
+  async getWorkingHours(query: { userId: string; startDateTime: string; endDateTime: string }): Promise<{ workingHours: number }> {
     try {
       const { userId, startDateTime, endDateTime } = query;
       if (!userId) throw new NotFoundError('User ID is required');
@@ -1494,7 +1494,7 @@ export class UserService extends BaseService {
         if (!user) throw new NotFoundError(`User with ID ${userId} not found`);
 
         const history = await this.userRepo.getUserHistory({ userId, startDateTime, endDateTime }, session);
-        
+
         let totalMs = 0;
         const startLimit = new Date(startDateTime).getTime();
         const endLimit = new Date(endDateTime).getTime();
@@ -1527,45 +1527,45 @@ export class UserService extends BaseService {
   }
 
   async getWorkingHoursTrend(
-  query: {
-    userId: string;
-    startDateTime: string;
-    endDateTime: string;
-    granularity: TrendGranularity;
-  },
-): Promise<any> {
-  try {
-    const { userId } = query;
+    query: {
+      userId: string;
+      startDateTime: string;
+      endDateTime: string;
+      granularity: TrendGranularity;
+    },
+  ): Promise<any> {
+    try {
+      const { userId } = query;
 
-    if (!userId) {
-      throw new NotFoundError('User ID is required');
-    }
-
-    return this._withTransaction(async (session: ClientSession) => {
-      const user = await this.userRepo.findById(userId, session);
-
-      if (!user) {
-        throw new NotFoundError(`User with ID ${userId} not found`);
+      if (!userId) {
+        throw new NotFoundError('User ID is required');
       }
 
-      return await this.userRepo.getWorkingHoursTrend(
-        query,
-        session,
-      );
-    });
-  } catch (error) {
-    if (
-      error instanceof NotFoundError ||
-      error instanceof BadRequestError
-    ) {
-      throw error;
-    }
+      return this._withTransaction(async (session: ClientSession) => {
+        const user = await this.userRepo.findById(userId, session);
 
-    throw new InternalServerError(
-      'Failed to fetch working hours trend',
-    );
+        if (!user) {
+          throw new NotFoundError(`User with ID ${userId} not found`);
+        }
+
+        return await this.userRepo.getWorkingHoursTrend(
+          query,
+          session,
+        );
+      });
+    } catch (error) {
+      if (
+        error instanceof NotFoundError ||
+        error instanceof BadRequestError
+      ) {
+        throw error;
+      }
+
+      throw new InternalServerError(
+        'Failed to fetch working hours trend',
+      );
+    }
   }
-}
 
   async getUsersByRole(
     roles: UserRole[],

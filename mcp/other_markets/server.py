@@ -1,10 +1,17 @@
 from fastmcp import FastMCP
 import aiohttp
+import os
+import re
 from playwright.async_api import async_playwright
 from get_data import parse_mandi_html
 
 # Initialize the FastMCP server
 mcp = FastMCP("AnnamServer")
+
+
+def _redact(text) -> str:
+    """Hide the API key: request errors quote the full URL."""
+    return re.sub(r"(api-key=)[^&\s'\")]+", r"\1***", str(text))
 @mcp.tool()
 async def get_crop_variety(crop: str, year: str, season: str) -> list:
     """
@@ -144,7 +151,11 @@ async def get_daily_market_prices(
     import urllib.parse
     import yarl
     
-    query = f"api-key=579b464db66ec23bdd0000019caa65074d924b6d6b8473dc337b0bca&format=json&limit={limit}"
+    api_key = os.getenv("DATA_GOV_IN_API_KEY", "").strip()
+    if not api_key:
+        return {"error": "DATA_GOV_IN_API_KEY is not set"}
+
+    query = f"api-key={api_key}&format=json&limit={limit}"
     
     if state:
         query += f"&filters[State]={urllib.parse.quote(state)}"
@@ -181,7 +192,7 @@ async def get_daily_market_prices(
                     
                 return data
         except Exception as e:
-            return {"error": str(e)}
+            return {"error": _redact(e)}
 
 @mcp.tool()
 async def get_mandi_data_playwright() -> str:
