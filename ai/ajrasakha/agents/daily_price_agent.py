@@ -1177,7 +1177,7 @@ async def _llm_summary(
         trace_name="daily_price_summary",
         system_prompt=DAILY_PRICE_SUMMARY_PROMPT,
         user_content=f"Farmer query: {query}\n\nAnswer data:\n{rendered.head}\n\nSummary:",
-        max_tokens=200,
+        max_tokens=1024,
         temperature=0.0,
         query=query,
         config=config,

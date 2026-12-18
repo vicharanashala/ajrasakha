@@ -8,7 +8,7 @@ from ajrasakha.agents.weather_agent import classify_weather_query
 
 
 @pytest.mark.asyncio
-async def test_classify_weather_query_traces_gemma_response(caplog):
+async def test_classify_weather_query_traces_minimax_response(caplog):
     import logging
 
     mock_response = MagicMock()
@@ -27,7 +27,7 @@ async def test_classify_weather_query_traces_gemma_response(caplog):
     assert data_type == "forecast"
     assert "llm_weather_classifier_request" in caplog.text
     assert "llm_weather_classifier_response" in caplog.text
-    assert "gemma" in caplog.text
+    assert "minimax" in caplog.text
 
 
 @pytest.mark.asyncio

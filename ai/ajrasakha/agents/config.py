@@ -2,13 +2,16 @@ import os
 import re
 from typing import Any, Optional
 
+from dotenv import load_dotenv
+
 _WHATSAPP_THREAD_ID_RE = re.compile(r"^(\d+)-\d{4}-\d{2}-\d{2}$")
 
-# MiniMax (self-hosted, OpenAI-compatible) — used by every agent.
-# All three values must be provided via environment (.env) — no defaults for the secret.
-MINIMAX_BASE_URL = os.getenv("MINIMAX_BASE_URL", "http://100.100.108.41:8001/v1/")
+load_dotenv()
+
+# Shared MiniMax configuration for the LangGraph agents.
+MINIMAX_BASE_URL = os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1")
 MINIMAX_API_KEY = os.getenv("MINIMAX_API_KEY", "")
-MINIMAX_MODEL = os.getenv("MINIMAX_MODEL", "MiniMaxAI/MiniMax-M2.7")
+MINIMAX_MODEL = os.getenv("MINIMAX_MODEL", "MiniMax-M3.1-Flash")
 
 # Task-specific model assignments
 # All models use MiniMax for consistent performance across all tasks.
@@ -18,7 +21,7 @@ SANITIZER_MODEL = MINIMAX_MODEL       # Relevance scoring
 TRANSLATE_MODEL = MINIMAX_MODEL       # Translation
 FOLLOW_UP_MODEL = MINIMAX_MODEL       # Translation/transformation
 CROP_CLASSIFY_MODEL = MINIMAX_MODEL   # Binary classification
-DAILY_PRICE_MODEL = os.getenv("DAILY_PRICE_MODEL", MINIMAX_MODEL)  # Intent & synthesis use MiniMax
+DAILY_PRICE_MODEL = MINIMAX_MODEL  # Intent & synthesis use MiniMax
 
 
 
@@ -28,7 +31,7 @@ MINIMAX_TIMEOUT = float(os.getenv("MINIMAX_TIMEOUT", "60.0"))
 
 
 def get_minimax_chat_model(**overrides):
-    """Return a ChatOpenAI instance wired to the self-hosted MiniMax endpoint.
+    """Return a ChatOpenAI instance wired to the MiniMax endpoint.
 
     Centralises the base_url/api_key wiring so non-planner agents only need to
     pass model-specific overrides (max_tokens, temperature, etc.).
@@ -38,6 +41,7 @@ def get_minimax_chat_model(**overrides):
     defaults: dict[str, Any] = {
         "max_tokens": MINIMAX_MAX_TOKENS,
         "timeout": MINIMAX_TIMEOUT,
+        "extra_body": {"reasoning_split": True, "reasoning_effort": "low"},
     }
     defaults.update(overrides)
 
@@ -131,11 +135,17 @@ def resolve_message_id(config: Optional[dict[str, Any]] = None) -> Optional[str]
             return str(val).strip()
     return None
 
-# gdb_agent reads this (not MCP_URLS["gdb"]). Set in ai/.env, e.g. http://100.100.108.41:8110
-GOLDEN_API_URL = f"http://{REMOTE_IP}:8110"
+# Golden retrieval has its own host, independent of the other services.
+GOLDEN_API_URL = os.getenv("GOLDEN_API_URL", "http://100.125.133.1:8110").strip().rstrip("/")
+_GOLDEN_SEARCH_PATH = "/v1/gdb/search"
+GOLDEN_SEARCH_URL = (
+    GOLDEN_API_URL
+    if GOLDEN_API_URL.endswith(_GOLDEN_SEARCH_PATH)
+    else f"{GOLDEN_API_URL}{_GOLDEN_SEARCH_PATH}"
+)
 
 MCP_URLS = {
-    "gdb":        f"http://{REMOTE_IP}:8110/v1/gdb/search",
+    "gdb":        GOLDEN_SEARCH_URL,
     # "weather":    f"http://127.0.0.1:8007/mcp",
     "weather":    f"http://{REMOTE_IP}:8113/mcp",
     "soil":       f"http://{REMOTE_IP}:9008/mcp",

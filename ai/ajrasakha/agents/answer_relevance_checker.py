@@ -118,7 +118,9 @@ async def check_answer_relevance(
             answer_preview=answer[:200],
         )
         
-        llm = get_minimax_chat_model().with_structured_output(RelevanceCheckOutput)
+        llm = get_minimax_chat_model().with_structured_output(
+            RelevanceCheckOutput, method="function_calling"
+        )
         result = await llm.ainvoke(messages)
         
         trace_llm_response(

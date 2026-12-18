@@ -4,22 +4,18 @@ import os
 from typing import Optional
 
 import httpx
-from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel
 
+from ajrasakha.agents.config import MINIMAX_API_KEY, MINIMAX_BASE_URL, MINIMAX_MODEL, MINIMAX_TIMEOUT
 from ajrasakha.agents.llm_trace import trace_llm_error, trace_llm_request, trace_llm_response
 from ajrasakha.agents.prompts import WEATHER_CLASSIFICATION_PROMPT
 
 logger = logging.getLogger(__name__)
 
-load_dotenv()
-
-WEATHER_GEMMA_BASE_URL = os.getenv("WEATHER_GEMMA_BASE_URL", "http://100.100.108.44:8014/v1")
 IMD_WEATHER_API_URL = os.getenv("IMD_WEATHER_API_URL", "http://100.100.108.44:6103/imd/weather")
-WEATHER_CLASSIFY_MODEL = "google/gemma-4-E4B-it"
 
 _WEATHER_TYPE_ALIASES = {
     "current": "current_aws",
@@ -49,7 +45,7 @@ _WEATHER_TYPE_ALLOWED = [
 
 
 def _resolve_weather_data_type(content: str) -> str | None:
-    """Map Gemma output text to a canonical weather data_type."""
+    """Map MiniMax output text to a canonical weather data_type."""
     cleaned = content.replace("`", "").replace("'", "").replace('"', "").replace("-", "_")
     for val in _WEATHER_TYPE_ALLOWED:
         if val in cleaned:
@@ -61,7 +57,7 @@ def _resolve_weather_data_type(content: str) -> str | None:
 
 
 def _heuristic_weather_data_type(query: str) -> str:
-    """Keyword fallback when Gemma is unavailable or returns an unmapped label."""
+    """Keyword fallback when MiniMax is unavailable or returns an unmapped label."""
     q = query.lower()
     if "warning" in q or "alert" in q:
         if "subdivision" in q or "national" in q:
@@ -81,28 +77,30 @@ def _heuristic_weather_data_type(query: str) -> str:
 
 
 async def classify_weather_query(query: str) -> str:
-    """Query local Gemma 4 to determine the weather data_type."""
+    """Query MiniMax to determine the weather data_type."""
     user_content = f"{WEATHER_CLASSIFICATION_PROMPT}\nQuery: {query}\nCategory:"
     trace_llm_request(
         "weather_classifier",
-        model=WEATHER_CLASSIFY_MODEL,
+        model=MINIMAX_MODEL,
         messages=[HumanMessage(content=user_content)],
         query=query,
-        api_base=WEATHER_GEMMA_BASE_URL,
+        api_base=MINIMAX_BASE_URL,
     )
 
-    url = f"{WEATHER_GEMMA_BASE_URL.rstrip('/')}/chat/completions"
+    url = f"{MINIMAX_BASE_URL.rstrip('/')}/chat/completions"
     payload = {
-        "model": WEATHER_CLASSIFY_MODEL,
+        "model": MINIMAX_MODEL,
         "messages": [{"role": "user", "content": user_content}],
         "temperature": 0.0,
-        "max_tokens": 15,
+        "max_tokens": 512,
+        "reasoning_split": True,
+        "reasoning_effort": "low",
     }
-    headers = {"Content-Type": "application/json"}
+    headers = {"Authorization": f"Bearer {MINIMAX_API_KEY}"}
     raw_llm_output: str | None = None
     try:
         async with httpx.AsyncClient() as client:
-            response = await client.post(url, json=payload, headers=headers, timeout=5.0)
+            response = await client.post(url, json=payload, headers=headers, timeout=MINIMAX_TIMEOUT)
             if response.status_code == 200:
                 result = response.json()
                 raw_llm_output = result["choices"][0]["message"]["content"].strip()
@@ -112,14 +110,14 @@ async def classify_weather_query(query: str) -> str:
                         "weather_classifier",
                         output=raw_llm_output,
                         data_type=data_type,
-                        source="gemma",
+                        source="minimax",
                     )
                     return data_type
                 trace_llm_response(
                     "weather_classifier",
                     output=raw_llm_output,
                     data_type=None,
-                    source="gemma_unmapped",
+                    source="minimax_unmapped",
                 )
             else:
                 trace_llm_error(
@@ -128,7 +126,7 @@ async def classify_weather_query(query: str) -> str:
                     response_preview=response.text[:500],
                 )
     except Exception as e:
-        logger.warning("Gemma 4 classification failed, falling back to heuristics: %s", e)
+        logger.warning("MiniMax classification failed, falling back to heuristics: %s", e)
         trace_llm_error("weather_classifier", error=f"{type(e).__name__}: {e}")
 
     data_type = _heuristic_weather_data_type(query)
@@ -208,7 +206,7 @@ async def weather(
             return ""
             
         data_type = await classify_weather_query(query)
-        logger.info("Gemma 4 classified weather intent: %s", data_type)
+        logger.info("MiniMax classified weather intent: %s", data_type)
         
         result = await fetch_api_weather(lat, lon, data_type)
         # Return empty string directly when API fails (empty string from fetch_api_weather)

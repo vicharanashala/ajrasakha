@@ -615,7 +615,7 @@ class _StaticPlannerModel:
     def __init__(self, output):
         self.output = output
 
-    def with_structured_output(self, _schema):
+    def with_structured_output(self, _schema, *, method):
         return self
 
     async def ainvoke(self, _messages, config=None):
