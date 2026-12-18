@@ -28,7 +28,6 @@ import { initJobs } from './bootstrap/jobs/index.js';
 import { apiReference } from '@scalar/express-api-reference';
 import { generateOpenAPISpec } from './shared/functions/generateOpenApiSpec.js';
 import http from 'http';
-import { initWebSocket } from './bootstrap/websocket.js';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { faqPopConfig } from './config/faqPop.js';
 import { aiConfig } from './config/ai.js';
@@ -208,8 +207,6 @@ app.use(
 );
 
 const server = http.createServer(app);
-
-initWebSocket(server);
 
 server.listen(appConfig.port, () => {
   initJobs();

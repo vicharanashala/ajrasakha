@@ -1,19 +1,35 @@
-"""Gemini (public API, gemini-3.8-flash) client. Replaces the self-hosted
-MiniMax-M2.7 client this service used before - team-provided access to
-Gemini for this endpoint. A directly-reachable public HTTPS API, so there
-is no tailnet/SOCKS proxy to route through (unlike the self-hosted
-model's 100.x tailnet address).
+"""MiniMax-M3.1-Flash (via apis/answer-check's own samagama.in proxy)
+client. Replaces the Gemini client this service used before - model-
+swap requirement: match or improve Gemini's quality and generation time.
+
+Not MiniMax's official api.minimax.io API - this goes through the SAME
+OpenAI-compatible proxy apis/answer-check's own MiniMax-M3 integration
+already runs in production (apis/answer-check/checker/llm_client.py),
+confirmed by a real, authenticated call against this exact endpoint and
+model. The proxy speaks a plain OpenAI chat-completions shape
+(choices[0].message.content) - no base_resp envelope the way MiniMax's
+own native API uses.
 
 Every call goes through _chat_completion() - the one seam tests monkeypatch
 so no automated test ever makes a real network call.
 
-The concurrency semaphore, per-call timeout budgets, and hedged-request
-racing below are carried over unchanged from the MiniMax tuning (team
-request - see config.py). That mechanism is provider-agnostic; the
-specific NUMBERS it's tuned to (a 5-call concurrency cap, 20-30s
-timeouts, an 8s hedge delay) were derived against MiniMax's own serving
-stack, not Gemini's - flagged at each value's own definition, not
-re-litigated here.
+Strict JSON output comes from a forced tool call (tools + tool_choice
+naming one function whose parameters are the schema), not response_format:
+live-tested, response_format with a json_schema is ignored without
+"strict" and makes the proxy return HTTP 500 with it, while a forced tool
+call returned schema-valid arguments even when the prompt told the model
+to break the schema. The model occasionally (~1 in 12 live) skips the
+tool and answers in plain content instead - every JSON prompt still asks
+for the same JSON, and each call site still validates what it parses, so
+that path degrades safely rather than failing.
+
+Thinking depth is set per call type via reasoning_effort (see
+_POLISH_EFFORT / _JUDGMENT_EFFORT) - the equivalent of Gemini's
+thinkingConfig.thinkingLevel. The model always thinks (disabling it is a
+400), and it defaults to "max", by far the slowest level.
+
+Timeout budgets are carried over from Gemini's own tuning as a starting
+point only - re-tune once real-traffic numbers exist.
 """
 
 import json
@@ -22,6 +38,7 @@ import re
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from json import loads as _json_loads
 from typing import Callable, TypeVar
 
 import httpx
@@ -33,14 +50,19 @@ T = TypeVar("T")
 
 log = logging.getLogger("writing_assistant.llm_client")
 
-# Some Gemini responses wrap answer text in a markdown code fence even
-# when the prompt asks for plain JSON or plain text - the same failure
-# shape MiniMax had (see the old llm_client.py history). Cheap and
-# harmless to keep even if Gemini turns out to need it less often.
-# Anchored to the WHOLE response (after trimming whitespace) on purpose -
-# a fence wrapping only part of the content is a different, unconfirmed
-# failure shape, not this one, and a loose match risks silently mangling
-# a legitimate answer that merely contains backticks.
+# MiniMax (like the self-hosted MiniMax model this service used before
+# Gemini) sometimes wraps its answer in a markdown code fence even when
+# the prompt asks for plain JSON or plain text - live-confirmed against
+# that earlier model (a real classify_step_coverage response broke
+# json.loads with "Expecting value: line 3 column 1", the exact
+# signature of content starting "\n\n```json\n{...}"). Restored here
+# since M3.1-Flash is the same provider family, not Gemini (which
+# didn't need it once responseMimeType was in use - see this file's own
+# history). Anchored to the WHOLE response (after trimming whitespace)
+# on purpose - a fence wrapping only part of the content is a
+# different, unconfirmed failure shape, not this one, and a loose match
+# risks silently mangling a legitimate answer that merely contains
+# backticks.
 _MARKDOWN_FENCE_RE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```$", re.DOTALL)
 
 
@@ -49,13 +71,68 @@ def _strip_markdown_fence(content: str) -> str:
     return match.group(1).strip() if match else content
 
 
+class _RetryableProxyError(Exception):
+    """The proxy's stream ended early or sent a chunk that isn't JSON - a
+    fresh attempt usually completes, so this is hedged/retried exactly like
+    a network-level httpx.HTTPError."""
+
+
+# reasoning_effort per call type (M3.1-Flash accepts low/medium/high/
+# xhigh/max and defaults to max). Live-measured against the default:
+# rewrite at "high" 4.9s mean vs 28.5s, typo fixed 6/6; checklist scoring
+# at "medium" 6.5s vs 12.4s, same verdicts; meaning check at "medium"
+# 24/24 correct on real-vs-harmless changes vs 23/24.
+_POLISH_EFFORT = "high"
+_JUDGMENT_EFFORT = "medium"
+
+
+def _extract_content(response) -> str:
+    """A forced tool call's arguments when the model made one, else the
+    plain content (the model sometimes skips the tool - see the module
+    docstring)."""
+    choices = response.json().get("choices") or []
+    if not choices:
+        raise LLMUnavailableError("MiniMax returned no choices")
+    choice = choices[0]
+    message = choice.get("message") or {}
+    tool_calls = message.get("tool_calls") or []
+    content = (tool_calls[0].get("function") or {}).get("arguments") if tool_calls else None
+    content = content or message.get("content") or ""
+    if not content:
+        raise LLMUnavailableError(f"MiniMax choice had no content (finish_reason={choice.get('finish_reason')})")
+    return content
+
+
+def _forced_tool(name: str, description: str, item_schema: dict) -> dict:
+    """Request kwargs that force one tool call whose arguments are
+    {"results": [item, ...]} - the proxy's working way to get schema-
+    constrained JSON (see the module docstring)."""
+    parameters = {
+        "type": "object",
+        "properties": {"results": {"type": "array", "items": item_schema}},
+        "required": ["results"],
+        "additionalProperties": False,
+    }
+    return {
+        "tools": [{"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}],
+        "tool_choice": {"type": "function", "function": {"name": name}},
+    }
+
+
+def _results(content: str) -> list:
+    """The results list from either a forced tool call's {"results": [...]}
+    or a plain-content JSON array (the tool-skipped path)."""
+    parsed = json.loads(content)
+    return parsed["results"] if isinstance(parsed, dict) else parsed
+
+
 # One shared, persistent connection (reused across every call, in every
 # thread) instead of opening a fresh TCP connection per request - same
-# connection-reuse win measured against MiniMax (~1.3s/call), expected to
-# carry over since it's pure HTTP-client plumbing, not provider-specific.
-# Lazy (not built at import time) so a missing GEMINI_API_KEY still
-# surfaces as the normal "not set" error on first real call, same as
-# before.
+# connection-reuse win measured against the earlier self-hosted MiniMax
+# model (~1.3s/call), expected to carry over since it's pure HTTP-client
+# plumbing, not provider-specific. Lazy (not built at import time) so a
+# missing MINIMAX_API_KEY still surfaces as the normal "not set" error
+# on first real call, same as before.
 _client: httpx.Client | None = None
 _client_lock = threading.Lock()
 
@@ -69,34 +146,75 @@ def _get_client() -> httpx.Client:
     return _client
 
 
+class _AssembledResponse:
+    """A streamed reply reassembled into the non-streaming response shape."""
+
+    def __init__(self, data: dict):
+        self._data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self) -> dict:
+        return self._data
+
+
 def _post(url: str, json: dict, headers: dict, timeout: float):
     """The one seam between llm_client and the network - tests monkeypatch
-    this instead of httpx.post, since calls go through a shared, reused
-    Client rather than a fresh one-off connection per call."""
-    return _get_client().post(url, json=json, headers=headers, timeout=timeout)
+    this. Always streams: the proxy's non-streaming path live-returned a
+    body cut off inside reasoning_content on 7 of 8 checklist calls (its
+    own Content-Length matching the cut, so the proxy builds it that way),
+    while the same request streamed came back complete 8 of 8. `timeout`
+    bounds the whole stream, not just each read."""
+    deadline = time.monotonic() + timeout
+    content, tool_args, finish_reason = [], [], None
+    with _get_client().stream("POST", url, json={**json, "stream": True}, headers=headers, timeout=timeout) as r:
+        if r.status_code >= 400:
+            r.read()
+            return r
+        for line in r.iter_lines():
+            if time.monotonic() > deadline:
+                raise httpx.ReadTimeout("stream exceeded its time budget")
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                chunk = _json_loads(data)
+            except ValueError as exc:
+                raise _RetryableProxyError(f"MiniMax stream sent a malformed chunk: {exc}") from exc
+            for choice in chunk.get("choices") or []:
+                delta = choice.get("delta") or {}
+                content.append(delta.get("content") or "")
+                for tool_call in delta.get("tool_calls") or []:
+                    tool_args.append((tool_call.get("function") or {}).get("arguments") or "")
+                finish_reason = choice.get("finish_reason") or finish_reason
+        else:
+            raise _RetryableProxyError("MiniMax stream ended without [DONE]")
+    message = {"content": "".join(content)}
+    if tool_args:
+        message["tool_calls"] = [{"function": {"arguments": "".join(tool_args)}}]
+    return _AssembledResponse({"choices": [{"message": message, "finish_reason": finish_reason}]})
 
 
 # One process-wide bounded pool, shared by every request (not created per
-# request) - see config.GEMINI_MAX_CONCURRENT_CALLS for why this cap
-# exists (carried over from the MiniMax tuning) and what it was actually
+# request) - see config.MINIMAX_MAX_CONCURRENT_CALLS for why this cap
+# exists (carried over from Gemini's own tuning, itself carried over from
+# the self-hosted MiniMax tuning before that) and what it was actually
 # tuned against. httpx.Client is documented thread-safe for concurrent
 # sync requests, so sharing one Client (above) across this pool's worker
 # threads is safe.
-_pool = ThreadPoolExecutor(max_workers=config.GEMINI_MAX_CONCURRENT_CALLS, thread_name_prefix="gemini-call")
+_pool = ThreadPoolExecutor(max_workers=config.MINIMAX_MAX_CONCURRENT_CALLS, thread_name_prefix="minimax-call")
 
 # Gates every REAL network call to the model - both a "primary" attempt
 # dispatched through run_concurrent above AND a hedge fired from inside
 # _chat_completion's own racing logic. Without this, hedging quietly
-# defeats the whole point of the concurrency cap: up to
-# GEMINI_MAX_CONCURRENT_CALLS logical items can each be running a hedge
-# pair at once, so real concurrent calls could reach 2x the cap (this
-# exact bug was live-confirmed against MiniMax - a run with several
-# sections hedging at once pushed effective concurrency back toward the
-# contention zone the cap was tuned to avoid). Sized identically to
-# _pool on purpose - a hedge attempt simply queues for a slot like any
-# other call when the budget is fully spent on primary attempts, rather
-# than ever exceeding the cap.
-_concurrency_semaphore = threading.BoundedSemaphore(config.GEMINI_MAX_CONCURRENT_CALLS)
+# defeats the whole point of the concurrency cap - see _pool's own
+# comment. Sized identically to _pool on purpose - a hedge attempt
+# simply queues for a slot like any other call when the budget is fully
+# spent on primary attempts, rather than ever exceeding the cap.
+_concurrency_semaphore = threading.BoundedSemaphore(config.MINIMAX_MAX_CONCURRENT_CALLS)
 
 
 def run_concurrent(fns: list[Callable[[], T]]) -> list[T]:
@@ -112,6 +230,7 @@ def run_concurrent(fns: list[Callable[[], T]]) -> list[T]:
     futures = [_pool.submit(fn) for fn in fns]
     return [f.result() for f in futures]
 
+
 # Per-section fallback prompt (used only by _generate_polish_per_section
 # below) - the whole-document prompt further down is tried first.
 _POLISH_SYSTEM_PROMPT = (
@@ -123,7 +242,8 @@ _POLISH_SYSTEM_PROMPT = (
     "NEVER change formatting that isn't a language error: keep every "
     "heading's exact text, capitalization and punctuation style as-is "
     "(do not change a heading's dash to a colon, add a question mark, or "
-    "add trailing spaces); never add markdown/markup that wasn't already "
+    "add trailing spaces), keep it on the line directly above its text with "
+    "no blank line between them; never add markdown/markup that wasn't already "
     "there (no asterisks, underscores, or other emphasis added around "
     "words); never remove or add emoji, bullet/numbering style (keep "
     "'1)' as '1)', not '1.'), or any other symbol that was already "
@@ -140,12 +260,11 @@ _POLISH_SYSTEM_PROMPT = (
 # Tried first by generate_polish, below - one call instead of one per
 # section, so it must preserve section boundaries/headings itself (the
 # per-section fallback doesn't need to, since each section is its own
-# whole call there). Live-confirmed on a real 10-section draft with
-# several real grammar errors: Gemini fixed every error, left every
-# already-correct section byte-identical, preserved every heading's
-# exact text/order/count, and preserved every dose/unit/PHI figure, in
-# one ~5s call - unlike MiniMax, which is why this service used to split
-# per-section at all.
+# whole call there). This whole-document path was proven reliable
+# against Gemini; UNVERIFIED against MiniMax-M3.1-Flash - if it turns
+# out to stall/mismatch sections the way the old self-hosted MiniMax
+# model did, generate_polish's existing per-section fallback below
+# already covers that case without any further code change needed.
 _POLISH_WHOLE_DOC_SYSTEM_PROMPT = (
     "You correct grammar, spelling, punctuation, and sentence construction "
     "in a farmer-facing agricultural advisory answer written by a human "
@@ -156,7 +275,9 @@ _POLISH_WHOLE_DOC_SYSTEM_PROMPT = (
     "or the certainty of any claim. You must preserve the exact same "
     "section headings, in the exact same order and count, with their exact "
     "original text, capitalization and punctuation style - never reworded, "
-    "merged, split, reordered, added, or removed. Never add markdown/markup "
+    "merged, split, reordered, added, or removed. Keep each heading on the "
+    "line directly above its text, exactly as given - never put a blank "
+    "line between a heading and the text under it. Never add markdown/markup "
     "that wasn't already there (no asterisks, underscores, or other "
     "emphasis added around words); never remove or add emoji, bullet/"
     "numbering style (keep '1)' as '1)', not '1.'), or any other symbol "
@@ -171,6 +292,12 @@ _POLISH_WHOLE_DOC_SYSTEM_PROMPT = (
     "never a summary, and never any preamble or explanation."
 )
 
+# "Respond with ONLY ... no markdown code fence" appended to every
+# JSON-returning prompt below - Gemini's responseMimeType enforced this
+# at the API level; MiniMax has no equivalent here, so the instruction
+# has to do the work instead. _strip_markdown_fence and the post-parse
+# validation in each call site are the second and third layers of
+# defense if a response ignores it anyway.
 _SEMANTIC_CHECK_BATCH_SYSTEM_PROMPT = (
     "You compare several independent (original, rewrite) sentence/section "
     "pairs from an agricultural advisory document - judge each pair on its "
@@ -183,21 +310,10 @@ _SEMANTIC_CHECK_BATCH_SYSTEM_PROMPT = (
     "language/grammar improvement with no such change. Respond with a JSON "
     "array, one object per pair IN THE SAME ORDER GIVEN, each of the exact "
     'shape {"index": <0-based index of the pair, matching its position in '
-    'the input>, "changed": true|false, "explanation": "..."}.'
+    'the input>, "changed": true|false, "explanation": "..."}. Respond with '
+    "ONLY that JSON array - no markdown code fence, no commentary before or "
+    "after it."
 )
-
-_MEANING_CHECK_RESPONSE_SCHEMA = {
-    "type": "ARRAY",
-    "items": {
-        "type": "OBJECT",
-        "properties": {
-            "index": {"type": "INTEGER"},
-            "changed": {"type": "BOOLEAN"},
-            "explanation": {"type": "STRING"},
-        },
-        "required": ["index", "changed", "explanation"],
-    },
-}
 
 
 def generate_polish(draft_text: str) -> tuple[str, list[int]]:
@@ -205,15 +321,12 @@ def generate_polish(draft_text: str) -> tuple[str, list[int]]:
     its own output - that is the separate guardrail's job.
 
     Tries ONE whole-document rewrite call first (see
-    _POLISH_WHOLE_DOC_SYSTEM_PROMPT's own comment for why this is now
-    reliable against Gemini, unlike against the self-hosted MiniMax model
-    this replaced) - replaces what used to always cost one call per
-    section (up to 10) plus a sequential retry pass. Falls back to the
-    slower per-section path (_generate_polish_per_section, kept verbatim
-    from before this change) only if the whole-document call fails
-    outright, or comes back with a different section count than the
-    original - a dropped/merged section is not safe to reassemble, so
-    that's treated as a failed attempt, never silently returned."""
+    _POLISH_WHOLE_DOC_SYSTEM_PROMPT's own comment on this being
+    unverified against MiniMax) - falls back to the slower per-section
+    path (_generate_polish_per_section) only if the whole-document call
+    fails outright, or comes back with a different section count than
+    the original - a dropped/merged section is not safe to reassemble,
+    so that's treated as a failed attempt, never silently returned."""
     try:
         content = _chat_completion(
             [
@@ -222,8 +335,8 @@ def generate_polish(draft_text: str) -> tuple[str, list[int]]:
             ],
             temperature=0.0,
             call_name="generate_polish[whole-document]",
-            timeout=config.GEMINI_POLISH_TIMEOUT_SECONDS,
-            thinking_level="low",
+            timeout=config.MINIMAX_POLISH_TIMEOUT_SECONDS,
+            reasoning_effort=_POLISH_EFFORT,
         )
         rewritten = content.strip()
         original_sections = text_checks.split_sections(draft_text)
@@ -242,23 +355,25 @@ def generate_polish(draft_text: str) -> tuple[str, list[int]]:
 
 def _generate_polish_per_section(draft_text: str) -> tuple[str, list[int]]:
     """Rewrites one section at a time (text_checks.split_sections) -
-    carried over from the MiniMax client this service originally
-    replaced, where the whole-document version reliably stalled/timed out
-    for certain drafts while short, narrowly-scoped calls ran fine. Kept
-    as generate_polish's fallback path (above) for the same reason: it
-    survives a draft shape the single whole-document call can't handle,
-    even against Gemini. A section whose own call fails falls back to its
-    original, unrewritten text - safe by construction (identical text
-    can't introduce a technical-content change) - and its 1-based section
-    number is reported in failed_section_numbers so the caller can tell a
-    genuine full polish apart from a partial one that silently kept some
-    sections untouched. Only raises if every section fails.
+    carried over from the self-hosted MiniMax client this service used
+    before Gemini, where the whole-document version reliably stalled/
+    timed out for certain drafts while short, narrowly-scoped calls ran
+    fine. Kept as generate_polish's fallback path (above) for the same
+    reason, now against a different MiniMax model that may or may not
+    share that exact failure mode - unverified either way. A section
+    whose own call fails falls back to its original, unrewritten text -
+    safe by construction (identical text can't introduce a technical-
+    content change) - and its 1-based section number is reported in
+    failed_section_numbers so the caller can tell a genuine full polish
+    apart from a partial one that silently kept some sections untouched.
+    Only raises if every section fails.
 
     Sections are independent of each other, so they're dispatched through
     the shared bounded pool (run_concurrent) instead of one at a time -
-    live load-tested (against MiniMax) at 3.85x-25.88x faster than
-    sequential for this exact call shape, with the process-wide cap
-    preventing concurrent requests from overloading the model together.
+    live load-tested (against the self-hosted MiniMax model) at
+    3.85x-25.88x faster than sequential for this exact call shape, with
+    the process-wide cap preventing concurrent requests from overloading
+    the model together.
 
     Any section that still fails after that gets ONE more attempt, run
     strictly sequentially (not through the pool) after every other
@@ -275,7 +390,7 @@ def _generate_polish_per_section(draft_text: str) -> tuple[str, list[int]]:
         try:
             content = _chat_completion(
                 messages, temperature=0.0, call_name=f"generate_polish[section {i}]",
-                timeout=config.GEMINI_POLISH_TIMEOUT_SECONDS, thinking_level="low",
+                timeout=config.MINIMAX_POLISH_TIMEOUT_SECONDS, reasoning_effort=_POLISH_EFFORT,
             )
             return content.strip(), None
         except LLMUnavailableError as exc:
@@ -303,22 +418,21 @@ def _generate_polish_per_section(draft_text: str) -> tuple[str, list[int]]:
 
     if len(failed_section_numbers) == len(sections):
         raise LLMUnavailableError(
-            f"Gemini call failed for every section ({len(failed_section_numbers)}/{len(sections)})"
+            f"MiniMax call failed for every section ({len(failed_section_numbers)}/{len(sections)})"
         )
     return "\n\n".join(polished_sections), failed_section_numbers
 
 
 def check_meaning_preserved_batch(pairs: list[tuple[str, str]]) -> list[tuple[bool, str]]:
-    """One call checks every (original, rewrite) pair at once - replaces
-    what used to cost one call per changed section (run_concurrent over
-    check_meaning_preserved, one call each). Returns results in the same
-    order as `pairs`, re-indexed from the model's own "index" field
-    rather than trusted to come back in order. Raises LLMUnavailableError
-    (never a partial list) if any pair's index is missing from the
-    response or the JSON doesn't parse - callers must treat that as the
-    whole batch failing, the same fail-closed principle as every other
-    check here; a batch that silently returned fewer judgments than pairs
-    sent would otherwise look indistinguishable from a passing result."""
+    """One call checks every (original, rewrite) pair at once. Returns
+    results in the same order as `pairs`, re-indexed from the model's
+    own "index" field rather than trusted to come back in order. Raises
+    LLMUnavailableError (never a partial list) if any pair's index is
+    missing from the response or the JSON doesn't parse - callers must
+    treat that as the whole batch failing, the same fail-closed
+    principle as every other check here; a batch that silently returned
+    fewer judgments than pairs sent would otherwise look indistinguishable
+    from a passing result."""
     if not pairs:
         return []
     payload = {"pairs": [{"original": o, "rewrite": r} for o, r in pairs]}
@@ -330,12 +444,25 @@ def check_meaning_preserved_batch(pairs: list[tuple[str, str]]) -> list[tuple[bo
         messages,
         temperature=0.0,
         call_name="check_meaning_preserved_batch",
-        timeout=config.GEMINI_POLISH_TIMEOUT_SECONDS,
-        response_schema=_MEANING_CHECK_RESPONSE_SCHEMA,
-        thinking_level="low",
+        timeout=config.MINIMAX_POLISH_TIMEOUT_SECONDS,
+        reasoning_effort=_JUDGMENT_EFFORT,
+        **_forced_tool(
+            "record_pair_judgments",
+            "Record one judgment per (original, rewrite) pair.",
+            {
+                "type": "object",
+                "properties": {
+                    "index": {"type": "integer"},
+                    "changed": {"type": "boolean"},
+                    "explanation": {"type": "string"},
+                },
+                "required": ["index", "changed", "explanation"],
+                "additionalProperties": False,
+            },
+        ),
     )
     try:
-        parsed = json.loads(content)
+        parsed = _results(content)
         by_index = {int(item["index"]): (bool(item["changed"]), str(item.get("explanation", ""))) for item in parsed}
         return [by_index[i] for i in range(len(pairs))]
     except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
@@ -343,16 +470,11 @@ def check_meaning_preserved_batch(pairs: list[tuple[str, str]]) -> list[tuple[bo
 
 
 # Scores EVERY step passed in `steps` in one call, rather than one call
-# per step - replaces what used to cost up to 30 calls per request (10
-# fixed steps x 3 majority votes). Gemini's larger context and better
-# instruction-following make this reliable in one shot (live-confirmed
-# against the full 10-step checklist, a partial-draft case, a mislabeled-
-# heading case, and a wrong-topic case - see the commit/PR notes this
-# change shipped with). Still majority-voted, just at the whole-checklist
-# level instead of per-step (see structural_validator's own voting logic)
-# - a step still needs ALL vote attempts to come back with no answer for
-# it before it's NOT_ASSESSED, same fail-closed guarantee as before, just
-# correlated across steps within one call instead of independent per call.
+# per step - same call SHAPE as the Gemini era (see this module's own
+# docstring on why: cuts a request from up to 30 calls to 2-3). Whether
+# MiniMax-M3.1-Flash is as reliable at this in one shot as Gemini was is
+# UNVERIFIED - the model-swap requirement is to match or improve on
+# this, not to assume it for free just because the prompt is unchanged.
 _ALL_STEPS_COVERAGE_SYSTEM_PROMPT = (
     "You check whether a farmer-facing draft answer covers each step from "
     "a list of expected steps (steps_to_score), scored against a fixed "
@@ -406,69 +528,55 @@ _ALL_STEPS_COVERAGE_SYSTEM_PROMPT = (
     "steps_to_score regardless of how generically similar the draft's "
     "wording sounds (e.g. generic-sounding 'use cultural measures like "
     "spacing and drainage' does not satisfy a step if the draft is "
-    "actually about a different pest than the question is about). For "
-    "EVERY step in steps_to_score, respond with exactly one JSON object "
-    'of this shape: {"step": "<the exact step text as given>", '
-    '"coverage": "covered" or "partial" or "missing", "section_index": '
-    "<the 1-based section number that primarily addresses THAT step "
-    'specifically, or null if its coverage is "missing">}. "covered" '
-    "means the draft clearly addresses that step's own topic, with real, "
-    'substantive content (even in different words). "partial" means the '
-    "draft touches on it but leaves out part of what the step/example "
-    'describes. "missing" means the draft does not address that step\'s '
-    "own topic at all - including a blank heading, gibberish, or content "
-    "that actually belongs to a different step. Respond with a JSON "
-    "array containing exactly one such object per step in steps_to_score, "
-    "in the same order steps_to_score was given."
+    "actually about a different pest than the question is about). The "
+    '"step" value in your response for each entry must be copied EXACTLY, '
+    "character for character, from steps_to_score - never reworded, "
+    "abbreviated, or re-punctuated. For EVERY step in steps_to_score, "
+    'respond with exactly one JSON object of this shape: {"step": "<the '
+    'exact step text as given>", "evidence": "<the sentence(s) copied '
+    "exactly from the draft whose own purpose is THAT step, or an empty "
+    "string if there are none - fill this in before deciding coverage; a "
+    'sentence that serves a different step is not evidence for this one>", '
+    '"coverage": "covered" or "partial" or '
+    '"missing", "section_index": <the 1-based section number that '
+    'primarily addresses THAT step specifically, or null if its coverage '
+    'is "missing">}. "covered" means the draft clearly addresses that '
+    'step\'s own topic, with real, substantive content (even in different '
+    'words). "partial" means the draft has its OWN sentence, bullet or '
+    "section whose purpose is that step, but it leaves out part of what "
+    'the step/example describes. "missing" means the draft has no such '
+    "portion of its own - including a blank heading, gibberish, or "
+    "content that actually belongs to a different step. A step's topic "
+    "being mentioned in passing inside a section about a different step "
+    '(e.g. a safety section mentioning spraying, or a conclusion '
+    'restating the problem) is "missing" for that step, never "partial". '
+    "Respond with a JSON array containing exactly one such object "
+    "per step in steps_to_score, in the same order steps_to_score was "
+    "given. Respond with ONLY that JSON array - no markdown code fence, "
+    "no commentary before or after it."
 )
-
-def _step_coverage_response_schema(step_names: list[str]) -> dict:
-    """"step" is constrained to the exact names being scored: results are
-    matched back by name, so a model echoing a name with any variation
-    (an en-dash for a hyphen, different casing) would otherwise silently
-    cost that step its vote and leave it NOT_ASSESSED."""
-    return {
-        "type": "ARRAY",
-        "items": {
-            "type": "OBJECT",
-            "properties": {
-                "step": {"type": "STRING", "enum": step_names},
-                "coverage": {"type": "STRING", "enum": ["covered", "partial", "missing"]},
-                "section_index": {"type": "INTEGER", "nullable": True},
-            },
-            "required": ["step", "coverage"],
-        },
-    }
 
 
 # classify_all_steps_coverage sends the whole draft in one call, so the
-# model has more to read AND more to reason about (all 10 steps at once,
-# thinkingLevel "medium") as the draft gets longer. A fixed budget sized
-# for a typical draft is a guaranteed timeout for a long one - not a bad-
-# luck timeout but a structural one, since every one of _CHECKLIST_VOTES'
-# repeated votes sends the same oversized input and hits the identical
-# wall. Scaling the budget keeps a short/typical draft exactly as fast as
-# GEMINI_COVERAGE_TIMEOUT_SECONDS always made it (unchanged below
-# _COVERAGE_SCALE_START_CHARS) while giving a long one real room to
-# finish instead of failing by construction.
-#
-# Scales on the draft's OWN length alone, not the full request payload -
-# the payload also carries a fixed ~2.3k chars of every FIXED_STEPS
-# step's name and example text (live-measured), present identically on
-# every call regardless of draft length. Including that fixed part would
-# make even a one-sentence draft look "long" and scale every call up,
-# defeating the point of keeping the common case fast.
-#
-# Linear between the two thresholds, flat outside them - deliberately
-# simple over a curve fit to data that doesn't exist yet; re-tune the
-# thresholds once real draft-length/latency pairs are logged.
-_COVERAGE_SCALE_START_CHARS = 1500  # below this draft length: flat GEMINI_COVERAGE_TIMEOUT_SECONDS (today's behavior)
-_COVERAGE_SCALE_END_CHARS = 4000  # at/above this draft length: flat GEMINI_COVERAGE_MAX_TIMEOUT_SECONDS
+# model has more to read AND more to reason about as the draft gets
+# longer. A fixed budget sized for a typical draft is a guaranteed
+# timeout for a long one - not a bad-luck timeout but a structural one,
+# since every one of _CHECKLIST_VOTES' repeated votes sends the same
+# oversized input and hits the identical wall. Scaling the budget keeps
+# a short/typical draft exactly as fast as MINIMAX_COVERAGE_TIMEOUT_
+# SECONDS always made it (unchanged below _COVERAGE_SCALE_START_CHARS)
+# while giving a long one real room to finish instead of failing by
+# construction. Carried over unchanged from the Gemini era - the
+# scaling LOGIC is provider-agnostic; only the two threshold/budget
+# numbers it scales between would need re-tuning once MiniMax-M3.1-
+# Flash's own real latency profile is known.
+_COVERAGE_SCALE_START_CHARS = 1500  # below this draft length: flat MINIMAX_COVERAGE_TIMEOUT_SECONDS (today's behavior)
+_COVERAGE_SCALE_END_CHARS = 4000  # at/above this draft length: flat MINIMAX_COVERAGE_MAX_TIMEOUT_SECONDS
 
 
 def _coverage_timeout_for(draft_chars: int) -> float:
-    base = config.GEMINI_COVERAGE_TIMEOUT_SECONDS
-    cap = config.GEMINI_COVERAGE_MAX_TIMEOUT_SECONDS
+    base = config.MINIMAX_COVERAGE_TIMEOUT_SECONDS
+    cap = config.MINIMAX_COVERAGE_MAX_TIMEOUT_SECONDS
     if draft_chars <= _COVERAGE_SCALE_START_CHARS:
         return base
     if draft_chars >= _COVERAGE_SCALE_END_CHARS:
@@ -485,10 +593,13 @@ def classify_all_steps_coverage(
     all_step_names: list[str],
 ) -> dict[str, tuple[StepCoverage, int | None]]:
     """Returns {step_name: (coverage, section_index)} for every step in
-    `steps` that the model's response actually included - a step the
-    model's JSON array omits simply isn't a key in the returned dict
-    (callers treat that the same as a failed vote for that one step,
-    never as "missing"; see structural_validator's voting logic).
+    `steps` that the model's response actually included AND whose "step"
+    value exactly matches one of the names being scored - a response
+    entry naming anything else is dropped (logged, not raised) rather
+    than trusted, since there is no API-level enum constraint here the
+    way Gemini's responseSchema provided one; callers already treat an
+    omitted step the same as a failed vote for it (never as "missing"),
+    so a renamed/hallucinated step name degrades the same safe way.
     section_index is the 1-based index (per text_checks.split_sections)
     of the draft section that primarily addresses that step, or None when
     its coverage is missing. Used by structural_validator to flag
@@ -498,18 +609,18 @@ def classify_all_steps_coverage(
     all_step_names (every step's name, steps included, in order) gives
     the model the context to tell "this is distinctly step N's own
     topic" apart from "this merely overlaps with a different step's
-    topic" - confirmed live (against MiniMax) that a summary/conclusion-
-    style step was otherwise credited just because the facts it would
-    summarize already existed in other, genuinely-present sections
-    (Writing Assistant Build Plan, Revision 16, ISS-05).
+    topic" - confirmed live (against the self-hosted MiniMax model) that
+    a summary/conclusion-style step was otherwise credited just because
+    the facts it would summarize already existed in other, genuinely-
+    present sections (Writing Assistant Build Plan, Revision 16, ISS-05).
 
     question (the actual question this draft is answering) lets the
     model reject generic-sounding content when the draft is actually
     about a different pest/disease/crop than the question asks about -
-    confirmed live (against MiniMax) that a pest question's answer was
-    credited by an unrelated disease's draft almost in full, since "use
-    cultural measures" reads as plausible for any pest/disease in
-    isolation (Revision 16, ISS-10)."""
+    confirmed live (against the self-hosted MiniMax model) that a pest
+    question's answer was credited by an unrelated disease's draft
+    almost in full, since "use cultural measures" reads as plausible for
+    any pest/disease in isolation (Revision 16, ISS-10)."""
     sections = text_checks.split_sections(draft_text)
     numbered_draft = "\n\n".join(f"[{i}] {s}" for i, s in enumerate(sections, start=1))
     payload = {
@@ -531,42 +642,89 @@ def classify_all_steps_coverage(
         temperature=0.0,
         call_name="classify_all_steps_coverage",
         timeout=timeout,
-        # Hedge at the same 60% point of the budget that the flat
-        # defaults already sit at (_HEDGE_DELAY_SECONDS / GEMINI_COVERAGE_
-        # TIMEOUT_SECONDS = 18/30 = 0.6) - a short draft hedges exactly
-        # when it does today; a long one defers the hedge instead of
-        # firing a duplicate call early on a request already expected to
-        # run long.
+        reasoning_effort=_JUDGMENT_EFFORT,
+        # Hedge at 60% of the budget (18s on the 30s default), so a long
+        # draft defers the hedge instead of firing a duplicate call early
+        # on a request already expected to run long.
         hedge_delay=timeout * 0.6,
-        response_schema=_step_coverage_response_schema([s.step for s in steps]),
-        thinking_level="medium",
+        **_forced_tool(
+            "record_step_coverage",
+            "Record one coverage verdict per step in steps_to_score.",
+            {
+                "type": "object",
+                "properties": {
+                    "step": {"type": "string", "enum": [s.step for s in steps]},
+                    "evidence": {"type": "string"},
+                    "coverage": {"type": "string", "enum": ["covered", "partial", "missing"]},
+                    "section_index": {"type": ["integer", "null"]},
+                },
+                "required": ["step", "evidence", "coverage", "section_index"],
+                "additionalProperties": False,
+            },
+        ),
     )
+    expected_step_names = {s.step for s in steps}
     try:
-        parsed = json.loads(content)
+        parsed = _apply_evidence_rules(_results(content))
         results: dict[str, tuple[StepCoverage, int | None]] = {}
         for item in parsed:
+            step_name = item["step"]
+            if step_name not in expected_step_names:
+                # Only reachable when the model skipped the forced tool
+                # (whose enum constrains step names) - treated as a vote-
+                # miss, same fail-closed degradation as an omitted step.
+                log.warning(
+                    "classify_all_steps_coverage: response named an unexpected step %r - dropped, not guessed at",
+                    step_name,
+                )
+                continue
             coverage = StepCoverage(item["coverage"])
             section_index = item.get("section_index")
-            results[item["step"]] = (coverage, int(section_index) if section_index is not None else None)
+            results[step_name] = (coverage, int(section_index) if section_index is not None else None)
         return results
     except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         raise LLMUnavailableError(f"Could not parse step-coverage response: {exc}") from exc
 
 
+def _norm_evidence(text: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+
+
+def _apply_evidence_rules(items: list) -> list:
+    """Each verdict comes with the draft sentence the model cites for it.
+    A non-missing verdict citing nothing, or a "partial" one citing the
+    same sentence another step is "covered" by, is downgraded to missing:
+    live, MiniMax credited a removed decision/chemical-control step as
+    partial on the strength of the sibling step's own sentence ("Once the
+    threshold is crossed, spray ..."). Items without an evidence field
+    (the model skipped the tool) are left as the model gave them."""
+    cited = [(item, _norm_evidence(item["evidence"])) for item in items if isinstance(item.get("evidence"), str)]
+    covered = [ev for item, ev in cited if item.get("coverage") == "covered" and ev]
+    for item, ev in cited:
+        if item.get("coverage") == "missing":
+            continue
+        borrowed = item.get("coverage") == "partial" and any(ev in other or other in ev for other in covered)
+        if not ev or borrowed:
+            item["coverage"], item["section_index"] = "missing", None
+    return items
+
+
 # How long a single call runs before a second, independent attempt
-# fires in parallel - originally carried over from the MiniMax tuning
-# (chosen there to sit just past that model's own typical 2-7s latency).
-# Re-tuned for Gemini's own call shape: since classify_all_steps_coverage
-# now scores the whole 10-step checklist in one call (thinkingLevel
-# "medium"), live-measured latency for that call alone ranges ~5-15s even
-# on ordinary drafts - the old 8s delay would hedge (double the real
-# network calls) on a large fraction of perfectly healthy requests, not
-# just genuinely stuck ones. 18s sits comfortably past that measured
-# range while still well under GEMINI_COVERAGE_TIMEOUT_SECONDS (30s), so
-# a truly stuck call still gets hedged before its timeout, but a normal
-# one no longer pays for a redundant duplicate call. This is a hedge, not
-# a retry: both attempts race, and whichever succeeds first wins.
-_HEDGE_DELAY_SECONDS = 18.0
+# fires in parallel (both race; the first success wins). Live, the
+# rewrite at its effort level has a long tail: 15 runs, median 3.9s,
+# 2 over 8s, one at 31.5s (runaway thinking) - hedging at 8s rescues the
+# tail at the cost of a duplicate call on roughly 1 in 7.
+_HEDGE_DELAY_SECONDS = 8.0
+
+# MiniMax's documented behavior (and this repo's own live experience in
+# apis/answer-check) is that the model reasons before answering, and
+# that reasoning counts against max_completion_tokens - a limit sized
+# only for the final answer can be exhausted entirely by reasoning,
+# returning empty content with finish_reason="length" rather than a
+# short answer. 8192 matches answer-check's own hard-won
+# MINIMAX_MIN_TOKENS default. UNVERIFIED for M3.1-Flash specifically -
+# re-tune once live-tested.
+_MAX_COMPLETION_TOKENS = 8192
 
 
 def _chat_completion(
@@ -574,49 +732,42 @@ def _chat_completion(
     call_name: str = "unknown",
     timeout: float | None = None,
     hedge_delay: float | None = None,
-    response_schema: dict | None = None,
-    thinking_level: str | None = None,
     **kwargs,
 ) -> str:
-    if not config.GEMINI_API_KEY:
-        raise LLMUnavailableError("GEMINI_API_KEY is not set")
+    if not config.MINIMAX_API_KEY:
+        raise LLMUnavailableError("MINIMAX_API_KEY is not set")
 
-    budget = timeout if timeout is not None else config.GEMINI_TIMEOUT_SECONDS
+    budget = timeout if timeout is not None else config.MINIMAX_TIMEOUT_SECONDS
     # Most callers get the flat, empirically-tuned default - only a
     # caller whose own budget scales with input size (currently just
     # classify_all_steps_coverage) passes a bigger one, so a call already
     # expected to run long doesn't also pay for an early duplicate hedge.
     delay_before_hedge = hedge_delay if hedge_delay is not None else _HEDGE_DELAY_SECONDS
-    url = f"{config.GEMINI_BASE_URL.rstrip('/')}/models/{config.GEMINI_MODEL}:generateContent"
-    # The key goes in a header, not the URL query string, so it never
-    # ends up in access logs or history the way a ?key= param would.
-    headers = {"Content-Type": "application/json", "x-goog-api-key": config.GEMINI_API_KEY}
+    url = config.MINIMAX_URL
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {config.MINIMAX_API_KEY}"}
 
-    # messages keeps the same system/user shape every call site already
-    # uses - translated here into Gemini's own shape (a separate
-    # systemInstruction field, plus a "contents" list of role/parts
-    # turns) so no call site had to change.
-    system_instruction = next((m["content"] for m in messages if m["role"] == "system"), None)
-    contents = [{"role": m["role"], "parts": [{"text": m["content"]}]} for m in messages if m["role"] != "system"]
-    generation_config = {"seed": config.GEMINI_SEED, **kwargs}
-    if response_schema is not None:
-        # Live-confirmed (unlike MiniMax) Gemini returns clean JSON with
-        # no markdown fence at all under this - a whole failure mode
-        # (_strip_markdown_fence below) this removes for every call that
-        # uses it. Every JSON-returning call site passes this now.
-        generation_config["responseMimeType"] = "application/json"
-        generation_config["responseSchema"] = response_schema
-    if thinking_level is not None:
-        # "low"/"medium"/"high" - live-confirmed accepted by the real API.
-        # Tuned per call site: "medium" where a harder judgment call
-        # measurably benefited from it (classify_all_steps_coverage - see
-        # its own comment), "low" everywhere else that's either simple
-        # classification or has its own deterministic guardrail layer
-        # backing it up.
-        generation_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
-    payload = {"contents": contents, "generationConfig": generation_config}
-    if system_instruction:
-        payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+    payload = {
+        "model": config.MINIMAX_MODEL,
+        "messages": messages,
+        # MiniMax's own documented range is (0, 1] - exclusive of 0.
+        # 0.0 (what every call site here would otherwise pass, matching
+        # every other call site's determinism intent) is OUT OF RANGE
+        # and would be rejected outright; 0.1 matches apis/answer-check's
+        # own proven-in-production value against this exact proxy.
+        # kwargs (a call site's own temperature=0.0) is intentionally
+        # overridden below, not merged - the call sites keep writing
+        # temperature=0.0 to make their determinism intent obvious at
+        # the call site, same as before the swap, while this one place
+        # is responsible for knowing the proxy's real range.
+        "temperature": 0.1,
+        "max_completion_tokens": _MAX_COMPLETION_TOKENS,
+        # Keeps the model's internal reasoning out of `content` - this
+        # team's own answer-check comment: "reasoning_split must stay
+        # on" against this exact proxy, or reasoning text leaks into the
+        # answer and/or eats the token budget meant for the real answer.
+        "reasoning_split": True,
+        **{k: v for k, v in kwargs.items() if k != "temperature"},
+    }
 
     # Input size, not output - what we send, to correlate a slow/timed-out
     # call with how much the model had to read. Logged on failure only, so
@@ -625,10 +776,10 @@ def _chat_completion(
 
     # One deadline for the whole logical call, primary + hedge/retry. A
     # second attempt gets only what's left of the budget rather than a
-    # fresh full one - otherwise a hedge fired at _HEDGE_DELAY_SECONDS
-    # stretched one call to ~48s on a 30s budget, and with the structural
-    # vote's sequential 3rd call on top, a single request could approach
-    # two minutes on a slow host.
+    # fresh full one - otherwise a hedge fired at delay_before_hedge
+    # stretched one call to roughly double its configured budget, and
+    # with the structural vote's sequential 3rd call on top, a single
+    # request could approach two minutes on a slow host.
     deadline = time.monotonic() + budget
 
     def _attempt(attempt_num: int) -> str:
@@ -644,40 +795,32 @@ def _chat_completion(
             try:
                 response = _post(url, json=payload, headers=headers, timeout=attempt_timeout)
                 response.raise_for_status()
-                data = response.json()
-                candidates = data.get("candidates") or []
-                if not candidates:
-                    block_reason = (data.get("promptFeedback") or {}).get("blockReason", "no candidates returned")
-                    raise LLMUnavailableError(f"Gemini returned no candidates ({block_reason})")
-                parts = candidates[0].get("content", {}).get("parts") or []
-                text = "".join(p.get("text", "") for p in parts)
-                if not text:
-                    raise LLMUnavailableError(
-                        f"Gemini candidate had no text (finishReason={candidates[0].get('finishReason')})"
-                    )
-                return _strip_markdown_fence(text)
-            except httpx.HTTPError as exc:
+                content = _extract_content(response)
+                return _strip_markdown_fence(content)
+            except (httpx.HTTPError, _RetryableProxyError) as exc:
                 elapsed = time.monotonic() - t0
                 log.warning(
                     "%s failed after %.1fs on attempt %d (budget %.0fs, input %d chars, model %s): %s",
-                    call_name, elapsed, attempt_num, attempt_timeout, content_chars, config.GEMINI_MODEL, exc,
+                    call_name, elapsed, attempt_num, attempt_timeout, content_chars, config.MINIMAX_MODEL, exc,
                 )
-                # A 4xx (bad key, bad request, 429 quota exhausted) will
-                # fail the same way on an immediate second attempt - and a
-                # 429 retry only adds load to the exhausted quota. Raised as
-                # LLMUnavailableError so it's final, never hedged/retried.
-                # 408 is a timeout, retried like any other stall.
+                # A 4xx (bad key, bad request) will fail the same way on
+                # an immediate second attempt. Raised as
+                # LLMUnavailableError so it's final, never hedged/
+                # retried. 408 is a timeout, retried like any other
+                # stall. A _RetryableProxyError is, by construction,
+                # always worth retrying - it falls through to `raise`
+                # below unchanged.
                 if isinstance(exc, httpx.HTTPStatusError):
                     status = exc.response.status_code
                     if 400 <= status < 500 and status != 408:
-                        raise LLMUnavailableError(f"Gemini call failed: {exc}") from exc
+                        raise LLMUnavailableError(f"MiniMax call failed: {exc}") from exc
                 raise
             except (KeyError, IndexError, ValueError) as exc:
                 # Not retried/hedged - a response DID come back, just not
                 # shaped as expected. Reattempting the identical request
                 # would just reproduce the same malformed response, unlike
                 # a genuine network-level failure or stall.
-                raise LLMUnavailableError(f"Gemini call failed: {exc}") from exc
+                raise LLMUnavailableError(f"MiniMax call failed: {exc}") from exc
 
     # Not a `with` block on purpose: Executor.__exit__ calls
     # shutdown(wait=True), which would block the winning, fast attempt's
@@ -686,7 +829,7 @@ def _chat_completion(
     # winning result return immediately; the loser's thread simply runs
     # to its own natural end (bounded by its own httpx timeout) and is
     # discarded.
-    racer = ThreadPoolExecutor(max_workers=2, thread_name_prefix="gemini-hedge")
+    racer = ThreadPoolExecutor(max_workers=2, thread_name_prefix="minimax-hedge")
     try:
         pending = {racer.submit(_attempt, 1)}
         attempts_started = 1
@@ -705,7 +848,7 @@ def _chat_completion(
                     return fut.result()
                 except LLMUnavailableError as exc:
                     last_exc = exc  # malformed response or 4xx - final, no hedge
-                except httpx.HTTPError as exc:
+                except (httpx.HTTPError, _RetryableProxyError) as exc:
                     last_exc = exc
                     if attempts_started < 2:
                         pending.add(racer.submit(_attempt, 2))
@@ -716,13 +859,13 @@ def _chat_completion(
             for fut in done:
                 try:
                     return fut.result()
-                except (LLMUnavailableError, httpx.HTTPError) as exc:
+                except (LLMUnavailableError, httpx.HTTPError, _RetryableProxyError) as exc:
                     last_exc = exc
     finally:
         racer.shutdown(wait=False)
 
     log.error(
         "%s failed after exhausting all attempts (budget %.0fs, input %d chars, model %s): %s",
-        call_name, budget, content_chars, config.GEMINI_MODEL, last_exc,
+        call_name, budget, content_chars, config.MINIMAX_MODEL, last_exc,
     )
-    raise LLMUnavailableError(f"Gemini call failed: {last_exc}") from last_exc
+    raise LLMUnavailableError(f"MiniMax call failed: {last_exc}") from last_exc

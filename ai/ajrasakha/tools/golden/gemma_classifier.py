@@ -1,4 +1,4 @@
-"""Gemma-based relevance filter, classification, and tie-breaker for Golden RAG pairs."""
+"""LLM-based relevance filter, classification, and tie-breaker for Golden RAG pairs."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import json
 import logging
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Literal, Optional
 
 import httpx
@@ -18,6 +20,27 @@ log = logging.getLogger(__name__)
 GEMMA_MODEL = os.getenv("GEMMA_MODEL", "google/gemma-4-26B-A4B-it")
 GEMMA_BASE_URL = os.getenv("GEMMA_BASE_URL", "http://100.100.108.44:8013/v1")
 GOLDEN_GEMMA_TIMEOUT_S = float(os.getenv("GOLDEN_GEMMA_TIMEOUT_S", "30"))
+
+V1_MINIMAX_API_KEY = os.getenv("GOLDEN_V1_MINIMAX_API_KEY", "")
+V1_MINIMAX_BASE_URL = os.getenv("GOLDEN_V1_MINIMAX_BASE_URL", "https://api.minimax.io/v1")
+V1_MINIMAX_MODEL = os.getenv("GOLDEN_V1_MINIMAX_MODEL", "MiniMax-M3.1-Flash")
+_use_v1_minimax: ContextVar[bool] = ContextVar("use_v1_minimax", default=False)
+
+
+@contextmanager
+def use_v1_classifier():
+    """Select the configured MiniMax classifier for the current v1 request."""
+    token = _use_v1_minimax.set(bool(V1_MINIMAX_API_KEY))
+    try:
+        yield
+    finally:
+        _use_v1_minimax.reset(token)
+
+
+def classifier_model() -> str:
+    return V1_MINIMAX_MODEL if _use_v1_minimax.get() else GEMMA_MODEL
+
+
 # LLM tie-breaker when this many or more share the winning class (2+)
 GOLDEN_TIE_BREAK_MIN = int(os.getenv("GOLDEN_TIE_BREAK_MIN", "2"))
 
@@ -148,22 +171,31 @@ Reply with JSON only, no markdown:
 
 
 async def _gemma_chat(prompt: str, *, max_tokens: int = 120) -> str:
-    url = f"{GEMMA_BASE_URL.rstrip('/')}/chat/completions"
+    use_minimax = _use_v1_minimax.get()
+    base_url = V1_MINIMAX_BASE_URL if use_minimax else GEMMA_BASE_URL
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    headers = {"Content-Type": "application/json"}
     payload = {
-        "model": GEMMA_MODEL,
+        "model": classifier_model(),
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.0,
         "max_tokens": max_tokens,
     }
+    if use_minimax:
+        headers["Authorization"] = f"Bearer {V1_MINIMAX_API_KEY}"
+        payload["reasoning_split"] = True
+        payload["max_tokens"] += 1024  # Allow room for MiniMax reasoning tokens.
     async with httpx.AsyncClient() as client:
         response = await client.post(
             url,
             json=payload,
-            headers={"Content-Type": "application/json"},
+            headers=headers,
             timeout=GOLDEN_GEMMA_TIMEOUT_S,
         )
         response.raise_for_status()
         result = response.json()
+    if use_minimax and (code := (result.get("base_resp") or {}).get("status_code")):
+        raise RuntimeError(f"MiniMax API returned status code {code}")
     return result["choices"][0]["message"]["content"]
 
 

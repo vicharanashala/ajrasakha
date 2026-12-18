@@ -780,6 +780,7 @@ async def _pending_vector_search_questions(
     k: int,
     index_filter: dict[str, Any],
     post_match: dict[str, Any],
+    embedding_field: str,
 ) -> list[dict[str, Any]]:
     """Vector search with index-safe pre-filter + $match for source/createdAt."""
     fetch_limit = max(30, k * 10)
@@ -787,7 +788,7 @@ async def _pending_vector_search_questions(
         {
             "$vectorSearch": {
                 "index": MONGODB_VECTOR_INDEX,
-                "path": "question_embedding",
+                "path": embedding_field,
                 "queryVector": query_vector,
                 "numCandidates": max(100, fetch_limit * 10),
                 "limit": fetch_limit,
@@ -974,6 +975,7 @@ async def pending_vector_search(
     exclude_question_id: str | None = None,
     created_before: datetime | None = None,
     top_k: int = PENDING_VECTOR_TOP_K,
+    embedding_field: str = "question_embedding",
 ) -> list[PendingQuestionCandidate]:
     crop, state = _normalize_crop_state(crop, state)
     index_filter = _pending_vector_index_filter(crop, state)
@@ -998,6 +1000,7 @@ async def pending_vector_search(
             k=top_k,
             index_filter=index_filter,
             post_match=post_match,
+            embedding_field=embedding_field,
         )
     except Exception as exc:
         log.warning("pending vector search failed: %s: %s", type(exc).__name__, exc)
