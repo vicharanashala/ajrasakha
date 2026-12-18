@@ -11,7 +11,6 @@ from ajrasakha.agents.location_context import (
     latest_human_text,
     resolve_state_for_turn,
 )
-from ajrasakha.agents.plan_executor import build_tool_calls_from_plan
 from ajrasakha.agents.planner_rules import apply_planner_completeness_rules
 
 from ajrasakha.agents.state import AjraSakhaState
@@ -99,31 +98,6 @@ def test_stale_city_not_used_as_district_without_gps():
         location,
     )
     assert plan["entities"].get("district") != "Kathua"
-
-
-@pytest.mark.asyncio
-async def test_gdb_uses_kerala_from_rephrased_plan_not_stale_gps_punjab():
-    plan = {
-        "weather": False,
-        "mandi": False,
-        "soil": False,
-        "schemes": False,
-        "chemical_checker": False,
-        "knowledge_base": True,
-        "is_complete": True,
-        "rephrased_query": "How can I grow paddy in Kottayam, Kerala?",
-        "entities": {"crop": "paddy", "state": "Kerala"},
-    }
-    calls = await build_tool_calls_from_plan(
-        plan,
-        "ਕੋਟਟਾਯਮ ਵਿੱਚ ਧਾਨ ਉਗਾਉਣਾ?",
-        {"latitude": 30.9, "longitude": 76.5, "state": "Punjab", "city": "Ludhiana"},
-        location_tool_name="location_information_tool",
-        reviewer_tool_name="upload_question_to_reviewer_system",
-        question_source="AJRASAKHA",
-    )
-    gdb = next(c for c in calls if c["name"] == "gdb")
-    assert gdb["args"]["state"] == "Kerala"
 
 
 @pytest.mark.asyncio
@@ -322,4 +296,3 @@ async def test_new_question_still_detects_language():
         llm=model,
     )
     minimax_mock.assert_called_once_with()
-

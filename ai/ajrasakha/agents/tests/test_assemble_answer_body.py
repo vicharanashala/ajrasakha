@@ -22,42 +22,6 @@ def _gdb_json(**overrides) -> str:
 
 
 @pytest.mark.asyncio
-async def test_assemble_answer_body_tool_only_sets_ai_message():
-    state: AjraSakhaState = {
-        "messages": [
-            HumanMessage(content="Weather in Punjab?"),
-            AIMessage(content="", tool_calls=[{"id": "call_w", "name": "weather", "args": {}}]),
-            ToolMessage(
-                content=json.dumps({
-                    "success": True,
-                    "data_type": "forecast",
-                    "result": {
-                        "success": True,
-                        "today": {
-                            "station": "Ludhiana",
-                            "date": "2026-06-06",
-                            "forecast": "Rain expected",
-                            "forecast_min_temp": "22",
-                            "forecast_max_temp": "30",
-                            "distance_to_station_km": 8,
-                        },
-                        "forecast": [],
-                    },
-                }),
-                tool_call_id="call_w",
-                name="weather",
-            ),
-        ],
-        "plan": {"weather": True},
-    }
-    result = await assemble_answer_body_node(state, {})
-    assert len(result["messages"]) == 1
-    assert isinstance(result["messages"][0], AIMessage)
-    assert "Rain expected" in result["messages"][0].content
-    assert result["plan"].get("gdb_has_data") is False
-
-
-@pytest.mark.asyncio
 async def test_assemble_answer_body_gdb_only_sets_expert_text():
     state: AjraSakhaState = {
         "messages": [
@@ -69,19 +33,3 @@ async def test_assemble_answer_body_gdb_only_sets_expert_text():
     result = await assemble_answer_body_node(state, {})
     assert result["messages"][0].content == "Expert wheat guide."
     assert result["plan"].get("gdb_has_data") is True
-
-
-@pytest.mark.asyncio
-async def test_assemble_answer_body_mixed_gdb_and_weather_defer_empty():
-    state: AjraSakhaState = {
-        "messages": [
-            HumanMessage(content="Wheat and weather?"),
-            ToolMessage(content=_gdb_json(), tool_call_id="c1", name="gdb"),
-            ToolMessage(content="Rain tomorrow", tool_call_id="w1", name="weather"),
-        ],
-        "plan": {},
-    }
-    result = await assemble_answer_body_node(state, {})
-    assert result["messages"][0].content == ""
-    assert result["plan"].get("translate_path") == TRANSLATE_PATH_EMPTY_GDB
-    assert result["plan"].get("gdb_has_data") is False

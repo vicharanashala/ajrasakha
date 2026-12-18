@@ -11,7 +11,7 @@ load_dotenv()
 # Shared MiniMax configuration for the LangGraph agents.
 MINIMAX_BASE_URL = os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1")
 MINIMAX_API_KEY = os.getenv("MINIMAX_API_KEY", "")
-MINIMAX_MODEL = os.getenv("MINIMAX_MODEL", "MiniMax-M3.1-Flash")
+MINIMAX_MODEL = os.getenv("MINIMAX_MODEL", "MiniMax-M4")
 
 # Task-specific model assignments
 # All models use MiniMax for consistent performance across all tasks.

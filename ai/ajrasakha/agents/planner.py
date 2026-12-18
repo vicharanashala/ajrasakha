@@ -20,6 +20,7 @@ from langchain_core.runnables import RunnableConfig, patch_config
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 from pydantic import BaseModel, Field, field_validator
 
+from ajrasakha.agents.ui_redirect import redirect_column
 from ajrasakha.agents.config import PLANNER_MODEL, resolve_thread_id, resolve_user_id, get_minimax_chat_model
 from ajrasakha.agents.thread_logging import (
     begin_conversation_turn,
@@ -1189,15 +1190,12 @@ def route_after_planner(state: AjraSakhaState) -> str:
         return "abusive_word_reply"
     if plan.get("is_follow_up"):
         return "follow_up"
+    # Before clarification: never ask for a crop only to send the farmer to a tab.
+    if redirect_column(plan):
+        return "ui_redirect"
     if not plan.get("is_complete", True):
         return "clarify"
-    return "ensure_location"
-
-
-def route_after_ensure_location(state: AjraSakhaState) -> str:
-    plan = state.get("plan") or {}
-    is_greeting = plan.get("is_greeting") or plan.get("reasoning") == "greeting"
-    if plan.get("is_agriculture_related") is False and not is_greeting:
+    if plan.get("is_agriculture_related") is False and not plan.get("is_greeting"):
         return "upload_reviewer_only"
     return "execute_plan"
 
