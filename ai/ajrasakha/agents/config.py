@@ -13,6 +13,12 @@ MINIMAX_BASE_URL = os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1")
 MINIMAX_API_KEY = os.getenv("MINIMAX_API_KEY", "")
 MINIMAX_MODEL = os.getenv("MINIMAX_MODEL", "MiniMax-M4")
 
+# Bodhan AI translates English answers into Indian languages. Without a key, MiniMax does.
+BODHAN_TRANSLATE_API_KEY = os.getenv("BODHAN_TRANSLATE_API_KEY", "")
+BODHAN_TRANSLATE_URL = os.getenv(
+    "BODHAN_TRANSLATE_URL", "https://api.bodhan.ai/v1/chat/completions"
+)
+
 # Task-specific model assignments
 # All models use MiniMax for consistent performance across all tasks.
 SYNTHESIZE_MODEL = MINIMAX_MODEL      # Fast rephrasing/simple synthesis
