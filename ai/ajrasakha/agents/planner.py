@@ -92,6 +92,17 @@ _GREETING_RE = re.compile(
 
 
 class PlannerEntitiesOutput(BaseModel):
+    # MiniMax tool calls sometimes encode an absent value as {}.
+    @field_validator("crop", "state", "district", mode="before")
+    @classmethod
+    def normalize_empty_text(cls, value: object) -> object:
+        return None if value == {} else value
+
+    @field_validator("chemicals", "places", mode="before")
+    @classmethod
+    def normalize_empty_list(cls, value: object) -> object:
+        return [] if value == {} else value
+
     crop: Optional[str] = None
     state: Optional[str] = None
     district: Optional[str] = None
@@ -107,13 +118,20 @@ class PlannerEntitiesOutput(BaseModel):
 
 
 class PlannerOutput(BaseModel):
-    @field_validator("follow_up_question", "follow_up_type", "main_question", mode="before")
+    @field_validator(
+        "follow_up_question", "follow_up_type", "main_question", "reasoning", mode="before"
+    )
     @classmethod
     def normalize_empty_optional_text(cls, value: object) -> object:
         # MiniMax tool calls sometimes encode an absent optional string as {}.
         if isinstance(value, dict) and not value:
             return None
         return value
+
+    @field_validator("missing_info", mode="before")
+    @classmethod
+    def normalize_empty_missing_info(cls, value: object) -> object:
+        return [] if value == {} else value
 
     domains: list[str] = Field(
         default_factory=lambda: ["General"],

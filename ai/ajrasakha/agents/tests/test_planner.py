@@ -534,3 +534,21 @@ def test_compiled_graph_uses_planner_pipeline_by_default():
     assert "assemble_answer_body" in graph.nodes
     assert "synthesize" not in graph.nodes
     assert "translate_answer" in graph.nodes
+
+
+def test_planner_output_accepts_empty_objects_for_absent_values():
+    from ajrasakha.agents.planner import PlannerOutput
+
+    output = PlannerOutput(
+        entities={"crop": "Paddy", "state": {}, "district": {}, "chemicals": {}, "places": {}},
+        reasoning={},
+        missing_info={},
+    )
+
+    assert output.entities.crop == "Paddy"
+    assert output.entities.state is None
+    assert output.entities.district is None
+    assert output.entities.chemicals == []
+    assert output.entities.places == []
+    assert output.reasoning is None
+    assert output.missing_info == []
