@@ -212,8 +212,9 @@ async def test_state_never_carries_forward_during_clarify_loop():
     ):
         res = await planner_node(state, RunnableConfig())
     new_plan = res["plan"]
-    # The location is the farmer profile only (none here), never the earlier turn's.
-    assert new_plan["entities"].get("state") is None
+    # No profile here: the default location, never the earlier turn's.
+    assert new_plan["entities"]["state"] == "Punjab"
+    assert new_plan["entities"]["district"] == "Rupnagar"
     assert new_plan["entities"].get("crop") == "Onion"
 
 

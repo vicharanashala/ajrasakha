@@ -77,6 +77,7 @@ from ajrasakha.agents.prompts import PLANNER_SYSTEM_PROMPT
 from ajrasakha.agents.state import AjraSakhaState, PlannerEntities, PlannerPlan
 from ajrasakha.agents.user_location import (
     load_user_location,
+    DEFAULT_LOCATION,
     maybe_persist_rephrased_query,
     maybe_persist_resolved_location,
 )
@@ -922,7 +923,8 @@ async def planner_node(
 
         configurable = config.get("configurable") or {}
         user_id = resolve_user_id(config) or configurable.get("phone_number")
-        stored_location = load_user_location(user_id) if user_id else None
+        profile_location = load_user_location(user_id) if user_id else None
+        stored_location = profile_location or dict(DEFAULT_LOCATION)
         location_sources: dict[str, str | None] = {}
         trace_event(
             "planner_user_location_lookup",
@@ -1039,12 +1041,12 @@ async def planner_node(
         plan = ask_to_change_profile_location(plan, stored_location)
         if plan.get("follow_up_question") in PROFILE_LOCATION_MESSAGES:
             plan["follow_up_question"] = await _translate_profile_location_message(plan, config)
-        # Every answer is for the farmer profile location.
-        plan["location_from_profile"] = bool(stored_location)
+        # Every answer is for the farmer profile location, else the default one.
+        plan["location_from_profile"] = bool(profile_location)
         # Village/block are sent even without profile lat/long (the tools then geocode).
         plan["profile_coordinates"] = (
-            {k: stored_location.get(k) for k in ("latitude", "longitude", "village", "block")}
-            if stored_location
+            {k: profile_location.get(k) for k in ("latitude", "longitude", "village", "block")}
+            if profile_location
             else None
         )
 
