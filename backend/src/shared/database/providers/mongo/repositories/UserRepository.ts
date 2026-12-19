@@ -229,7 +229,10 @@ export class UserRepository implements IUserRepository {
     const roleChanged =
       userData.role !== undefined && userData.role !== existingUser.role;
     const updatedAt = new Date();
-    const {_id, ...sanitizedData} = userData;
+    const {_id, ...restData} = userData;
+    const sanitizedData = Object.fromEntries(
+      Object.entries(restData).filter(([, v]) => v !== undefined),
+    );
     const result = await this.usersCollection.updateOne(
       {_id: new ObjectId(userId)},
       {
