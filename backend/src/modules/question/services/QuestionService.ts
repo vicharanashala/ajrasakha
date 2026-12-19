@@ -3258,4 +3258,8 @@ export class QuestionService extends BaseService implements IQuestionService {
     const buffer = await workbook.xlsx.writeBuffer();
     return Buffer.from(buffer);
   }
+
+  async getQuestionSuggestions(query: string, limit = 8) {
+    return this.questionRepo.findQuestionSuggestions(query, limit);
+  }
 }

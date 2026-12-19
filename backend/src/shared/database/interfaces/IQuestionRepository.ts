@@ -1004,6 +1004,24 @@ export interface IQuestionRepository {
    * Count questions where details.state matches the given state name.
    */
   countByDetailsState(state: string): Promise<number>;
+
+  /**
+   * Fetch lightweight autosuggestions for the all-questions search bar.
+   */
+  findQuestionSuggestions(
+    query: string,
+    limit?: number,
+  ): Promise<IQuestionSuggestion[]>;
+}
+
+export interface IQuestionSuggestion {
+  _id: string;
+  question: string;
+  crop?: string;
+  state?: string;
+  domain?: string;
+  status?: string;
+  source?: string;
 }
 
 export interface IUserActivityMetrics {

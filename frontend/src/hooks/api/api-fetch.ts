@@ -39,13 +39,23 @@ export const apiFetch = async <T>(
   //   "Content-Type": "application/json",
   // };
 
-  // Add timeout to prevent hanging requests
+  // Add timeout to prevent hanging requests, while respecting caller abort signals (e.g. React Query)
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const callerSignal = options.signal;
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort();
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
 
   try {
     const res = await fetch(url, { ...options, headers, signal: controller.signal });
     clearTimeout(timeoutId);
+    callerSignal?.removeEventListener("abort", onCallerAbort);
 
     if (res.status === 204) {
       return undefined as T;

@@ -1058,4 +1058,22 @@ export interface IQuestionService {
    * @returns Excel file as Buffer, or null if no questions found
    */
   exportQuestionsByState(state: string): Promise<Buffer | null>;
+
+  /**
+   * Get lightweight autosuggestions for the all-questions search bar.
+   */
+  getQuestionSuggestions(
+    query: string,
+    limit?: number,
+  ): Promise<
+    {
+      _id: string;
+      question: string;
+      crop?: string;
+      state?: string;
+      domain?: string;
+      status?: string;
+      source?: string;
+    }[]
+  >;
 }

@@ -78,6 +78,22 @@ export class QuestionRepository implements IQuestionRepository {
    *  but we still avoid the extra round-trips on every init()). */
   private indexesEnsured = false;
 
+  /** In-memory autosuggestion index for fast (<2ms) prefix/substring search over 60k+ questions. */
+  private suggestionIndex: {
+    _id: string;
+    question: string;
+    crop?: string;
+    state?: string;
+    domain?: string;
+    status?: string;
+    source?: string;
+    searchQuestion: string;
+    searchMeta: string;
+  }[] = [];
+  private suggestionIndexLoadedAt = 0;
+  private suggestionIndexPromise: Promise<void> | null = null;
+  private readonly SUGGESTION_INDEX_TTL_MS = 5 * 60 * 1000;
+
   constructor(
     @inject(GLOBAL_TYPES.Database)
     private db: MongoDatabase,
@@ -11100,5 +11116,193 @@ export class QuestionRepository implements IQuestionRepository {
     };
 
     return this.QuestionCollection.countDocuments(filter);
+  }
+
+  private async refreshSuggestionIndex(): Promise<void> {
+    if (this.suggestionIndexPromise) {
+      return this.suggestionIndexPromise;
+    }
+
+    this.suggestionIndexPromise = (async () => {
+      try {
+        await this.init();
+        const cursor = this.QuestionCollection.find({
+          isTesting: { $ne: true },
+        })
+          .project({
+            _id: 1,
+            question: 1,
+            text: 1,
+            'details.crop': 1,
+            'details.state': 1,
+            'details.domain': 1,
+            threadId: 1,
+            status: 1,
+            source: 1,
+          })
+          .sort({ _id: -1 })
+          .batchSize(5000);
+
+        const nextIndex: typeof this.suggestionIndex = [];
+        for await (const doc of cursor as AsyncIterable<any>) {
+          const question = doc.question || doc.text || '';
+          const crop =
+            typeof doc.details?.crop === 'object'
+              ? doc.details.crop?.name || undefined
+              : doc.details?.crop || undefined;
+          const state = doc.details?.state || undefined;
+          const domain = Array.isArray(doc.details?.domain)
+            ? doc.details.domain.join(', ')
+            : doc.details?.domain || undefined;
+
+          nextIndex.push({
+            _id: doc._id.toString(),
+            question,
+            crop,
+            state,
+            domain,
+            status: doc.status || undefined,
+            source: doc.source || undefined,
+            searchQuestion: question.toLowerCase(),
+            searchMeta: `${crop ?? ''} ${state ?? ''} ${domain ?? ''} ${doc.threadId ?? ''}`.toLowerCase(),
+          });
+        }
+
+        this.suggestionIndex = nextIndex;
+        this.suggestionIndexLoadedAt = Date.now();
+      } finally {
+        this.suggestionIndexPromise = null;
+      }
+    })();
+
+    return this.suggestionIndexPromise;
+  }
+
+  /**
+   * Fetch lightweight autosuggestions matching a search query across question text,
+   * crop, state, domain, threadId, or ObjectId using the in-memory index.
+   */
+  async findQuestionSuggestions(
+    query: string,
+    limit = 8,
+  ): Promise<
+    {
+      _id: string;
+      question: string;
+      crop?: string;
+      state?: string;
+      domain?: string;
+      status?: string;
+      source?: string;
+    }[]
+  > {
+    const trimmed = query?.trim() ?? '';
+    if (trimmed.length < 2) {
+      return [];
+    }
+
+    // Fast-path O(1) lookup when the user pastes a 24-char ObjectId
+    if (isValidObjectId(trimmed)) {
+      await this.init();
+      const doc = await this.QuestionCollection.findOne(
+        { _id: new ObjectId(trimmed), isTesting: { $ne: true } },
+        {
+          projection: {
+            _id: 1,
+            question: 1,
+            'details.crop': 1,
+            'details.state': 1,
+            'details.domain': 1,
+            status: 1,
+            source: 1,
+          },
+        },
+      );
+      if (!doc) return [];
+      return [
+        {
+          _id: doc._id.toString(),
+          question: doc.question || (doc as any).text || '',
+          crop:
+            typeof doc.details?.crop === 'object'
+              ? (doc.details.crop as any)?.name || undefined
+              : doc.details?.crop || undefined,
+          state: doc.details?.state || undefined,
+          domain: Array.isArray(doc.details?.domain)
+            ? doc.details.domain.join(', ')
+            : doc.details?.domain || undefined,
+          status: doc.status || undefined,
+          source: doc.source || undefined,
+        },
+      ];
+    }
+
+    // Load index on first request; refresh in background after TTL (stale-while-revalidate)
+    if (this.suggestionIndexLoadedAt === 0) {
+      await this.refreshSuggestionIndex();
+    } else if (
+      Date.now() - this.suggestionIndexLoadedAt >
+      this.SUGGESTION_INDEX_TTL_MS
+    ) {
+      void this.refreshSuggestionIndex();
+    }
+
+    const fullQuery = trimmed.toLowerCase();
+    const terms = fullQuery.split(/\s+/).filter(Boolean);
+    const maxCandidates = Math.max(limit * 4, 32);
+
+    const candidates: {
+      item: (typeof this.suggestionIndex)[number];
+      score: number;
+    }[] = [];
+    let topScoreCount = 0;
+
+    for (let i = 0; i < this.suggestionIndex.length; i++) {
+      const item = this.suggestionIndex[i];
+
+      let allMatch = true;
+      let allInQuestion = true;
+      for (let t = 0; t < terms.length; t++) {
+        const term = terms[t];
+        const inQ = item.searchQuestion.includes(term);
+        if (!inQ) {
+          allInQuestion = false;
+          if (!item.searchMeta.includes(term)) {
+            allMatch = false;
+            break;
+          }
+        }
+      }
+
+      if (!allMatch) continue;
+
+      let score = 0;
+      if (item.searchQuestion.startsWith(fullQuery)) {
+        score = 3;
+        topScoreCount++;
+      } else if (allInQuestion && item.searchQuestion.includes(fullQuery)) {
+        score = 2;
+      } else if (allInQuestion) {
+        score = 1;
+      }
+
+      candidates.push({ item, score });
+
+      if (topScoreCount >= limit || candidates.length >= maxCandidates) {
+        break;
+      }
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+
+    return candidates.slice(0, limit).map(({ item }) => ({
+      _id: item._id,
+      question: item.question,
+      crop: item.crop,
+      state: item.state,
+      domain: item.domain,
+      status: item.status,
+      source: item.source,
+    }));
   }
 }
