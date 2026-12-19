@@ -10,6 +10,7 @@ import {AuditAction, AuditCategory, OutComeStatus, ModeratorAuditTrail} from '#r
 import {IQuestionRepository} from '#root/shared/database/interfaces/IQuestionRepository.js';
 import {IUserRepository} from '#root/shared/database/interfaces/IUserRepository.js';
 import {IQuestionSubmissionRepository} from '#root/shared/database/interfaces/IQuestionSubmissionRepository.js';
+import {IReRouteRepository} from '#root/shared/database/interfaces/IReRouteRepository.js';
 import {IAnswerRepository} from '#root/shared/database/interfaces/IAnswerRepository.js';
 import {IRequestRepository} from '#root/shared/database/interfaces/IRequestRepository.js';
 import {NotificationService} from '#root/modules/notification/services/NotificationService.js';
@@ -39,6 +40,7 @@ export class AllocationService extends BaseService {
     @inject(GLOBAL_TYPES.QuestionRepository) private readonly questionRepo: IQuestionRepository,
     @inject(GLOBAL_TYPES.UserRepository) private readonly userRepo: IUserRepository,
     @inject(GLOBAL_TYPES.QuestionSubmissionRepository) private readonly questionSubmissionRepo: IQuestionSubmissionRepository,
+    @inject(GLOBAL_TYPES.ReRouteRepository) private readonly reRouteRepo: IReRouteRepository,
     @inject(GLOBAL_TYPES.AnswerRepository) private readonly answerRepo: IAnswerRepository,
     @inject(GLOBAL_TYPES.RequestRepository) private readonly requestRepository: IRequestRepository,
     @inject(GLOBAL_TYPES.NotificationService) private readonly notificationService: NotificationService,
@@ -1191,7 +1193,6 @@ export class AllocationService extends BaseService {
         }
 
         // Update the question submission with queue only (history unchanged for author replacement)
-
         const updateResult = await this.questionSubmissionRepo.updateById(
           questionSubmission._id!.toString(),
           {
@@ -1463,11 +1464,9 @@ export class AllocationService extends BaseService {
 
       // Update database with queue and history changes
       const updateData: any = {
-        $set: {
-          queue: updatedQueue,
-          history: updatedHistory,
-          updatedAt: now,
-        },
+        queue: updatedQueue,
+        history: updatedHistory,
+        updatedAt: now,
       };
 
       if (question.isOnHold) {
@@ -2590,6 +2589,8 @@ export class AllocationService extends BaseService {
         stuckSubmissions,
         unallocatedSubmissions,
         answeredNeedingReviewer,
+        pendingReroutes,
+        delayedReroutes,
       ] = await Promise.all([
         // Fetch BOTH training and real questions (isAdmin=true bypasses the training
         // filter). Each question is then routed to the right expert pool by
@@ -2614,7 +2615,65 @@ export class AllocationService extends BaseService {
           undefined,
           true,
         ),
+        this.reRouteRepo.findPendingUnassignedReroutes(sources),
+        this.reRouteRepo.findDelayedAssignedReroutes(sources),
       ]);
+
+      // 1.1 Process delayed assigned reroutes (> 45 min): notify the rerouting moderator
+      if (delayedReroutes?.length) {
+        console.log(
+          `[${label}] Found ${delayedReroutes.length} delayed assigned reroute(s) exceeding 45 minutes`,
+        );
+        for (const item of delayedReroutes) {
+          const qId = item.questionId?.toString();
+          const modId = item.latestReroute?.reroutedBy?.toString();
+          const expertId = item.latestReroute?.reroutedTo?.toString();
+          if (!qId || !modId) continue;
+
+          try {
+            const expertUser = expertId
+              ? await this.userRepo.findById(expertId).catch(() => null)
+              : null;
+            const expertName = expertUser
+              ? `${(expertUser as any).firstName ?? ''} ${(expertUser as any).lastName ?? ''}`.trim() ||
+                (expertUser as any).email ||
+                expertId
+              : 'Assigned expert';
+
+            const message = `Expert ${expertName} has taken more than 45 minutes on the re-routed question`;
+            const title = 'Re-route SLA Exceeded';
+
+            await this.notificationService
+              .saveTheNotifications(
+                message,
+                title,
+                qId,
+                modId,
+                're-routed-delayed',
+              )
+              .catch((err: any) =>
+                console.error(
+                  `[${label}] Failed to notify moderator ${modId} for delayed reroute on ${qId}:`,
+                  err?.message,
+                ),
+              );
+
+            await this.reRouteRepo
+              .markRerouteDelayNotified(qId)
+              .catch((err: any) =>
+                console.error(
+                  `[${label}] Failed to mark delayNotifiedAt on reroute for question ${qId}:`,
+                  err?.message,
+                ),
+              );
+          } catch (err: any) {
+            console.error(
+              `[${label}] Error notifying moderator for delayed reroute on ${qId}:`,
+              err?.message,
+            );
+          }
+        }
+      }
 
       const byCreatedAt = (a: any, b: any) =>
         new Date((a.question?.createdAt ?? a.createdAt) as string).getTime() -
@@ -2627,7 +2686,8 @@ export class AllocationService extends BaseService {
       const totalWork =
         stuckSubmissions.length +
         unallocatedSubmissions.length +
-        answeredNeedingReviewer.length;
+        answeredNeedingReviewer.length +
+        pendingReroutes.length;
       //console.log('the total work coming====', totalWork);
       if (!totalWork) {
         return {
@@ -2638,7 +2698,7 @@ export class AllocationService extends BaseService {
       }
 
       console.log(
-        `[TimeBound] Stuck: ${stuckSubmissions.length}, Never-allocated: ${unallocatedSubmissions.length}, NeedReviewer: ${answeredNeedingReviewer.length}`,
+        `[${label}] PendingReroutes: ${pendingReroutes.length}, Stuck: ${stuckSubmissions.length}, Never-allocated: ${unallocatedSubmissions.length}, NeedReviewer: ${answeredNeedingReviewer.length}`,
       );
 
       // 2. Get all non-blocked experts ordered by workload (lowest first)
@@ -2758,8 +2818,12 @@ export class AllocationService extends BaseService {
       console.log('[TimeBound][diag] experts:', JSON.stringify(expertDiag));*/
 
       // ── Merge all lists into one priority queue ordered by question.createdAt ──
-      type WorkType = 'stuck' | 'openedIdle' | 'unallocated' | 'needsReviewer';
-      const workQueue: {type: WorkType; submission: any}[] = [
+      type WorkType = 'reroute' | 'stuck' | 'openedIdle' | 'unallocated' | 'needsReviewer';
+      const workQueue: {type: WorkType; submission?: any; reroute?: any}[] = [
+        ...pendingReroutes.map((r: any) => ({
+          type: 'reroute' as WorkType,
+          reroute: r,
+        })),
         ...stuckSubmissions.map((s: any) => ({
           type: 'stuck' as WorkType,
           submission: s,
@@ -2776,12 +2840,15 @@ export class AllocationService extends BaseService {
         })),
       ];
 
-      // Priority: never-allocated questions (and stuck/opened-idle reallocations)
+      // Priority: pending reroutes take first priority (-1) because a moderator has
+      // explicitly reassigned them and they are waiting for their chosen expert to free up.
+      // Next, never-allocated questions (and stuck/opened-idle reallocations)
       // must be fully processed BEFORE any needsReviewer (review-level) work, so
       // that available STF experts are consumed by never-allocated questions first.
       // Only once no never-allocated questions remain do reviewer assignments run.
-      // Within the same priority bucket, keep FIFO by question.createdAt.
+      // Within the same priority bucket, keep FIFO by question.createdAt / reroutedAt.
       const typePriority: Record<WorkType, number> = {
+        reroute: -1,
         stuck: 0,
         openedIdle: 0,
         unallocated: 0,
@@ -2791,14 +2858,12 @@ export class AllocationService extends BaseService {
         if (typePriority[a.type] !== typePriority[b.type]) {
           return typePriority[a.type] - typePriority[b.type];
         }
-        const aTime = new Date(
-          (a.submission.question?.createdAt ??
-            a.submission.createdAt) as string,
-        ).getTime();
-        const bTime = new Date(
-          (b.submission.question?.createdAt ??
-            b.submission.createdAt) as string,
-        ).getTime();
+        const aTime = a.type === 'reroute'
+          ? new Date(a.reroute.reroutedAt).getTime()
+          : new Date((a.submission.question?.createdAt ?? a.submission.createdAt) as string).getTime();
+        const bTime = b.type === 'reroute'
+          ? new Date(b.reroute.reroutedAt).getTime()
+          : new Date((b.submission.question?.createdAt ?? b.submission.createdAt) as string).getTime();
         return aTime - bTime;
       });
 
@@ -2830,7 +2895,65 @@ export class AllocationService extends BaseService {
       let unallocatedProcessed = 0;
       let unallocatedRemaining = unallocatedSubmissions.length;
 
-      for (const {type, submission} of workQueue) {
+      for (const item of workQueue) {
+        if (item.type === 'reroute') {
+          const r = item.reroute;
+          const qId = (r.questionId ?? r._id)?.toString();
+          const targetExpertId = r.reroutedTo?.toString();
+          const currentCount = provisionalCounts.get(targetExpertId) ?? 0;
+
+          if (currentCount < MAX_TIME_BOUND) {
+            try {
+              provisionalCounts.set(targetExpertId, currentCount + 1);
+              const now = new Date();
+
+              await this.reRouteRepo.assignPendingReroute(qId, targetExpertId);
+              await this.questionSubmissionRepo.setCurrentExpertAllocatedAt(qId, now);
+              await this.userRepo.updateReputationScore(targetExpertId, true);
+
+              await this.notificationService
+                .saveTheNotifications(
+                  'Moderator has re-routed a review for you',
+                  'Re-route review assigned',
+                  qId,
+                  targetExpertId,
+                  're-routed',
+                )
+                .catch((err: any) =>
+                  console.error(
+                    `[${label}] Failed to notify expert ${targetExpertId} for rerouted question ${qId}:`,
+                    err?.message,
+                  ),
+                );
+
+              writeSystemAllocationAudit(
+                qId,
+                r.question?.question ?? r.question?.text,
+                targetExpertId,
+                'reviewer',
+              );
+
+              initialAllocated++;
+              console.log(
+                `[${label}] Assigned pending reroute question ${qId} to expert ${targetExpertId}`,
+              );
+            } catch (err: any) {
+              console.error(
+                `[${label}] Failed to assign pending reroute for question ${qId}:`,
+                err?.message,
+              );
+              skipped++;
+            }
+          } else {
+            console.log(
+              `[${label}] Expert ${targetExpertId} is busy (active=${currentCount}) — pending reroute for question ${qId} remains queued`,
+            );
+            skipped++;
+          }
+          continue;
+        }
+
+        const {type, submission} = item;
         const questionId = submission.questionId?.toString();
         const question = submission.question;
         const sourceLabel =

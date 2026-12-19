@@ -118,7 +118,8 @@ export class NotificationService extends BaseService {
           'review_modified',
           're-routed-answer-created',
           're-routed-rejected-expert',
-          're-routed-rejected-moderator'
+          're-routed-rejected-moderator',
+          're-routed-delayed'
         ];
         
         const filteredNotifications = result.notifications.filter(

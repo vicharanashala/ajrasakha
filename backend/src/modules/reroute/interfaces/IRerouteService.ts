@@ -15,7 +15,7 @@ export interface IReRouteService {
     moderatorId: string,
     comment: string,
     status: RerouteStatus
-  ): Promise<void>;
+  ): Promise<{ isAssigned: boolean }>;
 
   /**
    * Get re-routed questions allocated to expert

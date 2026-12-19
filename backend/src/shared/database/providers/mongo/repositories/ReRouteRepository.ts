@@ -9,6 +9,7 @@ import {
   QuestionStatus,
   IReroute,
   IRerouteHistory,
+  QuestionSource,
   RerouteStatus,
 } from '#root/shared/interfaces/models.js';
 import {GLOBAL_TYPES} from '#root/types.js';
@@ -112,6 +113,7 @@ export class ReRouteRepository implements IReRouteRepository {
               $elemMatch: {
                 reroutedTo: new ObjectId(userId),
                 status: "pending",
+                isAssigned: { $ne: false },
               },
             },
           };
@@ -137,7 +139,10 @@ export class ReRouteRepository implements IReRouteRepository {
                   input: '$reroutes',
                   as: 'r',
                   cond: {
-                    $eq: ['$$r.reroutedTo', new ObjectId(userId)],
+                    $and: [
+                      { $eq: ['$$r.reroutedTo', new ObjectId(userId)] },
+                      { $ne: ['$$r.isAssigned', false] },
+                    ],
                   },
                 },
               },
@@ -729,6 +734,225 @@ export class ReRouteRepository implements IReRouteRepository {
   return result
     } catch (error) {
       throw new InternalServerError('eroor while fetching question details');
+    }
+  }
+
+  async findPendingUnassignedReroutes(
+    sources?: QuestionSource[],
+  ): Promise<any[]> {
+    try {
+      await this.init();
+      const pipeline: any[] = [
+        {
+          $match: {
+            reroutes: {
+              $elemMatch: {
+                status: 'pending',
+                isAssigned: false,
+              },
+            },
+          },
+        },
+        {
+          $addFields: {
+            latestReroute: { $arrayElemAt: ['$reroutes', -1] },
+          },
+        },
+        {
+          $match: {
+            'latestReroute.status': 'pending',
+            'latestReroute.isAssigned': false,
+          },
+        },
+        {
+          $lookup: {
+            from: 'questions',
+            localField: 'questionId',
+            foreignField: '_id',
+            as: 'question',
+          },
+        },
+        { $unwind: '$question' },
+        {
+          $match: {
+            'question.status': { $nin: ['closed', 'rejected', 'archived'] },
+            'question.isOnHold': { $ne: true },
+            ...(sources && sources.length > 0
+              ? { 'question.source': { $in: sources } }
+              : {}),
+          },
+        },
+        {
+          $sort: {
+            'latestReroute.reroutedAt': 1,
+          },
+        },
+        {
+          $project: {
+            _id: 1,
+            questionId: 1,
+            answerId: '$latestReroute.answerId',
+            reroutedTo: '$latestReroute.reroutedTo',
+            reroutedBy: '$latestReroute.reroutedBy',
+            reroutedAt: '$latestReroute.reroutedAt',
+            comment: '$latestReroute.comment',
+            source: '$question.source',
+            questionPriority: '$question.priority',
+            question: 1,
+          },
+        },
+      ];
+
+      return await this.ReRouteCollection.aggregate(pipeline).toArray();
+    } catch (error) {
+      throw new InternalServerError(
+        `Error while finding pending unassigned reroutes: ${error}`,
+      );
+    }
+  }
+
+  async assignPendingReroute(
+    questionId: string,
+    expertId: string,
+    session?: ClientSession,
+  ): Promise<void> {
+    try {
+      await this.init();
+      const now = new Date();
+      await this.ReRouteCollection.updateOne(
+        { questionId: new ObjectId(questionId) },
+        {
+          $set: {
+            'reroutes.$[elem].isAssigned': true,
+            'reroutes.$[elem].assignedAt': now,
+            'reroutes.$[elem].updatedAt': now,
+            updatedAt: now,
+          },
+        },
+        {
+          session,
+          arrayFilters: [
+            {
+              'elem.reroutedTo': new ObjectId(expertId),
+              'elem.status': 'pending',
+              'elem.isAssigned': false,
+            },
+          ],
+        },
+      );
+    } catch (error) {
+      throw new InternalServerError(
+        `Error while assigning pending reroute: ${error}`,
+      );
+    }
+  }
+
+  async findDelayedAssignedReroutes(
+    sources?: QuestionSource[],
+  ): Promise<any[]> {
+    try {
+      await this.init();
+      const fortyFiveMinAgo = new Date(Date.now() - 45 * 60 * 1000);
+
+      const pipeline: any[] = [
+        {
+          $match: {
+            reroutes: {
+              $elemMatch: {
+                status: 'pending',
+                isAssigned: { $ne: false },
+                delayNotifiedAt: { $in: [null, undefined] },
+              },
+            },
+          },
+        },
+        {
+          $addFields: {
+            latestReroute: { $arrayElemAt: ['$reroutes', -1] },
+          },
+        },
+        {
+          $match: {
+            'latestReroute.status': 'pending',
+            'latestReroute.isAssigned': { $ne: false },
+            'latestReroute.delayNotifiedAt': { $in: [null, undefined] },
+            $or: [
+              { 'latestReroute.assignedAt': { $lte: fortyFiveMinAgo } },
+              {
+                'latestReroute.assignedAt': { $in: [null, undefined] },
+                'latestReroute.reroutedAt': { $lte: fortyFiveMinAgo },
+              },
+            ],
+          },
+        },
+        {
+          $lookup: {
+            from: 'questions',
+            localField: 'questionId',
+            foreignField: '_id',
+            as: 'question',
+          },
+        },
+        { $unwind: '$question' },
+        {
+          $match: {
+            'question.status': { $nin: ['closed', 'rejected', 'archived'] },
+            'question.isOnHold': { $ne: true },
+            ...(sources && sources.length > 0
+              ? { 'question.source': { $in: sources } }
+              : {}),
+          },
+        },
+        {
+          $project: {
+            _id: 1,
+            questionId: 1,
+            latestReroute: 1,
+            'question.source': 1,
+            'question.question': 1,
+            'question.status': 1,
+          },
+        },
+      ];
+
+      return await this.ReRouteCollection.aggregate(pipeline).toArray();
+    } catch (error) {
+      throw new InternalServerError(
+        `Error while finding delayed assigned reroutes: ${error}`,
+      );
+    }
+  }
+
+  async markRerouteDelayNotified(
+    questionId: string,
+    session?: ClientSession,
+  ): Promise<void> {
+    try {
+      await this.init();
+      const now = new Date();
+      await this.ReRouteCollection.updateOne(
+        { questionId: new ObjectId(questionId) },
+        {
+          $set: {
+            'reroutes.$[elem].delayNotifiedAt': now,
+            'reroutes.$[elem].updatedAt': now,
+            updatedAt: now,
+          },
+        },
+        {
+          session,
+          arrayFilters: [
+            {
+              'elem.status': 'pending',
+              'elem.isAssigned': { $ne: false },
+            },
+          ],
+        },
+      );
+    } catch (error) {
+      throw new InternalServerError(
+        `Error while marking reroute delay notified: ${error}`,
+      );
     }
   }
 }

@@ -125,6 +125,9 @@ export class ReRouteController {
     const {questionId} = params;
     const {expertId,answerId,moderatorId,comment,status} = body;
     const expertDetails = await this.userSevice.getUserById(expertId);
+    const expertName = `${expertDetails?.firstName || ''} ${expertDetails?.lastName || ''}`.trim() || expertId;
+    const expertDisplay = expertDetails?.email ? `${expertName} (${expertDetails.email})` : expertName;
+
     let auditPayload : ModeratorAuditTrail= {
       category: AuditCategory.ANSWER,
       action: AuditAction.REROUTE_ANSWER,
@@ -142,20 +145,36 @@ export class ReRouteController {
         },
       changes:{
         after:{
-          expertDetails: {
-            name: `${expertDetails?.firstName} ${expertDetails?.lastName || ''}`.trim(),
-            email: expertDetails?.email,
-            role: expertDetails?.role,
-          }
+          expert: expertDisplay,
+          status: 'Queued',
         }
       },
       outcome: {
         status: OutComeStatus.SUCCESS,
       },
     };
-    try{
-      await this.reRouteService.addrerouteAnswer(questionId,expertId,answerId,moderatorId,comment,status as RerouteStatus)
-    } catch(err:any){
+    try {
+      const { isAssigned } = await this.reRouteService.addrerouteAnswer(
+        questionId,
+        expertId,
+        answerId,
+        moderatorId,
+        comment,
+        status as RerouteStatus,
+      );
+      auditPayload.changes = {
+        after: {
+          expert: expertDisplay,
+          status: isAssigned ? 'Assigned' : 'Queued',
+        },
+      };
+      this.auditTrailsService.createAuditTrail(auditPayload);
+      return {
+        message: isAssigned
+          ? 'Re routed succesfully'
+          : 'Re-route request queued. Expert is currently busy and will be assigned once available.',
+      };
+    } catch (err: any) {
       auditPayload = {
         ...auditPayload,
         outcome: {
@@ -174,8 +193,6 @@ export class ReRouteController {
         err?.message || 'Failed to allocate expert',
       );
     }
-    this.auditTrailsService.createAuditTrail(auditPayload);
-    return {message:"Re routed succesfully"}
   }
   @OpenAPI({
     summary: 'Get all re-routed allocated',
