@@ -115,9 +115,13 @@ def fetch_farmer_profile_location(user_id: str) -> dict[str, Any] | None:
     }
 
 
+# Used when the farmer profile has no location, so the farmer is never asked for one.
+DEFAULT_LOCATION = {"state": "Punjab", "district": "Rupnagar"}
+
+
 def load_user_location(user_id: str | None) -> dict[str, str] | None:
-    """The farmer profile location from the client API, or None (no fallback:
-    the planner then asks the farmer for the location)."""
+    """The farmer profile location from the client API, or None (the planner
+    then uses ``DEFAULT_LOCATION``)."""
     if not user_id:
         return None
     try:
