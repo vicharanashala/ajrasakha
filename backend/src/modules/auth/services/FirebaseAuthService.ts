@@ -73,7 +73,9 @@ export class ChangePasswordError extends Error {
 
 @injectable()
 export class FirebaseAuthService extends BaseService implements IAuthService {
-  private auth: any;
+  private get auth(): any {
+    return appConfig.enableFirebaseLogin ? getFirebaseAuth() : null;
+  }
   constructor(
     @inject(GLOBAL_TYPES.UserRepository)
     private userRepository: IUserRepository,
@@ -84,7 +86,7 @@ export class FirebaseAuthService extends BaseService implements IAuthService {
   ) {
     super(database);
     // Firebase Admin is only initialised when Firebase login is enabled, so its credentials are optional otherwise.
-    this.auth = appConfig.enableFirebaseLogin ? getFirebaseAuth() : null;
+    if (appConfig.enableFirebaseLogin) getFirebaseAuth();
   }
 
   // Verifies a bearer token from the active login provider and returns its claims.

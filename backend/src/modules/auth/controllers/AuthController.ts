@@ -32,10 +32,19 @@ import {
   CurrentUser,
   ForbiddenError,
   UseBefore,
+  Get,
+  BadRequestError,
 } from 'routing-controllers';
+import { IsBoolean } from 'class-validator';
 import { AUTH_TYPES } from '#auth/types.js';
 import { OpenAPI, ResponseSchema } from 'routing-controllers-openapi';
 import { appConfig } from '#root/config/app.js';
+import { setEnableLogin } from '#root/config/authSettings.js';
+
+class FirebaseLoginConfigBody {
+  @IsBoolean()
+  enableFirebaseLogin!: boolean;
+}
 
 @OpenAPI({
   tags: ['Authentication'],
@@ -133,6 +142,24 @@ export class AuthController {
       message: 'Review system user created successfully',
       user,
     };
+  }
+
+  @Get('/config/firebase-login')
+  getFirebaseLoginConfig() {
+    return { enableFirebaseLogin: appConfig.enableFirebaseLogin };
+  }
+  @Authorized()
+  @Patch('/config/login')
+  async updateLoginConfig(
+    @Body() body: FirebaseLoginConfigBody,
+    @CurrentUser() currentUser: IUser,
+  ) {
+    try {
+      const enableFirebaseLogin = await setEnableLogin(body.enableFirebaseLogin);
+      return { success: true, enableFirebaseLogin };
+    } catch (error) {
+      throw new BadRequestError(error instanceof Error ? error.message : String(error));
+    }
   }
 
   @OpenAPI({

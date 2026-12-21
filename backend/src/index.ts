@@ -15,10 +15,11 @@ import bodyParser from 'body-parser';
 import { useExpressServer, RoutingControllersOptions } from 'routing-controllers';
 import { appConfig } from './config/app.js';
 import { assertLocalAuthConfigured } from './utils/localAuthToken.js';
+import { initAuthSettings } from './config/authSettings.js';
 import { stripSensitiveResponseFields } from './utils/sensitiveResponseFields.js';
 import { requestValidationOptions } from './config/validation.js';
 import { loggingHandler } from './shared/middleware/loggingHandler.js';
-import { HttpErrorHandler } from './shared/index.js';
+import { HttpErrorHandler, globalErrorHandler } from './shared/index.js';
 import { loadAppModules } from './bootstrap/loadModules.js';
 import { printStartupSummary } from './utils/logDetails.js';
 import type { CorsOptions } from 'cors';
@@ -105,6 +106,8 @@ app.use((req, res, next) => {
   next();
 });
 
+await initAuthSettings();
+
 const { controllers, validators } = await loadAppModules(
   appConfig.module.toLowerCase(),
 );
@@ -123,7 +126,8 @@ const moduleOptions: RoutingControllersOptions = {
   routePrefix: appConfig.routePrefix,
   authorizationChecker: authorizationChecker,
   currentUserChecker,
-  defaultErrorHandler: true,
+  // Off so our global HttpErrorHandler sends the response, not routing-controllers' default one.
+  defaultErrorHandler: false,
   development: appConfig.isDevelopment,
   validation: requestValidationOptions,
   cors: corsOptions,
@@ -225,6 +229,14 @@ app.use(
     theme: 'elysiajs',
   }),
 );
+
+// Global error handler: must be registered after every route and middleware.
+app.use(globalErrorHandler);
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+  Sentry.captureException(reason);
+});
 
 assertLocalAuthConfigured();
 const server = http.createServer(app);
