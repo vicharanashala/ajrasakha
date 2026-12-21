@@ -14,7 +14,7 @@ import {
   HttpError,
   UnauthorizedError,
 } from 'routing-controllers';
-import {Request, Response} from 'express';
+import {NextFunction, Request, Response} from 'express';
 import {JSONSchema} from 'class-validator-jsonschema';
 import { Type } from 'class-transformer';
 import * as Sentry from '@sentry/node';
@@ -131,121 +131,67 @@ class BadRequestErrorResponse {
   errors?: ValidationErrorResponse;
 }
 
-@Middleware({type: 'after'})
-export class HttpErrorHandler implements ExpressErrorMiddlewareInterface {
-  error(error: any, request: Request, response: Response): void {
-    let eventId;
+export const GENERIC_ERROR_MESSAGE = 'Internal Server Error!';
+export function handleError(error: any, request: Request, response: Response): void {
+  const status: number =
+    error instanceof UnauthorizedError
+      ? 401
+      : typeof error?.httpCode === 'number'
+        ? error.httpCode
+        : typeof error?.status === 'number' // body-parser errors (413, 400 on bad JSON)
+          ? error.status
+          : 500;
+  const isClientError = status >= 400 && status < 500;
+
+  let eventId: string | undefined;
+  if (!isClientError) {
     try {
       eventId = Sentry.captureException(error);
-      console.log(`Error captured by Sentry in HttpErrorHandler with ID: ${eventId}`);
     } catch (sentryError) {
-      console.error('Failed to capture error with Sentry in HttpErrorHandler:', sentryError);
-    }
-
-    logger.error({
-      message: error.message,
-      errors: error.errors,
-      stack: error.stack,
-      status: error.httpCode || 500,
-      sentryEventId: eventId || 'unknown',
-    });
-    
-    if (response.headersSent) {
-      // If the response is already sent, don't try to send again
-      return;
-    }
-    // class CustomValidationError {
-    //     errors: ValidationError[];
-    // }
-
-    // /* CustomErrorHandler class - error method */
-    // if (
-    //     'errors' in error &&
-    //     error.errors[0] instanceof ValidationError
-    // ) {
-    //     const errorMessages: { [x: string]: string }[] = findProp(
-    //         error,
-    //         'constraints',
-    //     );
-
-    //     response
-    //         .status(400)
-    //         .json(new ErrorResponse(getValues(errorMessages)));
-    // } else {
-    //     response
-    //         .status(error.httpCode)
-    //         .json(new ErrorResponse<null>(null, error.message));
-    // }
-    // function findProp(obj: any, key: string, result: any[] = []): any[] {
-    //     const proto = Object.prototype;
-    //     const ts = proto.toString;
-    //     const hasOwn = proto.hasOwnProperty.bind(obj);
-
-    //     if ('[object Array]' !== ts.call(result)) {
-    //         result = [];
-    //     }
-
-    //     for (let i in obj) {
-    //         if (hasOwn(i)) {
-    //             if (i === key) {
-    //                 result.push(obj[i]);
-    //             } else if (
-    //                 '[object Array]' === ts.call(obj[i]) ||
-    //                 '[object Object]' === ts.call(obj[i])
-    //             ) {
-    //                 findProp(obj[i], key, result);
-    //             }
-    //         }
-    //     }
-
-    //     return result;
-    // }
-
-    // function getValues(arrayOfObjects: { [x: string]: string }[]): string[] {
-    //     const result: string[] = [];
-
-    //     for (let item of arrayOfObjects) {
-    //         result.push(...Object.values(item));
-    //     }
-
-    //     return result;
-    // }
-
-    if (error instanceof UnauthorizedError) {
-      response
-        .status(401)
-        .json(
-          new ErrorResponse<null>(
-            'You are not authorized to access this resource.',
-            null,
-            eventId
-          ),
-        );
-    } else if (error instanceof HttpError) {
-      if (
-        'errors' in error &&
-        (error.errors as any)[0] instanceof ValidationError
-      ) {
-        response
-          .status(400)
-          .json(
-            new ErrorResponse<typeof error.errors>(error.message, error.errors, eventId),
-          );
-      } else {
-        response
-          .status(error.httpCode)
-          .json(new ErrorResponse<null>(error.message, null, eventId));
-      }
-    } else if (error instanceof Error) {
-      response.status(500).json(
-        new ErrorResponse<null>(error.message, null, eventId)
-      );
-    } else {
-      response
-        .status(500)
-        .json(new ErrorResponse<null>('An unexpected error occurred.', null, eventId));
+      console.error('Failed to capture error with Sentry:', sentryError);
     }
   }
+
+  logger.error({
+    method: request.method,
+    url: request.originalUrl,
+    message: error?.message ?? String(error),
+    errors: error?.errors,
+    stack: error?.stack,
+    status,
+    sentryEventId: eventId || 'none',
+  });
+
+  // If the response is already (partly) sent, there's nothing more we can send.
+  if (response.headersSent) return;
+
+  if (!isClientError) {
+    response.status(status >= 500 ? status : 500).json(new ErrorResponse<null>(GENERIC_ERROR_MESSAGE, null, eventId));
+    return;
+  }
+
+  if (error instanceof UnauthorizedError) {
+    response.status(401).json(new ErrorResponse<null>('You are not authorized to access this resource.'));
+  } else if (
+    error instanceof HttpError &&
+    Array.isArray((error as any).errors) &&
+    (error as any).errors[0] instanceof ValidationError
+  ) {
+    response.status(400).json(new ErrorResponse(error.message, (error as any).errors));
+  } else {
+    response.status(status).json(new ErrorResponse<null>(error?.message || GENERIC_ERROR_MESSAGE));
+  }
+}
+
+@Middleware({type: 'after'})
+export class HttpErrorHandler implements ExpressErrorMiddlewareInterface {
+  error(error: any, request: Request, response: Response, _next: NextFunction): void {
+    handleError(error, request, response);
+  }
+}
+
+export function globalErrorHandler(error: any, request: Request, response: Response, _next: NextFunction): void {
+  handleError(error, request, response);
 }
 
 export {DefaultErrorResponse, ValidationErrorResponse, BadRequestErrorResponse};
