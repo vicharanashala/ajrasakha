@@ -144,19 +144,23 @@ export const CallAgentDashboard = () => {
     }
   }, [timeFilter]);
 
-  if (user?.role !== "call_agent") {
+  if (user?.role !== "call_agent" && user?.role !== "supervisor") {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <Card className="max-w-md">
           <CardContent className="pt-6">
             <p className="text-center text-muted-foreground">
-              Access denied. This dashboard is only available for call agents.
+              Access denied. This dashboard is only available for call agents and supervisors.
             </p>
           </CardContent>
         </Card>
       </div>
     );
   }
+
+  const dailyTarget = user?.dailyCallTarget || (user?.role === "supervisor" ? 25 : 45);
+  const callsToday = analytics?.callsToday || 0;
+  const targetPct = dailyTarget > 0 ? Math.min(100, Math.round((callsToday / dailyTarget) * 100)) : 0;
 
   return (
     <main className="min-h-screen bg-background">
@@ -281,7 +285,7 @@ export const CallAgentDashboard = () => {
               {/* Agent Live Status Card */}
               <Card className="flex flex-col border border-zinc-200/50 dark:border-zinc-800/50 shadow-sm hover:shadow-md transition-all duration-300">
                 <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <CardTitle className="text-sm font-medium">Agent Status</CardTitle>
+                  <CardTitle className="text-sm font-medium">Today's Target Progress</CardTitle>
                   <div className="flex h-2 w-2 relative">
                     {user?.isCallAgentActive && (
                       <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
@@ -289,15 +293,24 @@ export const CallAgentDashboard = () => {
                     <span className={`relative inline-flex rounded-full h-2 w-2 ${user?.isCallAgentActive ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
                   </div>
                 </CardHeader>
-                <CardContent className="flex-1 flex flex-col justify-between">
+                <CardContent className="flex-1 flex flex-col justify-between gap-2">
                   <div>
-                    <div className={`text-xl font-bold ${user?.isCallAgentActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                      {user?.isCallAgentActive ? "Online & Ready" : "Offline"}
+                    <div className="flex items-baseline justify-between">
+                      <span className="text-2xl font-bold tracking-tight">
+                        {callsToday} <span className="text-sm font-normal text-muted-foreground">/ {dailyTarget}</span>
+                      </span>
+                      <Badge variant={callsToday >= dailyTarget ? "default" : "secondary"}>
+                        {targetPct}%
+                      </Badge>
                     </div>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      {user?.isCallAgentActive 
-                        ? `Receiving on ${user.agent}` 
-                        : "Go online in Call Interface"}
+                    <div className="w-full h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 mt-2 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${callsToday >= dailyTarget ? 'bg-emerald-500' : 'bg-indigo-600'}`}
+                        style={{ width: `${targetPct}%` }}
+                      />
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1.5">
+                      {user?.isCallAgentActive ? `Online (${user.agent})` : "Offline"}
                     </p>
                   </div>
                 </CardContent>

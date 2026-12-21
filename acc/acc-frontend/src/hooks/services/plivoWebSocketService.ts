@@ -1,11 +1,47 @@
 import { env } from "@/config/env";
+import { getSessionId } from "@/lib/session";
 
 let hasConnectionAlertShown = false;
 
+export interface CallParticipantStatus {
+  userId: string;
+  name?: string;
+  email?: string;
+  role: 'call_agent' | 'supervisor';
+  joinType: string;
+  legCallUuid?: string;
+  participantUuid?: string;
+  joinedAt?: string;
+  leftAt?: string;
+  status: 'ringing' | 'joined' | 'left' | 'failed';
+  failureReason?: string;
+}
+
+export interface PendingCallActionInfo {
+  type: 'forward' | 'divert' | 'add_supervisor' | 'barge_in' | 'add_agent';
+  targetUserId: string;
+  targetName?: string;
+  targetRole: 'call_agent' | 'supervisor';
+  fromUserId?: string;
+  fromName?: string;
+  initiatedByUserId?: string;
+  initiatedByName?: string;
+}
+
 export interface PlivoTranscriptMessage {
-  type: 'transcript' | 'call_start' | 'call_end' | 'call_disconnected' | 'transcription_error';
+  type:
+    | 'transcript'
+    | 'call_start'
+    | 'call_end'
+    | 'call_disconnected'
+    | 'transcription_error'
+    | 'participant_status_update'
+    | 'mpc_call_ended';
   callId: string;
+  callUuid?: string;
   track?: 'inbound' | 'outbound';
+  speaker?: 'caller' | 'agent' | 'supervisor';
+  speakerName?: string;
   text?: string;
   finalTranscript?: string;
   originalText?: string;
@@ -13,6 +49,19 @@ export interface PlivoTranscriptMessage {
   detectedLanguage?: string;
   timestamp: string;
   error?: string;
+  status?: string;
+  participants?: CallParticipantStatus[];
+  pendingAction?: PendingCallActionInfo | null;
+  eventDetail?: {
+    event?: string;
+    userId?: string;
+    name?: string;
+    role?: string;
+    mode?: string;
+    reason?: string;
+    targetStatus?: string;
+  };
+  reason?: string;
   data?: any;
 }
 
@@ -47,9 +96,14 @@ export class PlivoWebSocketService {
       try {
         let wsUrl = env.plivo.streamUrl();
         const activeToken = token || this.currentToken;
+        const sessionId = getSessionId();
         if (activeToken) {
           const separator = wsUrl.includes('?') ? '&' : '?';
           wsUrl = `${wsUrl}${separator}token=${encodeURIComponent(activeToken)}`;
+        }
+        if (sessionId) {
+          const separator = wsUrl.includes('?') ? '&' : '?';
+          wsUrl = `${wsUrl}${separator}sessionId=${encodeURIComponent(sessionId)}`;
         }
 
         if (typeof window !== 'undefined') {

@@ -22,6 +22,7 @@ import {
   Clock,
   Check,
   Sparkles,
+  AlertCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { plivoApi } from "@/hooks/api/plivo/api";
@@ -29,6 +30,8 @@ import type { CallHistoryItem } from "@/hooks/api/plivo/api";
 import { format } from "date-fns";
 import { FarmerDetails } from "./FarmerDetails";
 import { AudioPlayer } from "./atoms/AudioPlayer";
+import { CallTimelineBox } from "./CallTimelineBox";
+import { SupervisorCommentsSection } from "./SupervisorCommentsSection";
 import { usePlivo } from "@/context/PlivoContext";
 import { anaraService } from "@/hooks/services/anaraService";
 
@@ -298,9 +301,33 @@ const renderMarkdown = (text: string) => {
 
 interface CallHistoryProps {
   onRedial?: (phoneNumber: string) => void;
+  agentId?: string;
+  title?: string;
+  headerControls?: React.ReactNode;
+  queryJumpTarget?: {
+    callUuid: string;
+    queryId?: string;
+    nonce: number;
+  } | null;
+  onQueryJumpHandled?: () => void;
+  commentJumpTarget?: {
+    callUuid: string;
+    commentId?: string;
+    nonce: number;
+  } | null;
+  onCommentJumpHandled?: () => void;
 }
 
-export const CallHistory = ({ onRedial }: CallHistoryProps) => {
+export const CallHistory = ({
+  onRedial,
+  agentId,
+  title,
+  headerControls,
+  queryJumpTarget,
+  onQueryJumpHandled,
+  commentJumpTarget,
+  onCommentJumpHandled,
+}: CallHistoryProps) => {
   const { initiateRedial } = usePlivo();
   const [calls, setCalls] = useState<CallHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -314,24 +341,144 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
   const [selectedCallForDetails, setSelectedCallForDetails] = useState<
     string | null
   >(null);
+  const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(
+    null
+  );
+  const callsRef = useRef<CallHistoryItem[]>([]);
+  callsRef.current = calls;
+  const pinnedCallRef = useRef<CallHistoryItem | null>(null);
 
-  // Listen for view-call-query event from Review Notifications Bell
+  // Keep pinned call from notification jump if initial page fetch completes afterwards
   useEffect(() => {
-    const handleViewCallQuery = (e: any) => {
-      const { callUuid, queryId } = e.detail || {};
-      if (callUuid) {
-        setSelectedCallForDetails(callUuid);
-        setTimeout(() => {
-          const el = document.getElementById(`call-query-${queryId}`);
-          if (el) {
-            el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const pinned = pinnedCallRef.current;
+    if (!pinned || selectedCallForDetails !== pinned.uuid) return;
+    if (!calls.some((c) => c.uuid === pinned.uuid)) {
+      setCalls((prev) =>
+        prev.some((c) => c.uuid === pinned.uuid) ? prev : [pinned, ...prev]
+      );
+    }
+  }, [calls, selectedCallForDetails]);
+
+  // Jump to a reviewed query when opened from Review Notifications Bell or live SSE toast
+  useEffect(() => {
+    const targetCallUuid = queryJumpTarget?.callUuid;
+    if (!targetCallUuid) return;
+
+    let cancelled = false;
+    const targetQueryId = queryJumpTarget.queryId;
+
+    const jump = async () => {
+      setSelectedCallForDetails(targetCallUuid);
+
+      const existing = callsRef.current.find((c) => c.uuid === targetCallUuid);
+      const existingQuery = targetQueryId
+        ? existing?.callDetails?.queries?.find((q) => String(q._id) === String(targetQueryId))
+        : undefined;
+      const needsRefresh =
+        !existing ||
+        (Boolean(targetQueryId) &&
+          (!existingQuery ||
+            (existingQuery.reviewStatus !== "approved" && existingQuery.reviewStatus !== "rejected")));
+
+      if (needsRefresh) {
+        try {
+          const fetched = await plivoApi.getCallHistory({
+            callUuid: targetCallUuid,
+            limit: 1,
+          });
+          if (!cancelled && fetched && fetched.length > 0) {
+            const freshCall = fetched[0];
+            pinnedCallRef.current = freshCall;
+            setCalls((prev) => {
+              const idx = prev.findIndex((c) => c.uuid === targetCallUuid);
+              if (idx === -1) return [freshCall, ...prev];
+              const next = [...prev];
+              next[idx] = freshCall;
+              return next;
+            });
           }
-        }, 350);
+        } catch (err) {
+          console.error("Failed to fetch call for reviewed query:", err);
+        }
+      }
+
+      if (!cancelled) {
+        setTimeout(() => {
+          const el = targetQueryId
+            ? document.getElementById(`call-query-${targetQueryId}`)
+            : null;
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 250);
+        onQueryJumpHandled?.();
       }
     };
-    window.addEventListener("acc:view-call-query", handleViewCallQuery);
-    return () => window.removeEventListener("acc:view-call-query", handleViewCallQuery);
-  }, []);
+
+    jump();
+    return () => {
+      cancelled = true;
+    };
+  }, [queryJumpTarget?.nonce, queryJumpTarget?.callUuid, queryJumpTarget?.queryId]);
+
+  // Jump to and highlight a supervisor comment when opened from Notifications Bell or live toast
+  useEffect(() => {
+    const targetCallUuid = commentJumpTarget?.callUuid;
+    if (!targetCallUuid) return;
+
+    let cancelled = false;
+    const targetCommentId = commentJumpTarget.commentId || null;
+
+    const jump = async () => {
+      setSelectedCallForDetails(targetCallUuid);
+      setHighlightedCommentId(targetCommentId);
+
+      const existing = callsRef.current.find((c) => c.uuid === targetCallUuid);
+      const hasTargetComment =
+        !targetCommentId ||
+        Boolean(
+          existing?.callDetails?.supervisorComments?.some(
+            (c) => c.commentId === targetCommentId
+          )
+        );
+
+      if (!existing || !hasTargetComment) {
+        try {
+          const fetched = await plivoApi.getCallHistory({
+            callUuid: targetCallUuid,
+            limit: 1,
+          });
+          if (!cancelled && fetched && fetched.length > 0) {
+            const freshCall = fetched[0];
+            pinnedCallRef.current = freshCall;
+            setCalls((prev) => {
+              const idx = prev.findIndex((c) => c.uuid === targetCallUuid);
+              if (idx === -1) return [freshCall, ...prev];
+              const next = [...prev];
+              next[idx] = freshCall;
+              return next;
+            });
+          }
+        } catch (err) {
+          console.error("Failed to fetch call for supervisor comment:", err);
+        }
+      }
+
+      if (!cancelled) {
+        setTimeout(() => {
+          const el =
+            (targetCommentId &&
+              document.getElementById(`supervisor-comment-${targetCommentId}`)) ||
+            document.getElementById(`supervisor-comments-${targetCallUuid}`);
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 200);
+        onCommentJumpHandled?.();
+      }
+    };
+
+    jump();
+    return () => {
+      cancelled = true;
+    };
+  }, [commentJumpTarget?.nonce, commentJumpTarget?.callUuid, commentJumpTarget?.commentId]);
 
   // Message
   const [messageRow, setMessageRow] = useState<string | null>(null);
@@ -540,6 +687,7 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
         endDate: endDate || undefined,
         status: statusFilter || undefined,
         direction: directionFilter || undefined,
+        agentId: agentId || undefined,
       });
       let filtered = data;
       if (directionFilter) {
@@ -560,7 +708,7 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
 
   useEffect(() => {
     fetchCallHistory();
-  }, [page, limit]);
+  }, [page, limit, agentId]);
 
   const handleRefresh = () => {
     setPage(0);
@@ -813,11 +961,14 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
   return (
     <Card className="w-full">
       <CardHeader>
-        <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2">
-            <Phone className="h-5 w-5" />
-            Call History
-          </CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <CardTitle className="flex items-center gap-2">
+              <Phone className="h-5 w-5" />
+              {title || "Call History"}
+            </CardTitle>
+            {headerControls}
+          </div>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
@@ -1026,9 +1177,12 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
                                   size="sm"
                                   variant="outline"
                                   onClick={() => {
-                                    setSelectedCallForDetails(
-                                      selectedCallForDetails === call.uuid ? null : call.uuid
-                                    );
+                                    if (selectedCallForDetails === call.uuid) {
+                                      pinnedCallRef.current = null;
+                                      setSelectedCallForDetails(null);
+                                    } else {
+                                      setSelectedCallForDetails(call.uuid);
+                                    }
                                   }}
                                   className="gap-1.5 h-8 px-3 text-xs"
                                 >
@@ -1037,6 +1191,31 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
                                     ? "Hide"
                                     : "View"}
                                 </Button>
+                                {(call.callDetails?.supervisorComments?.length || 0) > 0 && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      setSelectedCallForDetails(call.uuid);
+                                      setTimeout(() => {
+                                        const el = document.getElementById(
+                                          `supervisor-comments-${call.uuid}`
+                                        );
+                                        el?.scrollIntoView({
+                                          behavior: "smooth",
+                                          block: "center",
+                                        });
+                                      }, 120);
+                                    }}
+                                    className="gap-1.5 h-8 px-2.5 text-xs"
+                                    title="View supervisor comments"
+                                  >
+                                    <MessageSquare className="h-3.5 w-3.5 text-indigo-500" />
+                                    <Badge className="px-1.5 py-0 text-[10px] bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30">
+                                      {call.callDetails?.supervisorComments?.length}
+                                    </Badge>
+                                  </Button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1055,6 +1234,9 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
                                       recording={call.callDetails?.recording}
                                     />
                                   )}
+
+                                  {/* Call Timeline (Participants, Escalations, Diversions) */}
+                                  <CallTimelineBox call={call} />
 
                                   {/* Top Row: Farmer Details (40%) & Call Transcripts (60%) Side-by-Side */}
                                   <div className="grid grid-cols-1 lg:grid-cols-10 gap-4 items-stretch w-full">
@@ -1082,8 +1264,15 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
                                               {/* 1. Turn-by-Turn Chat Bubble Stream (New Calls) */}
                                               {call.callDetails.conversations && call.callDetails.conversations.length > 0 ? (
                                                 call.callDetails.conversations.map((msg, index) => {
-                                                  const isCaller = msg.track === "inbound" || msg.speaker === "caller";
-                                                  const speakerLabel = isCaller ? "Farmer" : "Expert";
+                                                  const isCaller =
+                                                    msg.speaker === "caller" ||
+                                                    (msg.track === "inbound" && msg.speaker !== "supervisor");
+                                                  const isSupervisorMsg = msg.speaker === "supervisor";
+                                                  const speakerLabel = isCaller
+                                                    ? "Farmer"
+                                                    : isSupervisorMsg
+                                                      ? "Supervisor"
+                                                      : "Expert";
                                                   const timeString = msg.timestamp
                                                     ? new Date(msg.timestamp).toLocaleTimeString([], {
                                                         hour: "2-digit",
@@ -1098,9 +1287,11 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
                                                       className={`flex flex-col ${isCaller ? "items-start" : "items-end"} space-y-0.5 w-full animate-in fade-in duration-200`}
                                                     >
                                                       <div
-                                                        className={`flex items-center gap-1.5 px-1 text-[9px] text-zinc-400 dark:text-zinc-500 font-bold tracking-wider uppercase ${
-                                                          !isCaller ? "flex-row-reverse" : ""
-                                                        }`}
+                                                        className={`flex items-center gap-1.5 px-1 text-[9px] font-bold tracking-wider uppercase ${
+                                                          isSupervisorMsg
+                                                            ? "text-indigo-600 dark:text-indigo-400"
+                                                            : "text-zinc-400 dark:text-zinc-500"
+                                                        } ${!isCaller ? "flex-row-reverse" : ""}`}
                                                       >
                                                         <span>{speakerLabel}</span>
                                                         {timeString && (
@@ -1114,7 +1305,9 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
                                                         className={`max-w-[88%] px-3 py-2 rounded-xl shadow-xs border leading-relaxed ${
                                                           isCaller
                                                             ? "chat-bubble-farmer rounded-tl-none"
-                                                            : "chat-bubble-agent rounded-tr-none"
+                                                            : isSupervisorMsg
+                                                              ? "bg-indigo-50 dark:bg-indigo-950/45 border-indigo-300/80 dark:border-indigo-700/70 text-indigo-950 dark:text-indigo-100 rounded-tr-none"
+                                                              : "chat-bubble-agent rounded-tr-none"
                                                         }`}
                                                       >
                                                         <p className="text-xs leading-relaxed whitespace-pre-wrap font-medium">
@@ -1125,7 +1318,9 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
                                                             className={`mt-1 pt-1 border-t text-[11px] ${
                                                               isCaller
                                                                 ? "border-farmer-border/30 text-farmer-text/80"
-                                                                : "border-agent-border/30 text-agent-text/80"
+                                                                : isSupervisorMsg
+                                                                  ? "border-indigo-300/50 dark:border-indigo-700/50 text-indigo-800/85 dark:text-indigo-200/85"
+                                                                  : "border-agent-border/30 text-agent-text/80"
                                                             }`}
                                                           >
                                                             <div className="flex items-center gap-1 mb-0.5 text-[8.5px] uppercase tracking-wider font-bold opacity-75">
@@ -1270,6 +1465,11 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
                                                               <Badge className="h-5 px-2 text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-700 flex items-center gap-1">
                                                                 <CheckCircle2 className="h-3 w-3 text-emerald-600" />
                                                                 <span>Approved by Moderator</span>
+                                                              </Badge>
+                                                            ) : qItem.reviewStatus === "rejected" ? (
+                                                              <Badge className="h-5 px-2 text-[10px] font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-700 flex items-center gap-1">
+                                                                <AlertCircle className="h-3 w-3 text-rose-600" />
+                                                                <span>Rejected by Moderator</span>
                                                               </Badge>
                                                             ) : qItem.reviewStatus === "pending_review" ? (
                                                               <Badge className="h-5 px-2 text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700 flex items-center gap-1">
@@ -1505,6 +1705,14 @@ export const CallHistory = ({ onRedial }: CallHistoryProps) => {
                                       </div>
                                     </div>
                                   )}
+
+                                  {/* Read-only Supervisor Comments */}
+                                  <SupervisorCommentsSection
+                                    callUuid={call.uuid}
+                                    comments={call.callDetails?.supervisorComments || []}
+                                    canComment={false}
+                                    highlightedCommentId={highlightedCommentId}
+                                  />
                                 </div>
                               </td>
                             </tr>

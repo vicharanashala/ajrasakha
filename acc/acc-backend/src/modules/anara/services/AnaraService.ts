@@ -1,7 +1,10 @@
 import { injectable, inject } from 'inversify';
-import { InternalServerError, NotFoundError, BadRequestError, UnauthorizedError } from 'routing-controllers';
+import { InternalServerError, NotFoundError, BadRequestError, UnauthorizedError, ForbiddenError } from 'routing-controllers';
 import { appConfig } from '#root/config/app.js';
+import { GLOBAL_TYPES } from '#root/types.js';
 import { PLIVO_TYPES } from '#root/modules/plivo/types.js';
+import type { IUserRepository } from '#root/shared/database/interfaces/IUserRepository.js';
+import { sendSseAlertToAgent } from '#root/utils/agentEvents.js';
 import type {
   ICallDetailsRepository,
   CallQuery,
@@ -23,6 +26,8 @@ export class AnaraService implements IAnaraService {
   constructor(
     @inject(PLIVO_TYPES.CallDetailsRepository)
     private readonly callDetailsRepository: ICallDetailsRepository,
+    @inject(GLOBAL_TYPES.UserRepository)
+    private readonly userRepository: IUserRepository,
   ) { }
 
   private get baseUrl(): string {
@@ -370,13 +375,52 @@ export class AnaraService implements IAnaraService {
     const isClosedOrApproved = payload.status === 'closed' || payload.status === 'approved';
     const finalReviewStatus = isClosedOrApproved ? 'approved' : payload.status === 'rejected' ? 'rejected' : 'pending_review';
 
+    const existingQuery = await this.callDetailsRepository.getQueryByReviewQuestionId(questionId);
+    if (!existingQuery) {
+      console.warn(`[AnaraService] Webhook received for question_id "${questionId}", but no matching query found in call_queries`);
+      return { success: false, message: `No matching query found for reviewQuestionId "${questionId}"` };
+    }
+
+    let submittingAgentId = existingQuery.metadata?.submittedByAgentId
+      ? String(existingQuery.metadata.submittedByAgentId).trim()
+      : '';
+
+    const shouldNotify = finalReviewStatus === 'approved' || finalReviewStatus === 'rejected';
+    const [parentCall, onlineSupervisors] = await Promise.all([
+      !submittingAgentId && existingQuery.callUuid
+        ? this.callDetailsRepository.getByCallUuid(existingQuery.callUuid)
+        : Promise.resolve(null),
+      shouldNotify
+        ? this.userRepository.findOnlineSupervisors()
+        : Promise.resolve([]),
+    ]);
+
+    if (!submittingAgentId && parentCall?.agent?.userid) {
+      submittingAgentId = parentCall.agent.userid.toString();
+    }
+
+    let reviewNotifiedUserIds: string[] | undefined;
+    if (shouldNotify) {
+      const recipientSet = new Set<string>();
+      if (submittingAgentId && submittingAgentId !== 'unknown' && submittingAgentId !== 'agent') {
+        recipientSet.add(submittingAgentId);
+      }
+      for (const sup of onlineSupervisors) {
+        const supId = sup._id?.toString();
+        if (supId) recipientSet.add(supId);
+      }
+      reviewNotifiedUserIds = Array.from(recipientSet);
+    }
+
+    const now = new Date();
     const updateFields: Partial<CallQuery> = {
       reviewStatus: finalReviewStatus,
       reviewedAnswer: payload.answer || undefined,
       reviewedSources: payload.sources || undefined,
       reviewedBy: payload.author || undefined,
-      reviewedAt: new Date(),
+      reviewedAt: now,
       farmerFollowUpStatus: 'pending',
+      ...(reviewNotifiedUserIds !== undefined ? { reviewNotifiedUserIds } : {}),
     };
 
     // Update query question text if reviewer modified or refined it
@@ -391,22 +435,42 @@ export class AnaraService implements IAnaraService {
       return { success: false, message: `No matching query found for reviewQuestionId "${questionId}"` };
     }
 
-    console.log(`[AnaraService] Updated CallQuery ${updated._id} with approved review answer from ${payload.author || 'Moderator'}`);
+    if (shouldNotify && reviewNotifiedUserIds && reviewNotifiedUserIds.length > 0) {
+      for (const recipientId of reviewNotifiedUserIds) {
+        sendSseAlertToAgent(recipientId, {
+          type: 'question_reviewed',
+          queryId: updated._id?.toString(),
+          callUuid: updated.callUuid,
+          reviewQuestionId: updated.reviewQuestionId,
+          reviewStatus: finalReviewStatus,
+          question: updated.question,
+          reviewedBy: updated.reviewedBy || payload.author || 'Moderator',
+          submittedByAgentId: submittingAgentId || undefined,
+          createdAt: now.toISOString(),
+        });
+      }
+    }
+
+    console.log(
+      `[AnaraService] Updated CallQuery ${updated._id} with review status "${finalReviewStatus}" (notified: ${reviewNotifiedUserIds?.length || 0} users)`
+    );
     return { success: true, message: `Successfully updated query with review status ${finalReviewStatus}` };
   }
 
   /**
-   * Retrieves follow-ups (approved questions awaiting farmer call, or in-review queries).
+   * Retrieves follow-ups (approved/rejected notifications or in-review queries) scoped to a specific voice user.
    */
   async getFollowUps(
     status?: string,
     followUpStatus?: string,
     limit: number = 50,
     offset: number = 0,
+    forUserId?: string,
   ): Promise<{ queries: CallQuery[]; total: number }> {
     return await this.callDetailsRepository.getFollowUps({
       reviewStatus: status as any,
       farmerFollowUpStatus: followUpStatus as any,
+      forUserId,
       limit,
       offset,
     });
@@ -419,7 +483,25 @@ export class AnaraService implements IAnaraService {
     queryId: string,
     status: FarmerFollowUpStatus,
     notes?: string,
+    actorUserId?: string,
   ): Promise<CallQuery | null> {
+    if (actorUserId) {
+      const existing = await this.callDetailsRepository.getQueriesByIds([queryId]);
+      const query = existing?.[0];
+      if (!query) {
+        throw new NotFoundError(`Query ${queryId} not found`);
+      }
+      const submittedBy = query.metadata?.submittedByAgentId
+        ? String(query.metadata.submittedByAgentId).trim()
+        : '';
+      const notifiedIds = Array.isArray(query.reviewNotifiedUserIds)
+        ? query.reviewNotifiedUserIds.map(String)
+        : [];
+      if (submittedBy !== actorUserId && !notifiedIds.includes(actorUserId)) {
+        throw new ForbiddenError('You are not authorized to update this review follow-up');
+      }
+    }
+
     return await this.callDetailsRepository.updateQueryById(queryId, {
       farmerFollowUpStatus: status,
       farmerFollowUpAt: new Date(),

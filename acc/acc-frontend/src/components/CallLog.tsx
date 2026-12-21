@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { Fragment, useState, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "./atoms/card";
 import { Button } from "./atoms/button";
 import { Badge } from "./atoms/badge";
@@ -13,15 +13,22 @@ import {
   Globe,
   UserRound,
   ExternalLink,
+  MessageSquare,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { plivoApi } from "@/hooks/api/plivo/api";
 import type { CallHistoryItem } from "@/hooks/api/plivo/api";
 import { UserService } from "@/hooks/services/userService";
+import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
 import type { IUser } from "@/types";
 import { format } from "date-fns";
 import { FarmerDetails } from "./FarmerDetails";
 import { AudioPlayer } from "./atoms/AudioPlayer";
+import { CallTimelineBox } from "./CallTimelineBox";
+import { SupervisorCommentsSection } from "./SupervisorCommentsSection";
 import {
 
   Accordion,
@@ -280,7 +287,34 @@ const renderMarkdown = (text: string) => {
   });
 };
 
-export const CallLog = () => {
+export interface CallLogPresetAgentFilter {
+  agentId: string;
+  nonce: number;
+}
+
+interface CallLogProps {
+  title?: string;
+  headerControls?: React.ReactNode;
+  presetAgentFilter?: CallLogPresetAgentFilter | null;
+  onPresetApplied?: () => void;
+  queryJumpTarget?: {
+    callUuid: string;
+    queryId?: string;
+    nonce: number;
+  } | null;
+  onQueryJumpHandled?: () => void;
+}
+
+export const CallLog = ({
+  title,
+  headerControls,
+  presetAgentFilter,
+  onPresetApplied,
+  queryJumpTarget,
+  onQueryJumpHandled,
+}: CallLogProps) => {
+  const { data: currentUser } = useGetCurrentUser();
+  const isSupervisor = currentUser?.role === "supervisor";
   const [calls, setCalls] = useState<CallHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -293,14 +327,89 @@ export const CallLog = () => {
   const [selectedCallForDetails, setSelectedCallForDetails] = useState<
     string | null
   >(null);
+  const callsRef = useRef<CallHistoryItem[]>([]);
+  callsRef.current = calls;
+  const pinnedCallRef = useRef<CallHistoryItem | null>(null);
+
+  useEffect(() => {
+    const pinned = pinnedCallRef.current;
+    if (!pinned || selectedCallForDetails !== pinned.uuid) return;
+    if (!calls.some((c) => c.uuid === pinned.uuid)) {
+      setCalls((prev) =>
+        prev.some((c) => c.uuid === pinned.uuid) ? prev : [pinned, ...prev]
+      );
+    }
+  }, [calls, selectedCallForDetails]);
+
+  useEffect(() => {
+    const targetCallUuid = queryJumpTarget?.callUuid;
+    if (!targetCallUuid) return;
+
+    let cancelled = false;
+    const targetQueryId = queryJumpTarget.queryId;
+
+    const jump = async () => {
+      setSelectedCallForDetails(targetCallUuid);
+
+      const existing = callsRef.current.find((c) => c.uuid === targetCallUuid);
+      const existingQuery = targetQueryId
+        ? existing?.callDetails?.queries?.find((q) => String(q._id) === String(targetQueryId))
+        : undefined;
+      const needsRefresh =
+        !existing ||
+        (Boolean(targetQueryId) &&
+          (!existingQuery ||
+            (existingQuery.reviewStatus !== "approved" && existingQuery.reviewStatus !== "rejected")));
+
+      if (needsRefresh) {
+        try {
+          const fetched = await plivoApi.getCallHistory({
+            callUuid: targetCallUuid,
+            limit: 1,
+          });
+          if (!cancelled && fetched && fetched.length > 0) {
+            const freshCall = fetched[0];
+            pinnedCallRef.current = freshCall;
+            setCalls((prev) => {
+              const idx = prev.findIndex((c) => c.uuid === targetCallUuid);
+              if (idx === -1) return [freshCall, ...prev];
+              const next = [...prev];
+              next[idx] = freshCall;
+              return next;
+            });
+          }
+        } catch (err) {
+          console.error("Failed to fetch call for reviewed query in CallLog:", err);
+        }
+      }
+
+      if (!cancelled) {
+        setTimeout(() => {
+          const el = targetQueryId
+            ? document.getElementById(`call-query-${targetQueryId}`)
+            : null;
+          el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 250);
+        onQueryJumpHandled?.();
+      }
+    };
+
+    jump();
+    return () => {
+      cancelled = true;
+    };
+  }, [queryJumpTarget?.nonce, queryJumpTarget?.callUuid, queryJumpTarget?.queryId]);
 
   // Filters
-  const [showFilters, setShowFilters] = useState(false);
+  const [showFilters, setShowFilters] = useState(Boolean(presetAgentFilter?.agentId));
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [directionFilter, setDirectionFilter] = useState<string>("");
-  const [agentFilter, setAgentFilter] = useState<string>("");
+  const [agentFilter, setAgentFilter] = useState<string>(presetAgentFilter?.agentId || "");
+  const [escalatedOnly, setEscalatedOnly] = useState(false);
+  const [divertedOnly, setDivertedOnly] = useState(false);
+  const lastAppliedPresetNonceRef = useRef<number | null>(presetAgentFilter?.nonce ?? null);
 
   // Agents list for the filter dropdown
   const [agents, setAgents] = useState<IUser[]>([]);
@@ -311,7 +420,7 @@ export const CallLog = () => {
       setAgentsLoading(true);
       try {
         const userService = new UserService();
-        const result = await userService.getCallAgents();
+        const result = await userService.getTeamMembers().catch(() => userService.getCallAgents());
         setAgents(result || []);
       } catch (err) {
         console.error("Failed to fetch call agents for filter:", err);
@@ -322,37 +431,31 @@ export const CallLog = () => {
     fetchAgents();
   }, []);
 
-  const fetchCallLog = async () => {
+  const fetchCallLog = async (opts?: { pageIndex?: number; clear?: boolean; overrideAgentId?: string }) => {
     setLoading(true);
     setError(null);
     try {
-      const offset = page * limit;
+      const activePage = opts?.pageIndex !== undefined ? opts.pageIndex : page;
+      const offset = activePage * limit;
+      const isClear = Boolean(opts?.clear);
+      const effectiveAgentId =
+        opts?.overrideAgentId !== undefined
+          ? opts.overrideAgentId
+          : isClear
+            ? undefined
+            : agentFilter || undefined;
       const data = await plivoApi.getCallHistory({
         limit,
         offset,
-        startDate: startDate || undefined,
-        endDate: endDate || undefined,
-        status: statusFilter || undefined,
-        direction: directionFilter || undefined,
-        agentId: agentFilter || undefined,
+        startDate: isClear ? undefined : startDate || undefined,
+        endDate: isClear ? undefined : endDate || undefined,
+        status: isClear ? undefined : statusFilter || undefined,
+        direction: isClear ? undefined : directionFilter || undefined,
+        agentId: effectiveAgentId,
+        escalatedOnly: isClear ? undefined : escalatedOnly || undefined,
+        divertedOnly: isClear ? undefined : divertedOnly || undefined,
       });
-      // NOTE: the backend doesn't filter by agent server-side yet (as of
-      // Ganesh's latest push), so we filter client-side on the page we
-      // already fetched. This only filters within the current page of
-      // results — ask backend to add real agentId filtering on /plivo/history
-      // once that's in place, this client-side filter can be removed.
-      let filtered = data;
-      if (agentFilter) {
-        filtered = filtered.filter((call) => call.agentUserId === agentFilter);
-      }
-      if (directionFilter) {
-        filtered = filtered.filter(
-          (call) =>
-            String(call.direction || "").toLowerCase() ===
-            directionFilter.toLowerCase(),
-        );
-      }
-      setCalls(filtered);
+      setCalls(data);
     } catch (err: any) {
       setError(err.message || "Failed to fetch call log");
       console.error("Error fetching call log:", err);
@@ -365,14 +468,43 @@ export const CallLog = () => {
     fetchCallLog();
   }, [page, limit]);
 
+  useEffect(() => {
+    if (!presetAgentFilter?.agentId) return;
+    if (lastAppliedPresetNonceRef.current === presetAgentFilter.nonce) {
+      onPresetApplied?.();
+      return;
+    }
+    lastAppliedPresetNonceRef.current = presetAgentFilter.nonce;
+    setStartDate("");
+    setEndDate("");
+    setStatusFilter("");
+    setDirectionFilter("");
+    setEscalatedOnly(false);
+    setDivertedOnly(false);
+    setAgentFilter(presetAgentFilter.agentId);
+    setShowFilters(true);
+    onPresetApplied?.();
+    if (page !== 0) {
+      setPage(0);
+    } else {
+      fetchCallLog({ pageIndex: 0, clear: true, overrideAgentId: presetAgentFilter.agentId });
+    }
+  }, [presetAgentFilter?.nonce]);
+
   const handleRefresh = () => {
-    setPage(0);
-    fetchCallLog();
+    if (page !== 0) {
+      setPage(0);
+    } else {
+      fetchCallLog({ pageIndex: 0 });
+    }
   };
 
   const handleApplyFilters = () => {
-    setPage(0);
-    fetchCallLog();
+    if (page !== 0) {
+      setPage(0);
+    } else {
+      fetchCallLog({ pageIndex: 0 });
+    }
   };
 
   const handleClearFilters = () => {
@@ -381,8 +513,13 @@ export const CallLog = () => {
     setStatusFilter("");
     setDirectionFilter("");
     setAgentFilter("");
-    setPage(0);
-    fetchCallLog();
+    setEscalatedOnly(false);
+    setDivertedOnly(false);
+    if (page !== 0) {
+      setPage(0);
+    } else {
+      fetchCallLog({ pageIndex: 0, clear: true });
+    }
   };
 
   const getStatusColor = (status: string) => {
@@ -446,34 +583,64 @@ export const CallLog = () => {
     return phoneNumber;
   };
 
-  const getAgentDisplay = (call: CallHistoryItem): { name: string; email: string | null } => {
+  const getAgentDisplay = (
+    call: CallHistoryItem
+  ): { name: string; email: string | null; extraParticipants: Array<{ userId: string; name: string; label: string }> } => {
     // Backend resolves these directly onto each call record now
     // (agentUsername is already "First Last", agentEmail is the login email).
-    const username = call.agentUsername || call.callDetails?.agent?.username;
-    const email = call.agentEmail || call.callDetails?.agent?.email;
-
-    if (username) return { name: username, email: email || null };
+    let name = call.agentUsername || call.callDetails?.agent?.username || "";
+    let email = call.agentEmail || call.callDetails?.agent?.email || null;
 
     const userid = call.agentUserId || call.callDetails?.agent?.userid;
-    if (userid) {
-      // Fallback if the backend couldn't resolve a name for some reason
-      const match = agents.find((a) => (a as any)._id === userid);
+    const primaryIdStr = typeof userid === "string" ? userid : undefined;
+    if (!name && primaryIdStr) {
+      const match = agents.find((a) => (a as any)._id === primaryIdStr);
       if (match) {
-        const name = `${match.firstName} ${match.lastName || ""}`.trim();
-        return { name, email: match.email || null };
+        name = `${match.firstName} ${match.lastName || ""}`.trim();
+        email = match.email || null;
       }
     }
-    return { name: "N/A", email: null };
+
+    const extraParticipants: Array<{ userId: string; name: string; label: string }> = [];
+    const seenIds = new Set<string>(primaryIdStr ? [primaryIdStr] : []);
+    const participants = call.callDetails?.participants || [];
+    const joinLabels: Record<string, string> = {
+      barge_in: "Barge-In",
+      agent_added: "3-Way",
+      warm_transfer: "Handover",
+      diverted: "Diverted",
+    };
+
+    for (const p of participants) {
+      if (!p?.userId || seenIds.has(p.userId)) continue;
+      seenIds.add(p.userId);
+      const pName =
+        p.name ||
+        (() => {
+          const m = agents.find((a) => (a as any)._id === p.userId);
+          return m ? `${m.firstName} ${m.lastName || ""}`.trim() : p.userId;
+        })();
+      extraParticipants.push({
+        userId: p.userId,
+        name: pName,
+        label: joinLabels[p.joinType] || "Joined",
+      });
+    }
+
+    return { name: name || "N/A", email, extraParticipants };
   };
 
   return (
     <Card className="w-full">
       <CardHeader>
-        <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center gap-2">
-            <Phone className="h-5 w-5" />
-            Call Log
-          </CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <CardTitle className="flex items-center gap-2">
+              <Phone className="h-5 w-5" />
+              {title || "Call Log"}
+            </CardTitle>
+            {headerControls}
+          </div>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
@@ -569,6 +736,26 @@ export const CallLog = () => {
                 </select>
               </div>
             </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={escalatedOnly}
+                  onChange={(e) => setEscalatedOnly(e.target.checked)}
+                  className="rounded border-zinc-300"
+                />
+                <span>Escalated / Supervisor Joined Only</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={divertedOnly}
+                  onChange={(e) => setDivertedOnly(e.target.checked)}
+                  className="rounded border-zinc-300"
+                />
+                <span>Diverted Only</span>
+              </label>
+            </div>
             <div className="flex gap-2">
               <Button onClick={handleApplyFilters} size="sm">
                 Apply Filters
@@ -634,10 +821,11 @@ export const CallLog = () => {
                         </td>
                       </tr>
                     ) : (
-                      calls.map((call) => (
-                        <>
+                      calls.map((call) => {
+                        const agentInfo = getAgentDisplay(call);
+                        return (
+                        <Fragment key={call.uuid}>
                           <tr
-                            key={call.uuid}
                             className="border-b hover:bg-muted/50"
                           >
                             <td className="px-4 py-3">
@@ -654,21 +842,41 @@ export const CallLog = () => {
                               {formatPhoneNumber(call.to)}
                             </td>
                             <td className="px-4 py-3 text-sm">
-                              <div className="flex items-start gap-1.5 max-w-[220px]">
+                              <div className="flex items-start gap-1.5 max-w-[240px]">
                                 <UserRound className="h-3.5 w-3.5 text-muted-foreground shrink-0 mt-0.5" />
                                 <div className="flex flex-col min-w-0">
-                                  <span className="font-medium truncate">{getAgentDisplay(call).name}</span>
-                                  {getAgentDisplay(call).email && (
-                                    <span className="text-xs text-muted-foreground truncate">{getAgentDisplay(call).email}</span>
+                                  <span className="font-medium truncate">{agentInfo.name}</span>
+                                  {agentInfo.email && (
+                                    <span className="text-xs text-muted-foreground truncate">{agentInfo.email}</span>
                                   )}
+                                  {agentInfo.extraParticipants.map((ep) => (
+                                    <span
+                                      key={ep.userId}
+                                      className="text-[11px] text-indigo-600 dark:text-indigo-400 truncate mt-0.5"
+                                    >
+                                      + {ep.name} ({ep.label})
+                                    </span>
+                                  ))}
                                 </div>
                               </div>
                             </td>
                             <td className="px-4 py-3">
                               <div className="flex flex-col gap-1">
-                                <Badge className={getStatusColor(call.status)}>
-                                  {call.status}
-                                </Badge>
+                                <div className="flex items-center gap-1 flex-wrap">
+                                  <Badge className={getStatusColor(call.status)}>
+                                    {call.status}
+                                  </Badge>
+                                  {call.callDetails?.wasEscalated && (
+                                    <Badge className="text-[10px] bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                                      Escalated
+                                    </Badge>
+                                  )}
+                                  {call.callDetails?.wasDiverted && (
+                                    <Badge className="text-[10px] bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                                      Diverted
+                                    </Badge>
+                                  )}
+                                </div>
                                 {call.startTime && (
                                   <span className="text-xs text-muted-foreground">
                                     {format(
@@ -683,7 +891,7 @@ export const CallLog = () => {
                               {formatDuration(call.duration)}
                             </td>
                             <td className="px-4 py-3">
-                              <div className="flex gap-2">
+                              <div className="flex flex-wrap gap-2">
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -701,6 +909,34 @@ export const CallLog = () => {
                                     ? "Hide"
                                     : "View"}
                                 </Button>
+                                {(isSupervisor || (call.callDetails?.supervisorComments?.length || 0) > 0) && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      setSelectedCallForDetails(call.uuid);
+                                      setTimeout(() => {
+                                        const el = document.getElementById(
+                                          `supervisor-comments-${call.uuid}`
+                                        );
+                                        el?.scrollIntoView({
+                                          behavior: "smooth",
+                                          block: "center",
+                                        });
+                                      }, 120);
+                                    }}
+                                    className="gap-1.5"
+                                    title={isSupervisor ? "Add or view supervisor comments" : "View supervisor comments"}
+                                  >
+                                    <MessageSquare className="h-3.5 w-3.5 text-indigo-500" />
+                                    <span>{isSupervisor ? "Comment" : "Comments"}</span>
+                                    {(call.callDetails?.supervisorComments?.length || 0) > 0 && (
+                                      <Badge className="ml-0.5 px-1.5 py-0 text-[10px] bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30">
+                                        {call.callDetails?.supervisorComments?.length}
+                                      </Badge>
+                                    )}
+                                  </Button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -719,6 +955,9 @@ export const CallLog = () => {
                                       recording={call.callDetails?.recording}
                                     />
                                   )}
+
+                                  {/* Call Timeline (Participants, Escalations, Diversions) */}
+                                  <CallTimelineBox call={call} />
 
                                   {/* Top Row: Farmer Details (40%) & Call Transcripts (60%) Side-by-Side */}
                                   <div className="grid grid-cols-1 lg:grid-cols-10 gap-4 items-stretch w-full">
@@ -745,8 +984,15 @@ export const CallLog = () => {
                                               {/* 1. Turn-by-Turn Chat Bubble Stream (New Calls) */}
                                               {call.callDetails.conversations && call.callDetails.conversations.length > 0 ? (
                                                 call.callDetails.conversations.map((msg, index) => {
-                                                  const isCaller = msg.track === "inbound" || msg.speaker === "caller";
-                                                  const speakerLabel = isCaller ? "Farmer" : "Expert";
+                                                  const isCaller =
+                                                    msg.speaker === "caller" ||
+                                                    (msg.track === "inbound" && msg.speaker !== "supervisor");
+                                                  const isSupervisorMsg = msg.speaker === "supervisor";
+                                                  const speakerLabel = isCaller
+                                                    ? "Farmer"
+                                                    : isSupervisorMsg
+                                                      ? "Supervisor"
+                                                      : "Expert";
                                                   const timeString = msg.timestamp
                                                     ? new Date(msg.timestamp).toLocaleTimeString([], {
                                                         hour: "2-digit",
@@ -761,9 +1007,11 @@ export const CallLog = () => {
                                                       className={`flex flex-col ${isCaller ? "items-start" : "items-end"} space-y-0.5 w-full animate-in fade-in duration-200`}
                                                     >
                                                       <div
-                                                        className={`flex items-center gap-1.5 px-1 text-[9px] text-zinc-400 dark:text-zinc-500 font-bold tracking-wider uppercase ${
-                                                          !isCaller ? "flex-row-reverse" : ""
-                                                        }`}
+                                                        className={`flex items-center gap-1.5 px-1 text-[9px] font-bold tracking-wider uppercase ${
+                                                          isSupervisorMsg
+                                                            ? "text-indigo-600 dark:text-indigo-400"
+                                                            : "text-zinc-400 dark:text-zinc-500"
+                                                        } ${!isCaller ? "flex-row-reverse" : ""}`}
                                                       >
                                                         <span>{speakerLabel}</span>
                                                         {timeString && (
@@ -777,7 +1025,9 @@ export const CallLog = () => {
                                                         className={`max-w-[88%] px-3 py-2 rounded-xl shadow-xs border leading-relaxed ${
                                                           isCaller
                                                             ? "chat-bubble-farmer rounded-tl-none"
-                                                            : "chat-bubble-agent rounded-tr-none"
+                                                            : isSupervisorMsg
+                                                              ? "bg-indigo-50 dark:bg-indigo-950/45 border-indigo-300/80 dark:border-indigo-700/70 text-indigo-950 dark:text-indigo-100 rounded-tr-none"
+                                                              : "chat-bubble-agent rounded-tr-none"
                                                         }`}
                                                       >
                                                         <p className="text-xs leading-relaxed whitespace-pre-wrap font-medium">
@@ -788,7 +1038,9 @@ export const CallLog = () => {
                                                             className={`mt-1 pt-1 border-t text-[11px] ${
                                                               isCaller
                                                                 ? "border-farmer-border/30 text-farmer-text/80"
-                                                                : "border-agent-border/30 text-agent-text/80"
+                                                                : isSupervisorMsg
+                                                                  ? "border-indigo-300/50 dark:border-indigo-700/50 text-indigo-800/85 dark:text-indigo-200/85"
+                                                                  : "border-agent-border/30 text-agent-text/80"
                                                             }`}
                                                           >
                                                             <div className="flex items-center gap-1 mb-0.5 text-[8.5px] uppercase tracking-wider font-bold opacity-75">
@@ -913,8 +1165,9 @@ export const CallLog = () => {
                                               const qMeta = getQueryMetadata(qItem, call.callDetails, call.farmerProfile);
                                               return (
                                                 <AccordionItem
-                                                  key={qItem._id || `query-${index}`}
+                                                  key={typeof qItem._id === "string" ? qItem._id : `query-${index}`}
                                                   value={`query-${index}`}
+                                                  id={qItem._id ? `call-query-${qItem._id}` : undefined}
                                                   className="border-b border-zinc-100 dark:border-zinc-800/80 last:border-b-0"
                                                 >
                                                   <AccordionTrigger className="text-left hover:no-underline py-3.5 w-full flex items-center justify-between group gap-2">
@@ -926,6 +1179,30 @@ export const CallLog = () => {
                                                         <div className="font-semibold text-[13.5px] text-foreground leading-normal">
                                                           {renderMarkdown(qItem.question)}
                                                         </div>
+                                                        {qItem.type === "AI-drafted" && (
+                                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                                            {qItem.reviewStatus === "approved" ? (
+                                                              <Badge className="h-5 px-2 text-[10px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-700 flex items-center gap-1">
+                                                                <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                                                <span>Approved by Moderator</span>
+                                                              </Badge>
+                                                            ) : qItem.reviewStatus === "rejected" ? (
+                                                              <Badge className="h-5 px-2 text-[10px] font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-700 flex items-center gap-1">
+                                                                <AlertCircle className="h-3 w-3 text-rose-600" />
+                                                                <span>Rejected by Moderator</span>
+                                                              </Badge>
+                                                            ) : qItem.reviewStatus === "pending_review" ? (
+                                                              <Badge className="h-5 px-2 text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700 flex items-center gap-1">
+                                                                <Clock className="h-3 w-3 animate-pulse text-amber-600" />
+                                                                <span>Under Review (2h SLA)</span>
+                                                              </Badge>
+                                                            ) : qItem.reviewStatus === "submission_failed" ? (
+                                                              <Badge className="h-5 px-2 text-[10px] font-semibold bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-300 dark:border-rose-700 flex items-center gap-1">
+                                                                <span>Submission Failed</span>
+                                                              </Badge>
+                                                            ) : null}
+                                                          </div>
+                                                        )}
                                                         {/* All Metadata Badges visible directly under question */}
                                                         <div className="flex flex-wrap items-center gap-2 pt-1">
                                                           {qMeta.specialist && (
@@ -1010,7 +1287,7 @@ export const CallLog = () => {
                                               const qMeta = getQueryMetadata(qa, call.callDetails, call.farmerProfile);
                                               return (
                                                 <AccordionItem
-                                                  key={qa.id}
+                                                  key={qa.id || `qa-${index}`}
                                                   value={`qa-${index}`}
                                                   className="border-b border-zinc-100 dark:border-zinc-800/80 last:border-b-0"
                                                 >
@@ -1095,12 +1372,35 @@ export const CallLog = () => {
                                       </div>
                                     </div>
                                   )}
+
+                                  {/* Supervisor Comments Section */}
+                                  <SupervisorCommentsSection
+                                    callUuid={call.uuid}
+                                    comments={call.callDetails?.supervisorComments || []}
+                                    canComment={isSupervisor}
+                                    onCommentsUpdated={(updatedComments) => {
+                                      setCalls((prev) =>
+                                        prev.map((c) =>
+                                          c.uuid === call.uuid
+                                            ? {
+                                                ...c,
+                                                callDetails: {
+                                                  ...c.callDetails,
+                                                  supervisorComments: updatedComments,
+                                                },
+                                              }
+                                            : c
+                                        )
+                                      );
+                                    }}
+                                  />
                                 </div>
                               </td>
                             </tr>
                           )}
-                        </>
-                      ))
+                        </Fragment>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

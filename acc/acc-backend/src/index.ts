@@ -36,7 +36,7 @@ app.use((req, res, next) => {
 
   res.header(
     'Access-Control-Allow-Headers',
-    'Content-Type, Authorization, X-Requested-With, Cache-Control, Pragma'
+    'Content-Type, Authorization, X-Requested-With, Cache-Control, Pragma, X-Session-Id'
   );
 
   res.header('Access-Control-Allow-Credentials', 'true');
@@ -72,6 +72,7 @@ const corsOptions: CorsOptions = {
     'X-Requested-With',
     'Cache-Control',
     'Pragma',
+    'X-Session-Id',
   ],
   credentials: true,
   optionsSuccessStatus: 204,

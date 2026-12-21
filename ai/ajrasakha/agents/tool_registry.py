@@ -8,35 +8,13 @@ logger = logging.getLogger(__name__)
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.prebuilt import ToolNode
 
-from ajrasakha.agents.chemical_checker_agent import chemical_checker
 from ajrasakha.agents.config import MCP_URLS
-from ajrasakha.agents.daily_price_agent import daily_price
 from ajrasakha.agents.gdb_agent import gdb
-from ajrasakha.agents.schemes_agent import schemes
-from ajrasakha.agents.soil_agent import soil
-from ajrasakha.agents.new_weather_agent import new_weather  as weather
 
 logger = logging.getLogger(__name__)
 
-_location_tool = None
 _reviewer_tool = None
 _main_tool_node: ToolNode | None = None
-
-
-async def get_location_tool():
-    global _location_tool
-    if _location_tool is None:
-        try:
-            client = MultiServerMCPClient(
-                {"location_server": {"url": MCP_URLS["location"], "transport": "http"}}
-            )
-            tools = await client.get_tools()
-            if tools:
-                _location_tool = tools[0]
-        except Exception as err:
-            logger.warning("Could not connect to location MCP server at %s: %s", MCP_URLS["location"], err)
-            _location_tool = None
-    return _location_tool
 
 
 async def get_reviewer_tool():
@@ -61,23 +39,11 @@ async def get_reviewer_tool():
 
 
 async def get_main_tools() -> list:
-    tools_list = [
-        gdb,
-        weather,
-        soil,
-        daily_price,
-        schemes,
-        chemical_checker,
-    ]
-    
-    location_mcp = await get_location_tool()
-    if location_mcp:
-        tools_list.append(location_mcp)
-        
+    """The knowledge base search and, when its server is reachable, the reviewer upload."""
+    tools_list = [gdb]
     reviewer_mcp = await get_reviewer_tool()
     if reviewer_mcp:
         tools_list.append(reviewer_mcp)
-        
     return tools_list
 
 

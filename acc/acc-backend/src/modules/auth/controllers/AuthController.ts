@@ -7,6 +7,7 @@ import {
   Authorized,
   CurrentUser,
   Patch,
+  HeaderParam,
 } from 'routing-controllers';
 import { inject, injectable } from 'inversify';
 import { JwtAuthService } from '../services/JwtAuthService.js';
@@ -18,7 +19,7 @@ export class AuthController {
   constructor(
     @inject(JwtAuthService)
     private readonly authService: JwtAuthService,
-  ) {}
+  ) { }
 
   @Post('/signup')
   @HttpCode(201)
@@ -41,8 +42,12 @@ export class AuthController {
 
   @Post('/login')
   @HttpCode(200)
-  async login(@Body() body: { email: string; password: string }) {
-    const result = await this.authService.login(body.email, body.password);
+  async login(
+    @Body() body: { email: string; password: string; sessionId?: string },
+    @HeaderParam('x-session-id') sessionIdHeader?: string,
+  ) {
+    const sessionId = (sessionIdHeader || body?.sessionId || '').trim() || undefined;
+    const result = await this.authService.login(body.email, body.password, sessionId);
     return {
       success: true,
       ...result,
@@ -61,12 +66,21 @@ export class AuthController {
 
   @Post('/logout')
   @HttpCode(200)
-  @Authorized()
   async logout(
-    @CurrentUser() currentUser: IUser,
-    @Body() body: { refreshToken?: string },
+    @HeaderParam('Authorization') token?: string,
+    @HeaderParam('x-session-id') sessionIdHeader?: string,
+    @Body() body?: { refreshToken?: string; sessionId?: string },
   ) {
-    await this.authService.logout(currentUser._id!.toString(), body?.refreshToken);
+    const bearerToken = token?.split(' ')[1];
+    const sessionId = (sessionIdHeader || body?.sessionId || '').trim() || undefined;
+    if (bearerToken) {
+      try {
+        const user = await this.authService.getCurrentUserFromToken(bearerToken);
+        await this.authService.logout(user._id!.toString(), body?.refreshToken, sessionId);
+      } catch {
+        // Logout release is best-effort if token already expired
+      }
+    }
     return { success: true, message: 'Logged out successfully' };
   }
 
@@ -92,6 +106,7 @@ export class AuthController {
   }
 
   @Post('/reset-password')
+  @Post('/reset-password')
   @HttpCode(200)
   async resetPassword(@Body() body: { token: string; newPassword: string }) {
     await this.authService.resetPassword(body.token, body.newPassword);
@@ -100,8 +115,12 @@ export class AuthController {
 
   @Post('/setup-password')
   @HttpCode(200)
-  async setupPassword(@Body() body: { email: string; newPassword: string }) {
-    const result = await this.authService.setupPassword(body.email, body.newPassword);
+  async setupPassword(
+    @Body() body: { email: string; newPassword: string; sessionId?: string },
+    @HeaderParam('x-session-id') sessionIdHeader?: string,
+  ) {
+    const sessionId = (sessionIdHeader || body?.sessionId || '').trim() || undefined;
+    const result = await this.authService.setupPassword(body.email, body.newPassword, sessionId);
     return { success: true, message: 'Password set successfully', ...result };
   }
 

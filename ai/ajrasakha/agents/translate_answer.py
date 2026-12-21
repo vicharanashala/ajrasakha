@@ -8,8 +8,10 @@ from typing import Optional
 from ajrasakha.agents.llm_trace import trace_llm_request, trace_llm_response
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
+from openai import APIConnectionError, APIStatusError, APITimeoutError
 
 from ajrasakha.agents.answer_footers import build_expert_queue_content, finalize_synthesis_answer
+from ajrasakha.agents.bodhan_translate import translate_with_bodhan
 from ajrasakha.agents.config import TRANSLATE_MODEL, resolve_question_source, get_minimax_chat_model
 from ajrasakha.agents.state import AjraSakhaState, TRANSLATE_PATH_EMPTY_GDB
 from ajrasakha.agents.translation_catalog import language_pair_from_plan, needs_translation, get_two_hour_disclaimer
@@ -94,6 +96,11 @@ async def _translate_body(
     text = (body or "").strip()
     if not text:
         return body or ""
+
+    translated = await translate_with_bodhan(text, vocal_language, script_language)
+    if translated:
+        trace_event("translate_bodhan", output=translated[:1500], vocal=vocal_language)
+        return translated
 
     llm = get_minimax_chat_model()
     system_prompt = build_translate_system_prompt(script_language, vocal_language)

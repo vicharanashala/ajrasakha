@@ -1,3 +1,5 @@
+﻿import { getOrCreateSessionId } from "@/lib/session";
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4001/api';
 
 async function parseError(res: Response, fallback: string): Promise<string> {
@@ -19,10 +21,14 @@ export class AuthService {
   private _baseUrl = `${API_BASE}/auth`;
 
   async login({ email, password }: { email: string; password: string }) {
+    const sessionId = getOrCreateSessionId();
     const res = await fetch(`${this._baseUrl}/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
+      headers: {
+        "Content-Type": "application/json",
+        "X-Session-Id": sessionId,
+      },
+      body: JSON.stringify({ email, password, sessionId }),
     });
 
     if (!res.ok) {
@@ -144,10 +150,14 @@ export class AuthService {
     email: string;
     newPassword: string;
   }) {
+    const sessionId = getOrCreateSessionId();
     const res = await fetch(`${this._baseUrl}/setup-password`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, newPassword }),
+      headers: {
+        "Content-Type": "application/json",
+        "X-Session-Id": sessionId,
+      },
+      body: JSON.stringify({ email, newPassword, sessionId }),
     });
 
     if (!res.ok) {

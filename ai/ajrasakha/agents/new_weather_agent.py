@@ -15,7 +15,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from ajrasakha.agents.config import MINIMAX_API_KEY, MINIMAX_BASE_URL, MINIMAX_MODEL, get_minimax_chat_model
+from ajrasakha.agents.config import MINIMAX_API_KEY, MINIMAX_BASE_URL, MINIMAX_MODEL
 from ajrasakha.agents.llm_trace import trace_llm_error, trace_llm_request, trace_llm_response
 from ajrasakha.agents.prompts import NEW_WEATHER_INTENT_PROMPT
 from ajrasakha.agents.tool_output_formatters import format_new_weather_tool_dict
@@ -37,8 +37,8 @@ from fastmcp import Client
 
 USE_MCP_SERVER = os.getenv("USE_WEATHER_MCP_SERVER", "true").lower() == "true"
 WEATHER_MCP_URL = os.getenv("WEATHER_MCP_URL", "http://127.0.0.1:8007/mcp").strip()
-WEATHER_INTENT_MODEL = os.getenv("WEATHER_INTENT_MODEL", MINIMAX_MODEL)
-WEATHER_ANSWER_MODEL = os.getenv("WEATHER_ANSWER_MODEL", MINIMAX_MODEL)
+WEATHER_INTENT_MODEL = MINIMAX_MODEL
+WEATHER_ANSWER_MODEL = MINIMAX_MODEL
 
 _ALLOWED_WEATHER_TOOLS = frozenset({
     "get_weather_alerts",
@@ -519,6 +519,8 @@ async def _minimax_weather_chat(
         "messages": [{"role": "user", "content": user_content}],
         "temperature": temperature,
         "max_tokens": max_tokens,
+        "reasoning_split": True,
+        "reasoning_effort": "low",
     }
     headers = {
         "Content-Type": "application/json",
@@ -540,15 +542,11 @@ async def _minimax_weather_chat(
                 return None
             message = choices[0].get("message") or {}
             content = (message.get("content") or "").strip()
-            reasoning = (message.get("reasoning") or "").strip()
+            reasoning = (message.get("reasoning_content") or message.get("reasoning") or "").strip()
 
             if is_intent:
-                # For intent extraction, prefer content; fallback to reasoning if content is empty or lacks JSON
-                raw = content
-                if (not content or "{" not in content) and reasoning and "{" in reasoning:
-                    raw = reasoning
-                trace_llm_response(trace_name, output=raw, reasoning=reasoning, source="minimax")
-                return raw
+                trace_llm_response(trace_name, output=content, reasoning=reasoning, source="minimax")
+                return content
             else:
                 # For answer formation: strictly NEVER leak reasoning / internal thoughts into user output
                 clean_content = _strip_reasoning_and_thinking(content)

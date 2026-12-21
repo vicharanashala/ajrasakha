@@ -7,6 +7,7 @@ export const PLIVO_TYPES = {
   PlivoService: Symbol.for('PlivoService'),
   FarmerService: Symbol.for('FarmerService'),
   AgentAssignmentService: Symbol.for('AgentAssignmentService'),
+  SupervisorAnalyticsService: Symbol.for('SupervisorAnalyticsService'),
 
   // Repositories
   CallFarmerRepository: Symbol.for('CallFarmerRepository'),

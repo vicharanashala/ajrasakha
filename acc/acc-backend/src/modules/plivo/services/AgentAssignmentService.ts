@@ -3,6 +3,7 @@ import { GLOBAL_TYPES } from '#root/types.js';
 import type { IUserRepository } from '#shared/database/interfaces/IUserRepository.js';
 import type { IPlivoCredentialsRepository } from '#shared/database/interfaces/IPlivoCredentialsRepository.js';
 import type { IUser } from '#shared/interfaces/models.js';
+import { getDateKeyIST } from '#root/utils/supervisorEvents.js';
 import { ClientSession } from 'mongodb';
 
 @injectable()
@@ -13,11 +14,12 @@ export class AgentAssignmentService {
   ) {}
 
   async assignAgentNumber(userId: string, session?: ClientSession): Promise<string> {
-    const activeAgents = await this.userRepository.findCallAgents(session);
+    const existing = await this.userRepository.findById(userId, session);
+    const activeAgents = await this.userRepository.findCallAgentsAndSupervisors(session);
     
     const assignedNumbers = new Set<string>();
     for (const agent of activeAgents) {
-      if (agent.agent && agent.agent !== 'not_available') {
+      if (agent._id?.toString() !== userId && agent.agent && agent.agent !== 'not_available' && agent.isCallAgentActive) {
         assignedNumbers.add(agent.agent);
       }
     }
@@ -28,19 +30,35 @@ export class AgentAssignmentService {
     }
 
     const assignedAgent = `agent_${agentNumber}`;
+    const now = new Date();
+    const wasOnline = Boolean(existing?.isCallAgentActive);
 
     await this.userRepository.edit(userId, { 
       agent: assignedAgent,
       isCallAgentActive: true,
       isBusy: false,
       currentCallUuid: null,
-      currentCallPhoneNumber: null
+      currentCallPhoneNumber: null,
+      lastAgentActiveAt: now,
+      ...(wasOnline ? {} : { lastOnlineAt: now }),
     }, session);
+
+    if (existing && !wasOnline) {
+      await this.userRepository.logAgentActivity({
+        userId,
+        role: existing.role,
+        event: 'online',
+        timestamp: now,
+        dateKey: getDateKeyIST(now),
+        reason: 'sip_assigned',
+      }, session);
+    }
 
     return assignedAgent;
   }
 
   async releaseAgentNumber(userId: string, session?: ClientSession): Promise<void> {
+    const existing = await this.userRepository.findById(userId, session);
     await this.userRepository.edit(userId, { 
       agent: 'not_available',
       isCallAgentActive: false,
@@ -48,6 +66,18 @@ export class AgentAssignmentService {
       currentCallUuid: null,
       currentCallPhoneNumber: null
     }, session);
+
+    if (existing?.isCallAgentActive) {
+      const now = new Date();
+      await this.userRepository.logAgentActivity({
+        userId,
+        role: existing.role,
+        event: 'offline',
+        timestamp: now,
+        dateKey: getDateKeyIST(now),
+        reason: 'sip_released',
+      }, session);
+    }
   }
 
   async findAvailableAgent(session?: ClientSession): Promise<IUser | null> {
@@ -75,23 +105,35 @@ export class AgentAssignmentService {
   }
 
   async markAgentAsBusy(userId: string, callUuid: string, phoneNumber?: string, session?: ClientSession): Promise<void> {
+    const now = new Date();
     await this.userRepository.edit(userId, { 
       isBusy: true,
       currentCallUuid: callUuid,
-      currentCallPhoneNumber: phoneNumber || null
+      currentCallPhoneNumber: phoneNumber || null,
+      lastCallAssignedAt: now,
     }, session);
   }
 
-  async markAgentAsAvailable(userId: string, session?: ClientSession): Promise<void> {
-    await this.userRepository.edit(userId, {
-      isBusy: false,
-      currentCallUuid: null,
-      currentCallPhoneNumber: null
-    }, session);
+  async markAgentAsAvailable(
+    userId: string,
+    callUuid?: string | null,
+    updateLastCallEnded: boolean = true,
+    session?: ClientSession,
+  ): Promise<void> {
+    await this.userRepository.markAgentAsAvailableIfOnCall(
+      userId,
+      callUuid || null,
+      updateLastCallEnded,
+      session,
+    );
   }
 
   async findAndMarkAvailableAgent(callUuid: string, phoneNumber?: string, session?: ClientSession): Promise<IUser | null> {
     return await this.userRepository.findAndMarkAvailableAgent(callUuid, phoneNumber, session);
+  }
+
+  async findAndMarkSpecificAgentBusy(targetUserId: string, callUuid: string, phoneNumber?: string, session?: ClientSession): Promise<IUser | null> {
+    return await this.userRepository.findAndMarkSpecificAgentBusy(targetUserId, callUuid, phoneNumber, session);
   }
 
   async getAgentCredentials(agentNumber: string): Promise<{ username: string }> {

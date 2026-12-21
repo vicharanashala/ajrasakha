@@ -17,16 +17,27 @@ interface WsSession {
   ws: WebSocket;
   queue: Buffer[];
   isOpen: boolean;
+  authRejected?: boolean;
+}
+
+export type StreamSpeakerRole = 'caller' | 'agent' | 'supervisor';
+
+export interface TranscriptEmitResult {
+  track: 'inbound' | 'outbound';
+  speaker: StreamSpeakerRole;
+  speakerName?: string;
+  originalText: string;
+  translatedText: string;
+  detectedLanguage: string;
 }
 
 interface SarvamStreamSession {
+  streamKey: string;
+  speaker: StreamSpeakerRole;
+  speakerName?: string;
+  summaryKey: 'inbound' | 'outbound' | 'supervisor';
   transcribeWsSession: WsSession;
-  onTranscript: (result: {
-    track: 'inbound' | 'outbound';
-    originalText: string;
-    translatedText: string;
-    detectedLanguage: string;
-  }) => void;
+  onTranscript: (result: TranscriptEmitResult) => void;
   lastOriginal: string;
   detectedLanguage: string;
   pendingOriginal: string;
@@ -60,11 +71,24 @@ export class PlivoService {
   private activeStreams: Map<string, SarvamStreamSession> = new Map();
   private plivoClient: plivo.Client;
   private callAgentMapping: Map<string, string> = new Map();
-  private callMetadataMap: Map<string, { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; startTime?: Date }> = new Map();
+  private callParticipantsMapping: Map<string, Set<string>> = new Map();
+  private legToParentMap: Map<string, string> = new Map();
+  private legSpeakerMap: Map<
+    string,
+    { parentCallUuid: string; speaker: StreamSpeakerRole; speakerName?: string; userId?: string }
+  > = new Map();
+  private streamedLegsSet: Set<string> = new Set();
+  private activeMediaWsCount: Map<string, number> = new Map();
+  private callMetadataMap: Map<string, { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; streamOnCustomerLeg?: boolean; startTime?: Date }> = new Map();
   private pendingAgentAlerts: Map<string, Array<{ callUuid: string; callerNumber: string; timestamp: Date; reason: string }>> = new Map();
   private terminalStatusMap: Map<string, string> = new Map();
 
   private lastActivityMap: Map<string, number> = new Map();
+  private callEventBroadcaster?: (
+    callUuid: string,
+    payload: Record<string, any>,
+    extraRecipientIds?: string[],
+  ) => number;
   // private audioDumpBuffers: Map<string, Buffer[]> = new Map();
 
   constructor(
@@ -90,8 +114,19 @@ export class PlivoService {
       if (now - callTime > maxRetentionMs) {
         this.callMetadataMap.delete(uuid);
         this.callAgentMapping.delete(uuid);
+        this.callParticipantsMapping.delete(uuid);
         this.endedCalls.delete(uuid);
         this.terminalStatusMap.delete(uuid);
+        for (const [leg, parent] of this.legToParentMap.entries()) {
+          if (parent === uuid) this.legToParentMap.delete(leg);
+        }
+        for (const [leg, meta2] of this.legSpeakerMap.entries()) {
+          if (meta2.parentCallUuid === uuid) {
+            this.legSpeakerMap.delete(leg);
+            this.streamedLegsSet.delete(leg);
+          }
+        }
+        this.activeMediaWsCount.delete(uuid);
       }
     }
 
@@ -234,20 +269,37 @@ export class PlivoService {
 
   initializeStreams(
     callId: string,
-    onTranscript: (result: { track: 'inbound' | 'outbound'; originalText: string; translatedText: string; detectedLanguage: string }) => void
+    onTranscript: (result: TranscriptEmitResult) => void
   ): void {
     this.lastActivityMap.set(callId, Date.now());
-    this.initializeTrackStream(callId, 'inbound', onTranscript);
-    this.initializeTrackStream(callId, 'outbound', onTranscript);
+    this.initializeTrackStream(callId, 'inbound', 'caller', undefined, onTranscript);
+    this.initializeTrackStream(callId, 'outbound', 'agent', undefined, onTranscript);
+  }
+
+  initializeLegStream(
+    callId: string,
+    streamKey: string,
+    speaker: StreamSpeakerRole,
+    speakerName: string | undefined,
+    onTranscript: (result: TranscriptEmitResult) => void
+  ): void {
+    this.lastActivityMap.set(callId, Date.now());
+    const fullKey = `${callId}_${streamKey}`;
+    if (this.activeStreams.has(fullKey)) return;
+    this.initializeTrackStream(callId, streamKey, speaker, speakerName, onTranscript);
   }
 
   private initializeTrackStream(
     callId: string,
-    track: 'inbound' | 'outbound',
-    onTranscript: (result: { track: 'inbound' | 'outbound'; originalText: string; translatedText: string; detectedLanguage: string }) => void
+    streamKey: string,
+    speaker: StreamSpeakerRole,
+    speakerName: string | undefined,
+    onTranscript: (result: TranscriptEmitResult) => void
   ): void {
-    const key = `${callId}_${track}`;
-    console.log(`🔌 [PLIVO-SERVICE] Initializing Sarvam STT WebSocket stream for call ${callId} (${track})`);
+    const key = `${callId}_${streamKey}`;
+    const summaryKey: 'inbound' | 'outbound' | 'supervisor' =
+      speaker === 'caller' ? 'inbound' : speaker === 'supervisor' ? 'supervisor' : 'outbound';
+    console.log(`🔌 [PLIVO-SERVICE] Initializing Sarvam STT WebSocket stream for call ${callId} (${streamKey}, speaker=${speaker})`);
 
     const transcribeUrl = `wss://api.sarvam.ai/speech-to-text/ws?model=saaras:v3&mode=transcribe&language-code=unknown&sample_rate=16000&input_audio_codec=pcm_l16&high_vad_sensitivity=false`;
 
@@ -265,6 +317,10 @@ export class PlivoService {
     };
 
     const session: SarvamStreamSession = {
+      streamKey,
+      speaker,
+      speakerName,
+      summaryKey,
       transcribeWsSession,
       onTranscript,
       lastOriginal: '',
@@ -276,7 +332,6 @@ export class PlivoService {
     this.activeStreams.set(key, session);
 
     transcribeWs.on('open', () => {
-      // console.log(`✅ [PLIVO-SERVICE] Sarvam transcribe WS connected for ${key}`);
       transcribeWsSession.isOpen = true;
       this.flushQueue(transcribeWsSession);
     });
@@ -286,12 +341,11 @@ export class PlivoService {
         const response = JSON.parse(data.toString());
         if (response.type === 'data') {
           const current = (response.data?.transcript || '').trim();
-          // console.log(`📩 [PLIVO-SERVICE] Sarvam STT data for ${key}: "${current}" (lang=${response.data?.language_code || session.detectedLanguage})`);
           if (!current) return;
 
           if (response.data.language_code) {
             session.detectedLanguage = response.data.language_code;
-            this.detectedLanguages.set(key, response.data.language_code);
+            this.detectedLanguages.set(`${callId}_${summaryKey}`, response.data.language_code);
           }
 
           const prev = session.lastOriginal;
@@ -307,37 +361,41 @@ export class PlivoService {
             session.pendingOriginal = session.pendingOriginal
               ? `${session.pendingOriginal} ${delta}`.trim()
               : delta;
-            this.triggerDebounce(callId, track);
+            this.triggerDebounce(callId, streamKey);
           }
         } else if (response.type === 'error') {
-          console.error(`❌ [PLIVO-SERVICE] Transcribe WS error response for call ${callId} (${track}):`, response.data);
+          console.error(`❌ [PLIVO-SERVICE] Transcribe WS error response for call ${callId} (${streamKey}):`, response.data);
         }
       } catch (err) {
-        console.error(`❌ [PLIVO-SERVICE] Error parsing transcribe WS message for call ${callId} (${track}):`, err);
+        console.error(`❌ [PLIVO-SERVICE] Error parsing transcribe WS message for call ${callId} (${streamKey}):`, err);
       }
     });
 
     transcribeWs.on('error', (err) => {
-      console.error(`❌ [PLIVO-SERVICE] Transcribe WS socket error for call ${callId} (${track}):`, err);
+      if (/\b40[13]\b/.test(err?.message || '')) {
+        transcribeWsSession.authRejected = true;
+        console.error(`❌ [PLIVO-SERVICE] Sarvam STT rejected WS connection (${err.message}) for call ${callId} (${streamKey}) — verify SARVAM_API_KEY; skipping reconnect.`);
+        return;
+      }
+      console.error(`❌ [PLIVO-SERVICE] Transcribe WS socket error for call ${callId} (${streamKey}):`, err);
     });
 
     transcribeWs.on('close', (code, reason) => {
-      console.log(`🔌 [PLIVO-SERVICE] Transcribe WS closed for call ${callId} (${track}). Code: ${code}, Reason: ${reason}`);
+      console.log(`🔌 [PLIVO-SERVICE] Transcribe WS closed for call ${callId} (${streamKey}). Code: ${code}, Reason: ${reason}`);
       transcribeWsSession.isOpen = false;
-      // Auto-reconnect if call stream session is still active
-      if (this.activeStreams.has(key)) {
+      if (this.activeStreams.has(key) && !transcribeWsSession.authRejected) {
         console.warn(`[PLIVO-SERVICE] Reconnecting Sarvam transcribe WS for ${key}...`);
         setTimeout(() => {
-          if (this.activeStreams.has(key)) {
-            this.reconnectTrackWs(callId, track);
+          if (this.activeStreams.has(key) && !transcribeWsSession.authRejected) {
+            this.reconnectTrackWs(callId, streamKey);
           }
         }, 2000);
       }
     });
   }
 
-  private reconnectTrackWs(callId: string, track: 'inbound' | 'outbound'): void {
-    const key = `${callId}_${track}`;
+  private reconnectTrackWs(callId: string, streamKey: string): void {
+    const key = `${callId}_${streamKey}`;
     const session = this.activeStreams.get(key);
     if (!session) return;
 
@@ -363,12 +421,11 @@ export class PlivoService {
         const response = JSON.parse(data.toString());
         if (response.type === 'data') {
           const current = (response.data?.transcript || '').trim();
-          // console.log(`📩 [PLIVO-SERVICE] Reconnected Sarvam STT data for ${key}: "${current}"`);
           if (!current) return;
 
           if (response.data.language_code) {
             session.detectedLanguage = response.data.language_code;
-            this.detectedLanguages.set(key, response.data.language_code);
+            this.detectedLanguages.set(`${callId}_${session.summaryKey}`, response.data.language_code);
           }
 
           const prev = session.lastOriginal;
@@ -384,7 +441,7 @@ export class PlivoService {
             session.pendingOriginal = session.pendingOriginal
               ? `${session.pendingOriginal} ${delta}`.trim()
               : delta;
-            this.triggerDebounce(callId, track);
+            this.triggerDebounce(callId, streamKey);
           }
         }
       } catch (err) {
@@ -393,16 +450,21 @@ export class PlivoService {
     });
 
     newWs.on('error', (err) => {
-      console.error(`❌ [PLIVO-SERVICE] Reconnected transcribe WS error for call ${callId} (${track}):`, err);
+      if (/\b40[13]\b/.test(err?.message || '')) {
+        wsSession.authRejected = true;
+        console.error(`❌ [PLIVO-SERVICE] Sarvam STT rejected WS reconnect (${err.message}) for call ${callId} (${streamKey}) — stopping reconnect.`);
+        return;
+      }
+      console.error(`❌ [PLIVO-SERVICE] Reconnected transcribe WS error for call ${callId} (${streamKey}):`, err);
     });
 
     newWs.on('close', (code, reason) => {
-      console.log(`🔌 [PLIVO-SERVICE] Reconnected transcribe WS closed for call ${callId} (${track}). Code: ${code}, Reason: ${reason}`);
+      console.log(`🔌 [PLIVO-SERVICE] Reconnected transcribe WS closed for call ${callId} (${streamKey}). Code: ${code}, Reason: ${reason}`);
       wsSession.isOpen = false;
-      if (this.activeStreams.has(key)) {
+      if (this.activeStreams.has(key) && !wsSession.authRejected) {
         setTimeout(() => {
-          if (this.activeStreams.has(key)) {
-            this.reconnectTrackWs(callId, track);
+          if (this.activeStreams.has(key) && !wsSession.authRejected) {
+            this.reconnectTrackWs(callId, streamKey);
           }
         }, 2000);
       }
@@ -438,8 +500,47 @@ export class PlivoService {
     }
   }
 
-  private triggerDebounce(callId: string, track: 'inbound' | 'outbound'): void {
-    const key = `${callId}_${track}`;
+  private resolveTurnMapping(
+    callId: string,
+    session: SarvamStreamSession,
+  ): { mappedTrack: 'inbound' | 'outbound'; speaker: StreamSpeakerRole; summaryBucket: string } {
+    if (session.speaker === 'supervisor') {
+      return {
+        mappedTrack: 'outbound',
+        speaker: 'supervisor',
+        summaryBucket: `${callId}_supervisor`,
+      };
+    }
+    if (session.speaker === 'agent') {
+      return {
+        mappedTrack: 'outbound',
+        speaker: 'agent',
+        summaryBucket: `${callId}_outbound`,
+      };
+    }
+    if (session.streamKey === 'inbound' || session.streamKey === 'outbound') {
+      const { callerTrack } = this.getTrackRoles(callId);
+      const mappedTrack: 'inbound' | 'outbound' =
+        callerTrack === 'outbound'
+          ? session.streamKey === 'inbound'
+            ? 'outbound'
+            : 'inbound'
+          : (session.streamKey as 'inbound' | 'outbound');
+      return {
+        mappedTrack,
+        speaker: mappedTrack === 'inbound' ? 'caller' : 'agent',
+        summaryBucket: `${callId}_${mappedTrack}`,
+      };
+    }
+    return {
+      mappedTrack: 'inbound',
+      speaker: 'caller',
+      summaryBucket: `${callId}_inbound`,
+    };
+  }
+
+  private triggerDebounce(callId: string, streamKey: string): void {
+    const key = `${callId}_${streamKey}`;
     const session = this.activeStreams.get(key);
     if (!session) return;
 
@@ -453,36 +554,34 @@ export class PlivoService {
       session.lastOriginal = '';
 
       if (originalText) {
-        // Accumulate original transcript
-        const currentOrig = this.activeTranscriptions.get(key) || '';
-        this.activeTranscriptions.set(key, (currentOrig + ' ' + originalText).trim());
+        const { mappedTrack, speaker, summaryBucket } = this.resolveTurnMapping(callId, session);
 
-        // Fast text translation using Sarvam sarvam-translate:v1
+        const currentOrig = this.activeTranscriptions.get(summaryBucket) || '';
+        this.activeTranscriptions.set(summaryBucket, (currentOrig + ' ' + originalText).trim());
+
         const finalTranslatedText = await this.translateText(originalText, session.detectedLanguage);
 
-        // Accumulate translated transcript
         if (finalTranslatedText) {
-          const currentTrans = this.activeTranslations.get(key) || '';
-          this.activeTranslations.set(key, (currentTrans + ' ' + finalTranslatedText).trim());
+          const currentTrans = this.activeTranslations.get(summaryBucket) || '';
+          this.activeTranslations.set(summaryBucket, (currentTrans + ' ' + finalTranslatedText).trim());
         }
 
-        const isOutbound = this.callMetadataMap.get(callId)?.direction === 'outbound';
-        const mappedTrack: 'inbound' | 'outbound' = isOutbound ? (track === 'inbound' ? 'outbound' : 'inbound') : track;
-
-        // Record individual dialogue turn in memory
         const turns = this.activeTranscriptTurns.get(callId) || [];
         turns.push({
           track: mappedTrack,
-          speaker: mappedTrack === 'inbound' ? 'caller' : 'agent',
+          speaker,
+          ...(session.speakerName ? { speakerName: session.speakerName } : {}),
           originalText,
           translatedText: finalTranslatedText || '',
           detectedLanguage: session.detectedLanguage,
-          timestamp: new Date()
+          timestamp: new Date(),
         });
         this.activeTranscriptTurns.set(callId, turns);
 
         session.onTranscript({
           track: mappedTrack,
+          speaker,
+          ...(session.speakerName ? { speakerName: session.speakerName } : {}),
           originalText,
           translatedText: finalTranslatedText,
           detectedLanguage: session.detectedLanguage,
@@ -492,22 +591,35 @@ export class PlivoService {
     }, 1500);
   }
 
-  async finalizeTrackStream(callId: string, track: 'inbound' | 'outbound'): Promise<{ originalText: string; translatedText: string }> {
-    const key = `${callId}_${track}`;
-
-    // Save single raw audio dump for this track
-    // this.saveAudioDump(callId, track);
-
+  async finalizeTrackStream(
+    callId: string,
+    streamKey: string
+  ): Promise<{
+    originalText: string;
+    translatedText: string;
+    track: 'inbound' | 'outbound';
+    speaker: StreamSpeakerRole;
+    speakerName?: string;
+  }> {
+    const key = `${callId}_${streamKey}`;
     const session = this.activeStreams.get(key);
-    if (!session) return { originalText: '', translatedText: '' };
+    if (!session) {
+      return {
+        originalText: '',
+        translatedText: '',
+        track: streamKey === 'outbound' || streamKey.startsWith('agent_') || streamKey.startsWith('supervisor_') ? 'outbound' : 'inbound',
+        speaker: streamKey.startsWith('supervisor_') ? 'supervisor' : streamKey === 'outbound' || streamKey.startsWith('agent_') ? 'agent' : 'caller',
+      };
+    }
 
+    const { mappedTrack, speaker, summaryBucket } = this.resolveTurnMapping(callId, session);
     const flushMsg = JSON.stringify({ type: 'flush' });
     try {
       if (session.transcribeWsSession.isOpen && session.transcribeWsSession.ws.readyState === WebSocket.OPEN) {
         session.transcribeWsSession.ws.send(flushMsg);
       }
     } catch (err) {
-      console.error(`Error sending flush signal for ${track}:`, err);
+      console.error(`Error sending flush signal for ${streamKey}:`, err);
     }
 
     await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -523,25 +635,24 @@ export class PlivoService {
     let remainingTranslated = '';
 
     if (remainingOriginal) {
-      const currentOrig = this.activeTranscriptions.get(key) || '';
-      this.activeTranscriptions.set(key, (currentOrig + ' ' + remainingOriginal).trim());
+      const currentOrig = this.activeTranscriptions.get(summaryBucket) || '';
+      this.activeTranscriptions.set(summaryBucket, (currentOrig + ' ' + remainingOriginal).trim());
 
       remainingTranslated = await this.translateText(remainingOriginal, session.detectedLanguage);
       if (remainingTranslated) {
-        const currentTrans = this.activeTranslations.get(key) || '';
-        this.activeTranslations.set(key, (currentTrans + ' ' + remainingTranslated).trim());
+        const currentTrans = this.activeTranslations.get(summaryBucket) || '';
+        this.activeTranslations.set(summaryBucket, (currentTrans + ' ' + remainingTranslated).trim());
       }
 
-      const isOutbound = this.callMetadataMap.get(callId)?.direction === 'outbound';
-      const mappedTrack: 'inbound' | 'outbound' = isOutbound ? (track === 'inbound' ? 'outbound' : 'inbound') : track;
       const turns = this.activeTranscriptTurns.get(callId) || [];
       turns.push({
         track: mappedTrack,
-        speaker: mappedTrack === 'inbound' ? 'caller' : 'agent',
+        speaker,
+        ...(session.speakerName ? { speakerName: session.speakerName } : {}),
         originalText: remainingOriginal,
         translatedText: remainingTranslated || '',
         detectedLanguage: session.detectedLanguage,
-        timestamp: new Date()
+        timestamp: new Date(),
       });
       this.activeTranscriptTurns.set(callId, turns);
     }
@@ -551,14 +662,17 @@ export class PlivoService {
         session.transcribeWsSession.ws.close();
       }
     } catch (e) {
-      console.error(`Error closing Sarvam WebSocket for ${track}:`, e);
+      console.error(`Error closing Sarvam WebSocket for ${streamKey}:`, e);
     }
 
     this.activeStreams.delete(key);
 
     return {
       originalText: remainingOriginal,
-      translatedText: remainingTranslated
+      translatedText: remainingTranslated,
+      track: mappedTrack,
+      speaker,
+      speakerName: session.speakerName,
     };
   }
 
@@ -570,19 +684,10 @@ export class PlivoService {
   async transcribeAudio(
     audioBuffer: Buffer,
     callId: string,
-    track: 'inbound' | 'outbound' = 'inbound'
+    streamKey: string = 'inbound'
   ): Promise<{ originalText: string; translatedText: string }> {
     this.lastActivityMap.set(callId, Date.now());
-    const key = `${callId}_${track}`;
-
-    // Collect raw PCM chunk for call audio dump
-    // let bufferList = this.audioDumpBuffers.get(key);
-    // if (!bufferList) {
-    //   bufferList = [];
-    //   this.audioDumpBuffers.set(key, bufferList);
-    // }
-    // bufferList.push(audioBuffer);
-
+    const key = `${callId}_${streamKey}`;
     const session = this.activeStreams.get(key);
     if (session) {
       this.sendAudio(session.transcribeWsSession, audioBuffer);
@@ -609,17 +714,19 @@ export class PlivoService {
     this.lastActivityMap.delete(callId);
     this.endedCalls.delete(callId);
     this.activeTranscriptTurns.delete(callId);
-    for (const track of ['inbound', 'outbound'] as const) {
-      // Safety fallback to dump audio if not finalized prior
-      // this.saveAudioDump(callId, track);
-
-      const key = `${callId}_${track}`;
-      this.activeTranscriptions.delete(key);
-      this.activeTranslations.delete(key);
-      this.detectedLanguages.delete(key);
-
-      const session = this.activeStreams.get(key);
-      if (session) {
+    const prefix = `${callId}_`;
+    for (const key of Array.from(this.activeTranscriptions.keys())) {
+      if (key.startsWith(prefix)) this.activeTranscriptions.delete(key);
+    }
+    for (const key of Array.from(this.activeTranslations.keys())) {
+      if (key.startsWith(prefix)) this.activeTranslations.delete(key);
+    }
+    for (const key of Array.from(this.detectedLanguages.keys())) {
+      if (key.startsWith(prefix)) this.detectedLanguages.delete(key);
+    }
+    this.activeTranscriptTurns.delete(callId);
+    for (const [key, session] of Array.from(this.activeStreams.entries())) {
+      if (key.startsWith(prefix)) {
         if (session.debounceTimer) {
           clearTimeout(session.debounceTimer);
         }
@@ -634,6 +741,20 @@ export class PlivoService {
       }
     }
     this.callAgentMapping.delete(callId);
+    this.callParticipantsMapping.delete(callId);
+    this.activeMediaWsCount.delete(callId);
+    for (const [leg, parent] of this.legToParentMap.entries()) {
+      if (parent === callId) {
+        this.legToParentMap.delete(leg);
+        this.streamedLegsSet.delete(leg);
+      }
+    }
+    for (const [leg, meta2] of this.legSpeakerMap.entries()) {
+      if (meta2.parentCallUuid === callId) {
+        this.legSpeakerMap.delete(leg);
+        this.streamedLegsSet.delete(leg);
+      }
+    }
   }
 
   getTranscriptTurns(callId: string): CallTranscriptMessage[] {
@@ -641,7 +762,7 @@ export class PlivoService {
   }
 
 
-  registerCall(callUuid: string, info: { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; startTime?: Date }): void {
+  registerCall(callUuid: string, info: { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; streamOnCustomerLeg?: boolean; startTime?: Date }): void {
     // Inline purge if memory map grows above 500 entries (TTL 30 minutes)
     if (this.callMetadataMap.size > 500) {
       const now = Date.now();
@@ -664,19 +785,108 @@ export class PlivoService {
     });
     if (info.agentUserId) {
       this.callAgentMapping.set(callUuid, info.agentUserId);
+      this.addCallParticipant(callUuid, info.agentUserId);
     }
     console.log(`📞 [PLIVO-SERVICE] Registered call metadata for ${callUuid}: from=${info.from}, to=${info.to}, direction=${info.direction || 'inbound'}, agent=${info.agentUserId}, agentNumber=${info.agentNumber}`);
   }
 
-  getCallMetadata(callUuid: string): { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; startTime?: Date } | undefined {
+  getCallMetadata(callUuid: string): { from?: string; to?: string; agentUserId?: string; agentNumber?: string; direction?: 'inbound' | 'outbound'; streamOnCustomerLeg?: boolean; startTime?: Date } | undefined {
     return this.callMetadataMap.get(callUuid);
   }
 
   setCallAgent(callUuid: string, agentUserId: string): void {
     this.callAgentMapping.set(callUuid, agentUserId);
+    this.addCallParticipant(callUuid, agentUserId);
     const existing = this.callMetadataMap.get(callUuid) || {};
     this.callMetadataMap.set(callUuid, { ...existing, agentUserId });
     console.log(`✅ [PLIVO-SERVICE] Set agent ${agentUserId} for call ${callUuid}`);
+  }
+
+  addCallParticipant(callUuid: string, userId: string): void {
+    if (!callUuid || !userId) return;
+    if (!this.callParticipantsMapping.has(callUuid)) {
+      this.callParticipantsMapping.set(callUuid, new Set());
+    }
+    this.callParticipantsMapping.get(callUuid)!.add(userId);
+  }
+
+  removeCallParticipant(callUuid: string, userId: string): void {
+    if (!callUuid || !userId) return;
+    this.callParticipantsMapping.get(callUuid)?.delete(userId);
+  }
+
+  getCallRecipients(callUuid: string): Set<string> {
+    const recipients = new Set<string>();
+    const primary = this.getCallAgent(callUuid);
+    if (primary) recipients.add(primary);
+    const set = this.callParticipantsMapping.get(callUuid);
+    if (set) {
+      for (const uid of set) recipients.add(uid);
+    }
+    return recipients;
+  }
+
+  registerCallEventBroadcaster(
+    broadcaster: (callUuid: string, payload: Record<string, any>, extraRecipientIds?: string[]) => number,
+  ): void {
+    this.callEventBroadcaster = broadcaster;
+  }
+
+  emitCallEvent(callUuid: string, payload: Record<string, any>, extraRecipientIds?: string[]): void {
+    if (!callUuid || !this.callEventBroadcaster) return;
+    try {
+      this.callEventBroadcaster(callUuid, payload, extraRecipientIds);
+    } catch (err) {
+      console.warn(`[PLIVO-SERVICE] Failed to emit call event for ${callUuid}:`, err);
+    }
+  }
+
+  mapLegToParent(legCallUuid: string, parentCallUuid: string): void {
+    if (legCallUuid && parentCallUuid) {
+      this.legToParentMap.set(legCallUuid, parentCallUuid);
+    }
+  }
+
+  resolveParentCallUuid(callUuid: string): string {
+    return this.legToParentMap.get(callUuid) || callUuid;
+  }
+
+  registerLegSpeaker(
+    legCallUuid: string,
+    meta: { parentCallUuid: string; speaker: StreamSpeakerRole; speakerName?: string; userId?: string },
+  ): void {
+    if (!legCallUuid || !meta?.parentCallUuid) return;
+    this.legToParentMap.set(legCallUuid, meta.parentCallUuid);
+    this.legSpeakerMap.set(legCallUuid, meta);
+  }
+
+  getLegSpeaker(
+    legCallUuid: string,
+  ): { parentCallUuid: string; speaker: StreamSpeakerRole; speakerName?: string; userId?: string } | undefined {
+    return this.legSpeakerMap.get(legCallUuid);
+  }
+
+  markLegStreamAttached(legCallUuid: string): boolean {
+    if (!legCallUuid) return false;
+    if (this.streamedLegsSet.has(legCallUuid)) return false;
+    this.streamedLegsSet.add(legCallUuid);
+    return true;
+  }
+
+  incrementMediaWsCount(callId: string): number {
+    const next = (this.activeMediaWsCount.get(callId) || 0) + 1;
+    this.activeMediaWsCount.set(callId, next);
+    return next;
+  }
+
+  decrementMediaWsCount(callId: string): number {
+    const next = Math.max(0, (this.activeMediaWsCount.get(callId) || 1) - 1);
+    if (next === 0) {
+      this.activeMediaWsCount.delete(callId);
+    } else {
+      this.activeMediaWsCount.set(callId, next);
+    }
+    return next;
   }
 
   getCallAgent(callUuid: string): string | undefined {
@@ -685,6 +895,23 @@ export class PlivoService {
 
   getCallDirection(callUuid: string): 'inbound' | 'outbound' {
     return this.callMetadataMap.get(callUuid)?.direction || 'inbound';
+  }
+
+  /**
+   * Resolves which audio stream track represents the farmer vs staff.
+   * For MPC inbound & outbound, <Stream> attaches to the Customer leg so inbound=caller, outbound=agent mix.
+   */
+  getTrackRoles(
+    callUuid: string,
+    fallbackDirection?: string,
+  ): { callerTrack: 'inbound' | 'outbound'; agentTrack: 'inbound' | 'outbound' } {
+    const meta = this.callMetadataMap.get(callUuid);
+    const direction = meta?.direction || fallbackDirection || 'inbound';
+    const useReversedOutboundTracks = direction === 'outbound' && meta?.streamOnCustomerLeg === false;
+    return {
+      callerTrack: useReversedOutboundTracks ? 'outbound' : 'inbound',
+      agentTrack: useReversedOutboundTracks ? 'inbound' : 'outbound',
+    };
   }
 
   addAgentAlert(agentUserId: string, alert: { callUuid: string; callerNumber: string; reason: string }): void {
@@ -792,12 +1019,9 @@ export class PlivoService {
         console.warn(`⚠️ [PLIVO-SERVICE] Could not fetch Plivo details for ${callUuid}:`, e);
       }
 
-      const isOutbound = (inMemoryMeta?.direction || plivoCall?.callDirection || plivoCall?.direction) === 'outbound';
-
-      // Inbound: caller = inbound (Farmer), agent = outbound (Agent)
-      // Outbound: caller = outbound (Farmer), agent = inbound (Agent)
-      const callerTrack = isOutbound ? 'outbound' : 'inbound';
-      const agentTrack = isOutbound ? 'inbound' : 'outbound';
+      const plivoDir = plivoCall?.callDirection || plivoCall?.direction;
+      const isOutbound = (inMemoryMeta?.direction || plivoDir) === 'outbound';
+      const { callerTrack, agentTrack } = this.getTrackRoles(callUuid, plivoDir);
 
       const callerTranscript = this.getTranscript(callUuid, callerTrack);
       const callerTranslation = this.getTranslation(callUuid, callerTrack);
@@ -921,10 +1145,24 @@ export class PlivoService {
     inbound: { originalText: string; translatedText: string };
     outbound: { originalText: string; translatedText: string };
   }> {
-    const inbound = await this.finalizeTrackStream(callId, 'inbound');
-    const outbound = await this.finalizeTrackStream(callId, 'outbound');
+    const prefix = `${callId}_`;
+    const matchingKeys = Array.from(this.activeStreams.keys())
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => k.slice(prefix.length));
+
+    let inboundRes = { originalText: '', translatedText: '' };
+    let outboundRes = { originalText: '', translatedText: '' };
+
+    for (const sk of matchingKeys) {
+      const res = await this.finalizeTrackStream(callId, sk);
+      if (res.track === 'inbound') {
+        inboundRes = { originalText: res.originalText, translatedText: res.translatedText };
+      } else {
+        outboundRes = { originalText: res.originalText, translatedText: res.translatedText };
+      }
+    }
     this.markCallEnded(callId);
-    return { inbound, outbound };
+    return { inbound: inboundRes, outbound: outboundRes };
   }
 
   private endedCalls: Set<string> = new Set();
@@ -938,7 +1176,11 @@ export class PlivoService {
     if (this.endedCalls.has(callId)) {
       return false;
     }
-    return this.activeStreams.has(`${callId}_inbound`) || this.activeStreams.has(`${callId}_outbound`);
+    if ((this.activeMediaWsCount.get(callId) || 0) > 0) {
+      return true;
+    }
+    const prefix = `${callId}_`;
+    return Array.from(this.activeStreams.keys()).some((k) => k.startsWith(prefix));
   }
 
   isCallEnded(callId: string): boolean {
