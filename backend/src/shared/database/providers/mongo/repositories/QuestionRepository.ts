@@ -458,13 +458,6 @@ export class QuestionRepository implements IQuestionRepository {
           { name: 'queue_auditor' },
         ),
 
-        // ── The $lookup join key used by nearly every queue aggregation ───
-        // Every queue-details section that reads submission queue/history does
-        // a $lookup from question_submissions on questionId. Without this the
-        // join scans the whole collection per question — the biggest win here.
-        // Default name (questionId_1) so it matches the index that already exists in the
-        // database instead of failing with "Index already exists with a different name".
-        this.QuestionSubmissionCollection.createIndex({ questionId: 1 }),
         // "Stuck" section: submissions allocated >45min ago and never opened.
         this.QuestionSubmissionCollection.createIndex(
           { currentExpertAllocatedAt: 1 },
