@@ -31,6 +31,7 @@ import { QueryCategoryQuestionsModal } from "./components/QueryCategoryQuestions
 import { cn } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
 import { formatCount } from "./utils/dashboardHelpers";
+import { getISOStringsForDateRange } from "./utils/dateUtils";
 
 type ClosedInLastTwoHoursCardProps = {
   source?: string;
@@ -99,6 +100,7 @@ export function ClosedInLastTwoHoursCard({
 
   const currentSources = typeof source === "string" && source !== "" ? source.split(",") : [];
   const [sourcePopoverOpen, setSourcePopoverOpen] = useState(false);
+  const normalizedRange = getISOStringsForDateRange(dateRange);
   const safeCount = closedInLastTwoHours ?? 0;
   const safeTotalClosed = totalClosed ?? 0;
   const closedWithinTwoHoursPct =
@@ -466,8 +468,8 @@ export function ClosedInLastTwoHoursCard({
           userType={userType}
           onClose={() => setClosedWithInTowhours(false)}
           closedWithInTwohours={true}
-          startDate={dateRange?.from?.toISOString()}
-          endDate={dateRange?.to?.toISOString()}
+          startDate={normalizedRange.startTime}
+          endDate={normalizedRange.endTime}
           isPassed={isPassed}
           tag= {slaBreachedQs ? slaBreachedQs : "sla"}
           closedInLastTwoHours ={(closedInLastTwoHours || 0)}
