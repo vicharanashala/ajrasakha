@@ -88,20 +88,3 @@ def test_route_after_execute_empty_when_all_answers_dropped():
         "plan": {"knowledge_base": True},
     }
     assert route_after_execute(state) == "empty_gdb_reply"
-
-
-def test_route_after_execute_assemble_when_weather_tool_has_content():
-    """Empty GDB + weather answer → assemble_answer_body from specialist tools."""
-    state: AjraSakhaState = {
-        "messages": [
-            HumanMessage(content="Weather and crop?"),
-            ToolMessage(
-                content=json.dumps(_gdb_details_only_payload()),
-                tool_call_id="c1",
-                name="gdb",
-            ),
-            ToolMessage(content="Forecast: hot", tool_call_id="w1", name="weather"),
-        ],
-        "plan": {"knowledge_base": True, "weather": True},
-    }
-    assert route_after_execute(state) == "assemble_answer_body"

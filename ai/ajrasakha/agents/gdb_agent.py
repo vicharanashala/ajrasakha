@@ -10,7 +10,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from ajrasakha.agents.config import GOLDEN_API_URL
+from ajrasakha.agents.config import GOLDEN_SEARCH_URL
 from ajrasakha.agents.resolution_trace import trace_resolution
 from ajrasakha.agents.thread_trace import trace_event
 
@@ -18,15 +18,6 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 GOLDEN_API_TIMEOUT_S = float(os.getenv("GOLDEN_API_TIMEOUT_S", "120"))
-_GDB_SEARCH_PATH = "/v1/gdb/search"
-
-
-def _golden_search_url() -> str:
-    """Build POST URL from GOLDEN_API_URL (base host:port only, or full path)."""
-    base = (GOLDEN_API_URL or "").rstrip("/")
-    if base.endswith(_GDB_SEARCH_PATH):
-        return base
-    return f"{base}{_GDB_SEARCH_PATH}"
 
 
 def _standardize_label(value: str) -> str:
@@ -155,7 +146,7 @@ async def _call_golden_api(
     crop: str,
     state: str,
 ) -> dict | None:
-    url = _golden_search_url()
+    url = GOLDEN_SEARCH_URL
     payload = {
         "rephrased_query": rephrased_query,
         "crop": crop,
@@ -212,7 +203,7 @@ async def gdb(
         input_state=state,
     )
 
-    search_url = _golden_search_url()
+    search_url = GOLDEN_SEARCH_URL
 
     def _fallback(error: str | None = None) -> str:
         audit: dict = {"status": "empty", "evaluations": [], "source": "gdb_agent_fallback"}

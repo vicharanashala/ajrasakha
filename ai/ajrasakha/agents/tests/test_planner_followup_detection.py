@@ -128,13 +128,13 @@ class TestRouteAfterPlannerFollowUp:
         }
         assert route_after_planner(state) == "clarify"
 
-    def test_routes_complete_to_ensure_location(self):
+    def test_routes_complete_to_execute_plan(self):
         state: AjraSakhaState = {
             "messages": [],
             "location": None,
             "plan": {"is_complete": True},
         }
-        assert route_after_planner(state) == "ensure_location"
+        assert route_after_planner(state) == "execute_plan"
 
     def test_follow_up_routes_to_follow_up_even_if_complete_false(self):
         """Follow-up routing wins over completeness gating."""

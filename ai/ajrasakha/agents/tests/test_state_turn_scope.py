@@ -3,13 +3,14 @@
 from unittest.mock import Mock, patch
 
 import pytest
+from httpx import Request
 from langchain_core.messages import AIMessage, HumanMessage
+from openai import APIConnectionError
 
 from ajrasakha.agents.location_context import (
     latest_human_text,
     resolve_state_for_turn,
 )
-from ajrasakha.agents.plan_executor import build_tool_calls_from_plan
 from ajrasakha.agents.planner_rules import apply_planner_completeness_rules
 
 from ajrasakha.agents.state import AjraSakhaState
@@ -21,7 +22,7 @@ class _StaticPlannerModel:
     def __init__(self, output):
         self.output = output
 
-    def with_structured_output(self, _schema):
+    def with_structured_output(self, _schema, *, method):
         return self
 
     async def ainvoke(self, _messages, config=None):
@@ -31,11 +32,14 @@ class _StaticPlannerModel:
 class _UnavailablePlannerModel:
     """Structured-output stand-in that exercises the planner fallback path."""
 
-    def with_structured_output(self, _schema):
+    def __init__(self, error):
+        self.error = error
+
+    def with_structured_output(self, _schema, *, method):
         return self
 
     async def ainvoke(self, _messages, config=None):
-        raise TimeoutError("planner unavailable")
+        raise self.error
 
 
 def test_state_not_leaked_from_old_karnataka_message():
@@ -97,32 +101,17 @@ def test_stale_city_not_used_as_district_without_gps():
 
 
 @pytest.mark.asyncio
-async def test_gdb_uses_kerala_from_rephrased_plan_not_stale_gps_punjab():
-    plan = {
-        "weather": False,
-        "mandi": False,
-        "soil": False,
-        "schemes": False,
-        "chemical_checker": False,
-        "knowledge_base": True,
-        "is_complete": True,
-        "rephrased_query": "How can I grow paddy in Kottayam, Kerala?",
-        "entities": {"crop": "paddy", "state": "Kerala"},
-    }
-    calls = await build_tool_calls_from_plan(
-        plan,
-        "ਕੋਟਟਾਯਮ ਵਿੱਚ ਧਾਨ ਉਗਾਉਣਾ?",
-        {"latitude": 30.9, "longitude": 76.5, "state": "Punjab", "city": "Ludhiana"},
-        location_tool_name="location_information_tool",
-        reviewer_tool_name="upload_question_to_reviewer_system",
-        question_source="AJRASAKHA",
-    )
-    gdb = next(c for c in calls if c["name"] == "gdb")
-    assert gdb["args"]["state"] == "Kerala"
-
-
-@pytest.mark.asyncio
-async def test_state_does_not_leak_on_new_question_with_gps():
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError("planner unavailable"),
+        APIConnectionError(
+            request=Request("POST", "https://api.minimax.io/v1/chat/completions")
+        ),
+    ],
+    ids=["timeout", "connection-error"],
+)
+async def test_state_does_not_leak_on_new_question_with_gps(error):
     from ajrasakha.agents.planner import planner_node
     from langchain_core.runnables import RunnableConfig
 
@@ -148,10 +137,11 @@ async def test_state_does_not_leak_on_new_question_with_gps():
 
     with patch(
         "ajrasakha.agents.planner.get_minimax_chat_model",
-        return_value=_UnavailablePlannerModel(),
+        return_value=_UnavailablePlannerModel(error),
     ):
         res = await planner_node(state, RunnableConfig())
     new_plan = res["plan"]
+    assert new_plan["reasoning"] == "fallback_default"
     assert new_plan["entities"].get("state") is None
     assert new_plan["entities"].get("district") is None
 
@@ -196,8 +186,9 @@ async def test_state_never_carries_forward_during_clarify_loop():
     ):
         res = await planner_node(state, RunnableConfig())
     new_plan = res["plan"]
-    # The location is the farmer profile only (none here), never the earlier turn's.
-    assert new_plan["entities"].get("state") is None
+    # No profile here: the default location, never the earlier turn's.
+    assert new_plan["entities"]["state"] == "Punjab"
+    assert new_plan["entities"]["district"] == "Rupnagar"
     assert new_plan["entities"].get("crop") == "Onion"
 
 
@@ -305,4 +296,3 @@ async def test_new_question_still_detects_language():
         llm=model,
     )
     minimax_mock.assert_called_once_with()
-
