@@ -60,10 +60,15 @@ export function verifyGeneratedTest(rootDir, item) {
         ? path.join(rootDir, 'frontend')
         : path.join(rootDir, 'testers-dashboard/backend');
     const relToPkg = path.relative(pkgDir, path.join(rootDir, outRelPath)).replace(/\\/g, '/');
-    const res = spawnSync('npx', ['vitest', 'run', relToPkg], {
-      cwd: pkgDir,
-      shell: true,
-      encoding: 'utf8',
+    const vitestBin = path.join(pkgDir, 'node_modules/vitest/vitest.mjs');
+    const useDirectVitest = fs.existsSync(vitestBin);
+    const res = spawnSync(
+      useDirectVitest ? process.execPath : 'npx',
+      useDirectVitest ? [vitestBin, 'run', relToPkg] : ['vitest', 'run', relToPkg],
+      {
+        cwd: pkgDir,
+        shell: !useDirectVitest && process.platform === 'win32',
+        encoding: 'utf8',
       env: {
         ...process.env,
         NODE_ENV: 'test',
@@ -141,14 +146,26 @@ export async function buildTestsFromDiff(rootDir = defaultRootDir, options = {})
   } = options;
 
   const detectedProvider = llm === false ? null : llmOptions.providerConfig || detectLlmProvider();
-  const useLlm = llm === false ? false : Boolean(llm || detectedProvider);
+  // Avoid surprising paid/slow LLM calls during --dry-run unless --llm is explicitly passed
+  const useLlm =
+    llm === false
+      ? false
+      : llm === true
+      ? Boolean(detectedProvider)
+      : dryRun
+      ? false
+      : Boolean(detectedProvider);
 
   const changed = getChangedFiles(rootDir, { base, staged, working, files });
   const summary = {
     timestamp: new Date().toISOString(),
     mode: staged ? 'staged' : working ? 'working' : files.length ? 'explicit-files' : `git-diff(${base})`,
     llmEnabled: useLlm && Boolean(detectedProvider),
-    llmProvider: detectedProvider ? `${detectedProvider.provider} (${detectedProvider.model})` : 'none (deterministic AST)',
+    llmProvider: useLlm && detectedProvider
+      ? `${detectedProvider.provider} (${detectedProvider.model})`
+      : dryRun && detectedProvider && llm !== true
+      ? `skipped on dry-run (${detectedProvider.provider} detected; pass --llm to invoke)`
+      : 'none (deterministic AST)',
     dryRun,
     totalChangedFiles: changed.length,
     generated: [],
@@ -164,7 +181,7 @@ export async function buildTestsFromDiff(rootDir = defaultRootDir, options = {})
     }
 
     let emittedItems = [];
-    if (targetInfo.layer === 'backend') {
+    if (targetInfo.layer === 'backend' && targetInfo.kind !== 'ts-module') {
       const parsed = parseBackendFile(rootDir, entry.filePath, entry.changedLines);
       const res = emitBackendTests(rootDir, targetInfo, parsed, { overwrite });
       emittedItems = Array.isArray(res) ? res : [res];
@@ -172,7 +189,7 @@ export async function buildTestsFromDiff(rootDir = defaultRootDir, options = {})
       const parsed = parsePythonFile(rootDir, entry.filePath, entry.changedLines);
       const res = emitPythonTests(rootDir, targetInfo, parsed, { overwrite, playwright });
       emittedItems = Array.isArray(res) ? res : [res];
-    } else if (['frontend', 'testers-dashboard'].includes(targetInfo.layer)) {
+    } else if (['frontend', 'testers-dashboard', 'backend'].includes(targetInfo.layer)) {
       const parsed = parseFrontendOrTsFile(rootDir, entry.filePath, entry.changedLines);
       const res = emitFrontendOrTsTests(rootDir, targetInfo, parsed, { overwrite });
       emittedItems = Array.isArray(res) ? res : [res];
@@ -300,13 +317,14 @@ export async function buildTestsFromDiff(rootDir = defaultRootDir, options = {})
       '',
       '## Generated Suites & QA Quality Matrix',
       '',
-      '| Source File | Layer | Generated Test File | Mode | Cases | QA Score | Verified | Repairs |',
-      '| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |',
+      '| Source File | Layer | Generated Test File | Mode | Cases | QA Score | Verified | Repairs | Notes |',
+      '| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |',
       ...summary.generated.map((g) => {
         const modeTag = g.llmEnhanced ? 'LLM-QA' : 'AST';
         const qTag = `${g.quality.score}/100 (${g.quality.grade})`;
         const vTag = g.verification ? (g.verification.ok ? 'PASS' : 'FAIL') : 'N/A';
-        return `| \`${g.sourcePath}\` | ${g.layer} | \`${g.outRelPath}\` | ${modeTag} | ${g.casesCount} | ${qTag} | ${vTag} | ${g.repairAttempts} |`;
+        const notes = g.llmReason ? g.llmReason.replace(/\|/g, '\\|') : '';
+        return `| \`${g.sourcePath}\` | ${g.layer} | \`${g.outRelPath}\` | ${modeTag} | ${g.casesCount} | ${qTag} | ${vTag} | ${g.repairAttempts} | ${notes} |`;
       }),
       '',
     ];
@@ -372,6 +390,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         console.log(
           `  ✔ [${verb} | ${engineTag} | ${qTag}] ${g.outRelPath} (${g.casesCount} cases from ${g.sourcePath})${verifyTag}`
         );
+        if (g.llmReason && !g.llmEnhanced) {
+          console.log(`      LLM Fallback: ${g.llmReason}`);
+        }
         if (g.quality.warnings.length > 0) {
           console.log(`      Warnings: ${g.quality.warnings.join('; ')}`);
         }
@@ -379,6 +400,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 
       if (summary.generated.length === 0) {
         console.log('  (No uncovered changed source modules found for test generation.)');
+        for (const s of summary.skipped.slice(0, 5)) {
+          console.log(`  - Skipped ${s.filePath}: ${s.reason}`);
+        }
       }
 
       const anyFailedVerify = summary.verified.some((v) => !v.ok);

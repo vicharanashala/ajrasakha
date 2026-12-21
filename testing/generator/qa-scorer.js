@@ -60,10 +60,11 @@ export function scoreGeneratedTest(content, language = 'ts') {
     /\b(toHaveBeenCalled|mockResolvedValue|mockRejectedValue|monkeypatch|MagicMock|AsyncMock|assert_called|called_with)\b/.test(
       content
     );
-  const hasOnlySmokeStatus =
-    !isPy &&
-    /toBeLessThan\s*\(\s*500\s*\)/.test(content) &&
-    !/\.toBe\s*\(\s*20[012]\s*\)|\.toEqual\s*\(|\.toMatchObject\s*\(|\.toHaveProperty\s*\(/.test(content);
+  const hasOnlySmokeStatus = isPy
+    ? /status_code\s*<\s*500/.test(content) &&
+      !/status_code\s*==\s*20[012]|\.json\(\)/.test(content)
+    : /toBeLessThan\s*\(\s*500\s*\)/.test(content) &&
+      !/\.toBe\s*\(\s*20[012]\s*\)|\.toEqual\s*\(|\.toMatchObject\s*\(|\.toHaveProperty\s*\(/.test(content);
 
   let score = 0;
   if (testCount >= 1) score += 20;

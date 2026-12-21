@@ -77,7 +77,7 @@ export function detectLlmProvider() {
         ? {
             provider: 'gemini',
             key: process.env.GEMINI_API_KEY,
-            model: process.env.LLM_TEST_MODEL || process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+            model: process.env.LLM_TEST_MODEL || process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite',
           }
         : null,
     minimax: () =>
@@ -136,7 +136,7 @@ export async function callLlm(cfg, messages, options = {}) {
         }),
       });
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status} from ${cfg.provider}`);
+        throw new Error(`HTTP ${res.status} (${cfg.model}) from ${cfg.provider}`);
       }
       const json = await res.json();
       return json?.choices?.[0]?.message?.content || '';
@@ -162,7 +162,7 @@ export async function callLlm(cfg, messages, options = {}) {
         }),
       });
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status} from anthropic`);
+        throw new Error(`HTTP ${res.status} (${cfg.model}) from anthropic`);
       }
       const json = await res.json();
       return json?.content?.[0]?.text || '';
@@ -183,10 +183,11 @@ export async function callLlm(cfg, messages, options = {}) {
         }
       );
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status} from gemini`);
+        throw new Error(`HTTP ${res.status} (${cfg.model}) from gemini`);
       }
       const json = await res.json();
-      return json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const parts = json?.candidates?.[0]?.content?.parts || [];
+      return parts.filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('') || '';
     }
   } finally {
     clearTimeout(timer);

@@ -250,6 +250,10 @@ ${routeBlocks.join('\n\n')}
 }
 
 function renderServiceTestFile(targetInfo, cls, methods) {
+  const fromDir = path.dirname(targetInfo.primaryTestPath);
+  let relImport = path.posix.relative(fromDir, targetInfo.filePath).replace(/\.ts$/, '.js');
+  if (!relImport.startsWith('.')) relImport = `./${relImport}`;
+
   const mockDeps = cls.dependencies.map((dep) => {
     const mockVar = `mock_${dep.paramName}`;
     return {
@@ -272,8 +276,7 @@ function renderServiceTestFile(targetInfo, cls, methods) {
     it('is defined and invocable with mocked dependencies', async () => {
       expect(typeof (service as any).${m.methodName}).toBe('function');
       try {
-        const result = ${callExpr};
-        expect(result !== undefined || result === undefined).toBe(true);
+        await Promise.resolve(${callExpr});
       } catch (err: any) {
         // Explicit domain validation/not-found errors are acceptable without live DB state
         expect(err).toBeInstanceOf(Error);
@@ -285,7 +288,7 @@ function renderServiceTestFile(targetInfo, cls, methods) {
   return `// Auto-generated from repo diff by testing/generator/build-tests-from-diff.js
 import 'reflect-metadata';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { ${cls.className} } from '../services/${targetInfo.baseName}.js';
+import { ${cls.className} } from '${relImport}';
 
 describe('${cls.className} (Auto-Generated Diff Suite)', () => {
   let service: ${cls.className};

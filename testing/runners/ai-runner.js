@@ -37,6 +37,16 @@ function discoverAiTestPaths() {
     'ajrasakha/tools/daily_price/tests',
     'ajrasakha/tools/golden/tests',
   ];
+  const pkgRoot = path.join(aiDir, 'ajrasakha');
+  if (fs.existsSync(pkgRoot)) {
+    for (const entry of fs.readdirSync(pkgRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === 'tools' || entry.name.startsWith('__')) continue;
+      const rel = `ajrasakha/${entry.name}/tests`;
+      if (!targets.includes(rel) && fs.existsSync(path.join(aiDir, rel))) {
+        targets.push(rel);
+      }
+    }
+  }
   return targets.filter((rel) => fs.existsSync(path.join(aiDir, rel)));
 }
 

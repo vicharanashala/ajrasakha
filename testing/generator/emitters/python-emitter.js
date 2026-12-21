@@ -55,6 +55,16 @@ function sanitizeIdent(str) {
   return str.replace(/[^a-zA-Z0-9_]/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'item';
 }
 
+function materializeRoutePath(routePath) {
+  return routePath.replace(/\{([a-zA-Z0-9_]+)(?::([^}]+))?\}/g, (_m, name, typeHint) => {
+    const t = (typeHint || '').toLowerCase();
+    const n = name.toLowerCase();
+    if (t === 'int') return '1';
+    if (n.includes('id')) return '664f1a2b3c4d5e6f7a8b9c0d';
+    return 'sample';
+  });
+}
+
 function computePythonImportPath(rootDir, targetInfo) {
   const rel = targetInfo.filePath;
   if (targetInfo.layer === 'apis') {
@@ -178,20 +188,21 @@ function renderFastApiTestFile(targetInfo, modImport, appVar, routes, models) {
   for (const route of routes) {
     const nameSlug = sanitizeIdent(`${route.method}_${route.path}`);
     const methodLower = route.method.toLowerCase();
+    const resolvedPath = materializeRoutePath(route.path);
     const hasBody = ['POST', 'PUT', 'PATCH'].includes(route.method);
     const jsonPayload = hasBody ? buildPyJsonPayload(route.requestModel, models) : null;
 
     if (hasBody) {
       testBlocks.push(`def test_auto_${nameSlug}_rejects_invalid_payload():
     """Auto-generated schema validation check for ${route.method} ${route.path}."""
-    response = client.post("${route.path}", json={})
+    response = client.${methodLower}("${resolvedPath}", json={})
     assert response.status_code in (400, 422)
-`.replace('client.post', `client.${methodLower}`));
+`);
     }
 
     testBlocks.push(`def test_auto_${nameSlug}_handles_valid_request_without_500():
     """Auto-generated contract smoke test for ${route.method} ${route.path}."""
-    response = ${hasBody ? `client.${methodLower}("${route.path}", json=${jsonPayload})` : `client.${methodLower}("${route.path}")`}
+    response = ${hasBody ? `client.${methodLower}("${resolvedPath}", json=${jsonPayload})` : `client.${methodLower}("${resolvedPath}")`}
     assert response.status_code < 500
 `);
 
@@ -203,7 +214,7 @@ function renderFastApiTestFile(targetInfo, modImport, appVar, routes, models) {
     """Auto-generated boundary check for ${route.requestModel}.${constrained.name} (max_length=${constrained.constraints.max_length})."""
     payload = ${jsonPayload}
     payload["${constrained.name}"] = "a" * ${overLimit}
-    response = client.${methodLower}("${route.path}", json=payload)
+    response = client.${methodLower}("${resolvedPath}", json=payload)
     assert response.status_code == 422
 `);
       }
@@ -214,10 +225,10 @@ function renderFastApiTestFile(targetInfo, modImport, appVar, routes, models) {
     """Auto-generated auth gate check for ${route.method} ${route.path}."""
     response = ${
       hasBody
-        ? `client.${methodLower}("${route.path}", json=${jsonPayload}, headers={"X-API-Key": "__invalid_test_key__"})`
-        : `client.${methodLower}("${route.path}", headers={"X-API-Key": "__invalid_test_key__"})`
+        ? `client.${methodLower}("${resolvedPath}", json=${jsonPayload}, headers={"X-API-Key": "__invalid_test_key__"})`
+        : `client.${methodLower}("${resolvedPath}", headers={"X-API-Key": "__invalid_test_key__"})`
     }
-    assert response.status_code in (200, 400, 401, 403, 422)
+    assert response.status_code in (401, 403, 503)
 `);
     }
   }
@@ -239,13 +250,14 @@ function renderPlaywrightApiSpec(targetInfo, routes, models) {
 
   routes.forEach((route, idx) => {
     const tcId = `TC-AUTO-${svcUpper}-${String(idx + 1).padStart(3, '0')}`;
+    const resolvedPath = materializeRoutePath(route.path);
     const needsBody = ['POST', 'PUT', 'PATCH'].includes(route.method);
     const payload = needsBody ? buildJsJsonPayload(route.requestModel, models) : null;
 
     tests.push(`  test('${tcId}A: [CONTRACT-SCHEMA] ${route.method} ${route.path} returns non-500 response within SLA', async ({ request }, testInfo) => {
     const { status } = await executeTimedApiTest(request, testInfo, {
       method: '${route.method}',
-      url: \`\${SERVICE_URL}${route.path}\`,
+      url: \`\${SERVICE_URL}${resolvedPath}\`,
       ${needsBody ? `data: ${payload},` : ''}
       maxLatencyMs: 1500,
       expectedStatus: [200, 201, 400, 401, 422],
@@ -257,7 +269,7 @@ function renderPlaywrightApiSpec(targetInfo, routes, models) {
       tests.push(`  test('${tcId}B: [INPUT-VALIDATION] ${route.method} ${route.path} rejects empty payload', async ({ request }, testInfo) => {
     const { status } = await executeTimedApiTest(request, testInfo, {
       method: '${route.method}',
-      url: \`\${SERVICE_URL}${route.path}\`,
+      url: \`\${SERVICE_URL}${resolvedPath}\`,
       data: {},
       maxLatencyMs: 800,
       expectedStatus: [400, 422],
@@ -268,7 +280,7 @@ function renderPlaywrightApiSpec(targetInfo, routes, models) {
   test('${tcId}C: [SECURITY-FUZZ] ${route.method} ${route.path} safely handles SQLi/XSS vector', async ({ request }, testInfo) => {
     const { status } = await executeTimedApiTest(request, testInfo, {
       method: '${route.method}',
-      url: \`\${SERVICE_URL}${route.path}\`,
+      url: \`\${SERVICE_URL}${resolvedPath}\`,
       data: { query: "paddy'; DROP TABLE crops; <script>alert(1)</script>" },
       maxLatencyMs: 1000,
       expectedStatus: [200, 400, 422],
@@ -322,8 +334,7 @@ ${tool.isAsync ? '@pytest.mark.asyncio\nasync ' : ''}def test_auto_mcp_${nameSlu
     """Auto-generated invocation guard test for ${tool.name}."""
     fn = getattr(target_mod, "${tool.name}")
     try:
-        result = ${tool.isAsync ? 'await ' : ''}fn(${sampleArgs.join(', ')})
-        assert result is not None or result is None
+        ${tool.isAsync ? 'await ' : ''}fn(${sampleArgs.join(', ')})
     except Exception as exc:
         # Upstream network/DB calls may raise controlled errors when unmocked
         assert isinstance(exc, Exception)
@@ -363,8 +374,7 @@ function renderGeneralPythonTestFile(targetInfo, modImport, fns, classes) {
     fn = getattr(target_module, "${fn.name}", None)
     assert callable(fn)
     try:
-        result = ${fn.isAsync ? 'await ' : ''}fn(${args.join(', ')})
-        assert result is not None or result is None
+        ${fn.isAsync ? 'await ' : ''}fn(${args.join(', ')})
     except Exception as exc:
         assert isinstance(exc, Exception)
 `);

@@ -182,7 +182,16 @@ export function classifyChangedFile(filePath) {
     return { supported: false, reason: 'non-source or existing test file', filePath: norm };
   }
 
-  // 1. Reviewer Backend: backend/src/modules/<mod>/...
+  // 0. ACC apps currently lack a Vitest runner / node_modules setup
+  if (norm.startsWith('acc/')) {
+    return {
+      supported: false,
+      reason: 'acc/ has no Vitest test runner configured yet (acc-backend and acc-frontend lack vitest)',
+      filePath: norm,
+    };
+  }
+
+  // 1. Reviewer Backend: backend/src/modules/<mod>/... and backend/src/shared/...
   const beCtrlMatch = norm.match(/^backend\/src\/modules\/([^/]+)\/controllers\/([^/]+)\.ts$/);
   if (beCtrlMatch) {
     const [, moduleName, baseName] = beCtrlMatch;
@@ -213,7 +222,37 @@ export function classifyChangedFile(filePath) {
     };
   }
 
-  // 2. Frontend: frontend/src/features/<feat>/... or frontend/src/utils|stores|hooks/...
+  const beModOtherMatch = norm.match(/^backend\/src\/modules\/([^/]+)\/(repositories|utils|helpers)\/(?:.+\/)?([^/]+)\.ts$/);
+  if (beModOtherMatch) {
+    const [, moduleName, area, baseName] = beModOtherMatch;
+    return {
+      supported: true,
+      layer: 'backend',
+      kind: area === 'repositories' ? 'service' : 'ts-module',
+      moduleName,
+      baseName,
+      filePath: norm,
+      primaryTestPath: `backend/src/modules/${moduleName}/tests/${baseName}.test.ts`,
+      diffTestPath: `backend/src/modules/${moduleName}/tests/${baseName}.diff.test.ts`,
+    };
+  }
+
+  const beSharedMatch = norm.match(/^backend\/src\/shared\/(?:.+\/)?([^/]+)\.ts$/);
+  if (beSharedMatch && !/\/interfaces\//.test(norm) && !norm.endsWith('/index.ts')) {
+    const baseName = beSharedMatch[1];
+    return {
+      supported: true,
+      layer: 'backend',
+      kind: /\/repositories\//.test(norm) ? 'service' : 'ts-module',
+      moduleName: 'shared',
+      baseName,
+      filePath: norm,
+      primaryTestPath: `backend/src/shared/__tests__/${baseName}.test.ts`,
+      diffTestPath: `backend/src/shared/__tests__/${baseName}.diff.test.ts`,
+    };
+  }
+
+  // 2. Frontend: frontend/src/features/<feat>/... and common src areas
   const feFeatMatch = norm.match(/^frontend\/src\/features\/([^/]+)\/(?:.+\/)?([^/]+)\.[jt]sx?$/);
   if (feFeatMatch && !norm.endsWith('routeTree.gen.ts')) {
     const [, featureName, baseName] = feFeatMatch;
@@ -229,8 +268,10 @@ export function classifyChangedFile(filePath) {
     };
   }
 
-  const feSharedMatch = norm.match(/^frontend\/src\/(utils|stores|lib)\/([^/]+)\.[jt]sx?$/);
-  if (feSharedMatch) {
+  const feSharedMatch = norm.match(
+    /^frontend\/src\/(utils|stores|lib|components|hooks|services|routes|shared)\/(?:.+\/)?([^/]+)\.[jt]sx?$/
+  );
+  if (feSharedMatch && !norm.endsWith('routeTree.gen.ts')) {
     const [, area, baseName] = feSharedMatch;
     return {
       supported: true,
@@ -294,7 +335,7 @@ export function classifyChangedFile(filePath) {
     };
   }
 
-  // 6. MCP Servers: mcp/mcp_containers/<name>/*.py or mcp/<name>.py
+  // 6. MCP Servers: mcp/mcp_containers/<name>/*.py, mcp/<subdir>/*.py (e.g. other_markets), or mcp/<name>.py
   const mcpContainerMatch = norm.match(/^mcp\/mcp_containers\/([^/]+)\/(?:.+\/)?([^/]+)\.py$/);
   if (mcpContainerMatch) {
     const [, containerName, baseName] = mcpContainerMatch;
@@ -304,6 +345,22 @@ export function classifyChangedFile(filePath) {
       layer: 'mcp',
       kind: 'mcp-container',
       moduleName: containerName,
+      baseName,
+      filePath: norm,
+      primaryTestPath: `mcp/tests/test_auto_${safeName}_${baseName}.py`,
+      diffTestPath: `mcp/tests/test_auto_${safeName}_${baseName}.py`,
+    };
+  }
+
+  const mcpSubdirMatch = norm.match(/^mcp\/([^/]+)\/(?:.+\/)?([^/]+)\.py$/);
+  if (mcpSubdirMatch && !['tests', 'reports', 'scripts', 'systemd', '__pycache__'].includes(mcpSubdirMatch[1])) {
+    const [, dirName, baseName] = mcpSubdirMatch;
+    const safeName = dirName.replace(/[^a-zA-Z0-9_]/g, '_');
+    return {
+      supported: true,
+      layer: 'mcp',
+      kind: 'mcp-module',
+      moduleName: dirName,
       baseName,
       filePath: norm,
       primaryTestPath: `mcp/tests/test_auto_${safeName}_${baseName}.py`,
@@ -326,7 +383,7 @@ export function classifyChangedFile(filePath) {
     };
   }
 
-  // 7. AI & LangGraph: map into one of the 4 roots discovered by testing/runners/ai-runner.js
+  // 7. AI & LangGraph: map into dirs discovered by testing/runners/ai-runner.js
   const aiToolMatch = norm.match(/^ai\/ajrasakha\/tools\/(answer_shortener|daily_price|golden)\/(?:.+\/)?([^/]+)\.py$/);
   if (aiToolMatch) {
     const [, toolName, baseName] = aiToolMatch;
@@ -354,6 +411,21 @@ export function classifyChangedFile(filePath) {
       filePath: norm,
       primaryTestPath: `ai/ajrasakha/agents/tests/test_auto_${baseName}.py`,
       diffTestPath: `ai/ajrasakha/agents/tests/test_auto_${baseName}.py`,
+    };
+  }
+
+  const aiOtherMatch = norm.match(/^ai\/ajrasakha\/([^/]+)\/(?:.+\/)?([^/]+)\.py$/);
+  if (aiOtherMatch && !['tests', 'tools', '__pycache__'].includes(aiOtherMatch[1])) {
+    const [, pkgName, baseName] = aiOtherMatch;
+    return {
+      supported: true,
+      layer: 'ai',
+      kind: 'ai-module',
+      moduleName: pkgName,
+      baseName,
+      filePath: norm,
+      primaryTestPath: `ai/ajrasakha/${pkgName}/tests/test_auto_${baseName}.py`,
+      diffTestPath: `ai/ajrasakha/${pkgName}/tests/test_auto_${baseName}.py`,
     };
   }
 

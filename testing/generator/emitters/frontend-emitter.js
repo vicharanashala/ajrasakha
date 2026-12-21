@@ -52,7 +52,7 @@ export function emitFrontendOrTsTests(rootDir, targetInfo, parsed, options = {})
   }
 
   const outRelPath = primaryExists && !overwrite ? targetInfo.diffTestPath : targetInfo.primaryTestPath;
-  const useJsExt = targetInfo.layer === 'testers-dashboard';
+  const useJsExt = targetInfo.layer === 'testers-dashboard' || targetInfo.layer === 'backend';
   const importSpec = buildImportSpecifier(rootDir, outRelPath, targetInfo.filePath, useJsExt);
   const importNames = uncovered.map((e) => e.name).join(', ');
 
@@ -63,11 +63,22 @@ export function emitFrontendOrTsTests(rootDir, targetInfo, parsed, options = {})
     it('is exported and handles sample inputs safely', ${exp.isAsync ? 'async ' : ''}() => {
       expect(typeof ${exp.name}).toBe('function');
       try {
-        const res = ${exp.isAsync ? 'await ' : ''}${exp.name}(${args});
-        expect(res !== undefined || res === undefined).toBe(true);
+        ${exp.isAsync ? 'await ' : ''}${exp.name}(${args});
       } catch (err) {
         expect(err).toBeInstanceOf(Error);
       }
+    });
+  });`;
+    }
+    if (exp.kind === 'class' && Array.isArray(exp.methods) && exp.methods.length > 0) {
+      const methodChecks = exp.methods
+        .slice(0, 8)
+        .map((m) => `      expect(typeof ${exp.name}.prototype.${m}).toBe('function');`)
+        .join('\n');
+      return `  describe('${exp.name}', () => {
+    it('exposes expected class methods', () => {
+      expect(typeof ${exp.name}).toBe('function');
+${methodChecks}
     });
   });`;
     }

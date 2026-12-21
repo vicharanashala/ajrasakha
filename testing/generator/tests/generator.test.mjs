@@ -19,7 +19,7 @@ import { emitPythonTests } from '../emitters/python-emitter.js';
 import { buildTestsFromDiff } from '../build-tests-from-diff.js';
 import { collectRichContext } from '../context-collector.js';
 import { scoreGeneratedTest } from '../qa-scorer.js';
-import { enhanceTestWithLlm } from '../llm-enhancer.js';
+import { detectLlmProvider, enhanceTestWithLlm } from '../llm-enhancer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -191,9 +191,9 @@ test('generated backend controller test compiles and passes under Vitest', async
 
   fs.writeFileSync(tmpTestAbs, emitted.content, 'utf8');
   try {
-    const res = spawnSync('npx', ['vitest', 'run', 'src/modules/crop/tests/_GeneratorSmoke.test.ts'], {
+    const vitestBin = path.join(rootDir, 'backend/node_modules/vitest/vitest.mjs');
+    const res = spawnSync(process.execPath, [vitestBin, 'run', 'src/modules/crop/tests/_GeneratorSmoke.test.ts'], {
       cwd: path.join(rootDir, 'backend'),
-      shell: true,
       encoding: 'utf8',
     });
     assert.equal(res.status, 0, `Vitest failed on generated test:\n${res.stdout}\n${res.stderr}`);
@@ -405,4 +405,99 @@ test('buildTestsFromDiff executes self-heal repair loop when verification initia
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
+});
+
+test('classifyChangedFile covers shared backend repos, frontend components/hooks, hf-sync, mcp subdirs, and explains acc/', () => {
+  const repo = classifyChangedFile('backend/src/shared/database/providers/mongo/repositories/CropRepository.ts');
+  assert.equal(repo.supported, true);
+  assert.equal(repo.layer, 'backend');
+  assert.equal(repo.kind, 'service');
+  assert.equal(repo.primaryTestPath, 'backend/src/shared/__tests__/CropRepository.test.ts');
+
+  const modRepo = classifyChangedFile('backend/src/modules/crop/repositories/CropRepo.ts');
+  assert.equal(modRepo.supported, true);
+  assert.equal(modRepo.primaryTestPath, 'backend/src/modules/crop/tests/CropRepo.test.ts');
+
+  const feComp = classifyChangedFile('frontend/src/components/UserSearchAutocomplete.tsx');
+  assert.equal(feComp.supported, true);
+  assert.equal(feComp.layer, 'frontend');
+  assert.equal(feComp.primaryTestPath, 'frontend/src/components/__tests__/UserSearchAutocomplete.test.ts');
+
+  const feHook = classifyChangedFile('frontend/src/hooks/api/crop/useGetInfiniteCrops.ts');
+  assert.equal(feHook.supported, true);
+  assert.equal(feHook.primaryTestPath, 'frontend/src/hooks/__tests__/useGetInfiniteCrops.test.ts');
+
+  const hf = classifyChangedFile('ai/ajrasakha/hugging-face-sync/sync.py');
+  assert.equal(hf.supported, true);
+  assert.equal(hf.layer, 'ai');
+  assert.equal(hf.primaryTestPath, 'ai/ajrasakha/hugging-face-sync/tests/test_auto_sync.py');
+
+  const mcpSub = classifyChangedFile('mcp/other_markets/market_data_gov.py');
+  assert.equal(mcpSub.supported, true);
+  assert.equal(mcpSub.layer, 'mcp');
+  assert.equal(mcpSub.primaryTestPath, 'mcp/tests/test_auto_other_markets_market_data_gov.py');
+
+  const acc = classifyChangedFile('acc/acc-backend/src/modules/auth/services/JwtAuthService.ts');
+  assert.equal(acc.supported, false);
+  assert.match(acc.reason, /acc\/ has no Vitest test runner/);
+});
+
+test('detectLlmProvider defaults Gemini to gemini-3.1-flash-lite and dry-run skips LLM unless --llm is set', async () => {
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  const prevModel = process.env.LLM_TEST_MODEL;
+  const prevGeminiModel = process.env.GEMINI_MODEL;
+  const prevProvider = process.env.LLM_PROVIDER;
+  try {
+    process.env.LLM_PROVIDER = 'gemini';
+    process.env.GEMINI_API_KEY = 'AIzaLiveLookingKeyForTestOnly123';
+    delete process.env.LLM_TEST_MODEL;
+    delete process.env.GEMINI_MODEL;
+
+    const cfg = detectLlmProvider();
+    assert.ok(cfg);
+    assert.equal(cfg.provider, 'gemini');
+    assert.equal(cfg.model, 'gemini-3.1-flash-lite');
+
+    let fetched = 0;
+    const summary = await buildTestsFromDiff(rootDir, {
+      files: ['frontend/src/lib/trie.ts'],
+      dryRun: true,
+      llmOptions: {
+        providerConfig: cfg,
+        fetchImpl: async () => {
+          fetched++;
+          throw new Error('should not be called');
+        },
+      },
+    });
+    assert.equal(fetched, 0);
+    assert.equal(summary.llmEnabled, false);
+    assert.match(summary.llmProvider, /skipped on dry-run/);
+  } finally {
+    if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGeminiKey;
+    if (prevModel === undefined) delete process.env.LLM_TEST_MODEL;
+    else process.env.LLM_TEST_MODEL = prevModel;
+    if (prevGeminiModel === undefined) delete process.env.GEMINI_MODEL;
+    else process.env.GEMINI_MODEL = prevGeminiModel;
+    if (prevProvider === undefined) delete process.env.LLM_PROVIDER;
+    else process.env.LLM_PROVIDER = prevProvider;
+  }
+});
+
+test('python emitter substitutes FastAPI path params, rejects 200 on invalid API key, and scorer warns on smoke-only Python tests', () => {
+  const target = classifyChangedFile('apis/mandi_apis/main.py');
+  const parsed = parsePythonFile(rootDir, 'apis/mandi_apis/main.py');
+  const res = emitPythonTests(rootDir, target, parsed, { overwrite: true });
+  assert.ok(Array.isArray(res) && res.length === 1);
+  const content = res[0].content;
+
+  assert.doesNotMatch(content, /"\/v1\/mandi\/\{mandi_id\}\/prices\/nearby"/);
+  assert.match(content, /\/v1\/mandi\/664f1a2b3c4d5e6f7a8b9c0d\/prices\/nearby/);
+  assert.match(content, /assert response\.status_code in \(401, 403, 503\)/);
+  assert.doesNotMatch(content, /in \(200, 400, 401, 403, 422\)/);
+
+  const pyScore = scoreGeneratedTest(content, 'py');
+  assert.ok(pyScore.warnings.some((w) => /< 500/.test(w)));
+  assert.ok(pyScore.score < 85, `Expected smoke-only Python suite to score < 85, got ${pyScore.score}`);
 });

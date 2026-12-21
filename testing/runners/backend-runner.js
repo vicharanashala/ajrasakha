@@ -54,9 +54,13 @@ export async function runBackendTestSuite() {
 
   const resultsJsonPath = path.join(reportsDir, 'vitest-results.json');
 
-  // Dynamically discover all module test suites in backend/src/modules
+  // Dynamically discover all module and shared test suites in backend/src
   const modulesDir = path.join(backendDir, 'src/modules');
-  const discoveredSuites = discoverTestFiles(modulesDir);
+  const sharedDir = path.join(backendDir, 'src/shared');
+  const discoveredSuites = [
+    ...discoverTestFiles(modulesDir),
+    ...(fs.existsSync(sharedDir) ? discoverTestFiles(sharedDir) : []),
+  ];
 
   // Filter out integration tests requiring live MongoDB daemon if any
   const suitesToRun = discoveredSuites.filter((suite) => {
