@@ -52,3 +52,9 @@ python_functions = "test_*"
 dev = [
     "langgraph-cli[inmem]>=0.4.26",
 ]
+
+[project.optional-dependencies]
+eval = [
+    "deepeval>=2.0.0",
+    "google-genai>=1.0.0",
+]

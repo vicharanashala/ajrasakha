@@ -3,7 +3,7 @@
  * Agriculture-themed, drop-in replacement for sonner
  *
  * Usage:
- *   1. Wrap your app: <ToastProvider />  (renders the container)
+ *   1. Wrap your app: <ToastProvider>...</ToastProvider>
  *   2. Call anywhere: toast.success("Harvest recorded", { desc: "Plot A3 saved." })
  *
  * API:
@@ -163,12 +163,14 @@ export const toast = {
 // ─── Provider ─────────────────────────────────────────────────────────────────
 
 interface ToastProviderProps {
+  children?: React.ReactNode;
   position?: ToastPosition;
   defaultDuration?: number;
   maxToasts?: number;
 }
 
 export function ToastProvider({
+  children,
   position = "bottom-right",
   defaultDuration = 4000,
   maxToasts = 5,
@@ -210,6 +212,7 @@ export function ToastProvider({
 
   return (
     <ToastContext.Provider value={{ add, dismiss }}>
+      {children}
       <ToastContainer
         toasts={toasts}
         dismiss={dismiss}

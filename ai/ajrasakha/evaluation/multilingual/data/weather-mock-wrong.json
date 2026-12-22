@@ -1,0 +1,7 @@
+{
+  "weather-001__hi": {
+    "status": "success",
+    "response_text": "Check the local forecast for Pune. Avoid spraying the tomato crop when rain is expected.",
+    "component_used": "weather_tool"
+  }
+}

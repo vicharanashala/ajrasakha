@@ -11,7 +11,9 @@ import { AuthFields } from "./AuthFields";
 import { PasswordStrength } from "./PasswordStrength";
 import { AuthModeSwitch } from "./AuthModeSwitch";
 import { AuthSubmitButton } from "./AuthSubmitButton";
-import { Check, ArrowLeft } from "lucide-react";
+import { Check, ArrowLeft, Sparkles } from "lucide-react";
+import { useAuthStore } from "@/stores/auth-store";
+import { useNavigate } from "@tanstack/react-router";
 
 interface AuthFormProps extends ComponentProps<"div"> {
   mode?: "login" | "signup" | "forgot";
@@ -35,6 +37,19 @@ export const AuthForm = ({ mode: initialMode = "login" }: AuthFormProps) => {
     hasSubmitted,
     isEmailSent,
   } = useAuthForm(initialMode);
+
+  const { setUser } = useAuthStore();
+  const navigate = useNavigate();
+
+  const handleDemoLogin = () => {
+    setUser({
+      uid: "demo-expert-01",
+      email: "expert@ajrasakha.com",
+      name: "Agricultural Expert Demo",
+      avatar: "",
+    });
+    navigate({ to: "/home" });
+  };
 
   // Toggle visibility for password fields
   const getPasswordVisibility = (fieldName: keyof AuthFormData) => {
@@ -155,6 +170,27 @@ export const AuthForm = ({ mode: initialMode = "login" }: AuthFormProps) => {
                 />
               )}
               <AuthSubmitButton mode={mode} isLoading={isLoading} />
+              
+              <div className="relative my-1">
+                <div className="absolute inset-0 flex items-center">
+                  <span className="w-full border-t border-dashed border-gray-300 dark:border-gray-700" />
+                </div>
+                <div className="relative flex justify-center text-xs uppercase">
+                  <span className="bg-white dark:bg-zinc-900 px-2 text-muted-foreground text-xs text-gray-500">
+                    Local Testing
+                  </span>
+                </div>
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleDemoLogin}
+                className="w-full h-11 border-emerald-500 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950 font-medium flex items-center justify-center gap-2"
+              >
+                <Sparkles className="w-4 h-4 text-emerald-500" />
+                One-Click Demo Login (Expert)
+              </Button>
               <AuthModeSwitch
                 mode={mode}
                 onToggle={

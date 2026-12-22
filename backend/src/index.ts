@@ -25,6 +25,7 @@ import { InternalApiAuth } from './shared/index.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { initJobs } from './bootstrap/jobs/index.js';
+import { createDevMockRouter } from './shared/middleware/devMockMiddleware.js';
 import { apiReference } from '@scalar/express-api-reference';
 import { generateOpenAPISpec } from './shared/functions/generateOpenApiSpec.js';
 import http from 'http';
@@ -193,6 +194,12 @@ if (faqPopConfig.popApiUrl) {
 // proxies so proxied requests stream through untouched.
 app.use(bodyParser.json({ limit: '10mb' }));
 app.use(bodyParser.urlencoded({ extended: true, limit: '10mb' }));
+
+// -- Dev mock middleware: intercept API routes when DB is skipped --
+const SKIP_DB_CONNECTION = process.env.SKIP_DB_CONNECTION === 'true';
+if (appConfig.isDevelopment && SKIP_DB_CONNECTION) {
+  app.use(createDevMockRouter());
+}
 
 // Start server
 useExpressServer(app, moduleOptions);

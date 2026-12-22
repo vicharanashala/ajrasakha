@@ -974,6 +974,13 @@ async def build_reviewer_upload_with_tools_used(
     resolved: ResolvedToolEntities | None = None,
 ) -> list[dict[str, Any]]:
     """Build reviewer upload call with computed tools_used."""
+    if _is_reviewer_upload_disabled(config):
+        logger.info(
+            "upload_reviewer_only: reviewer upload skipped for evaluation (reviewer_write_mode=%s)",
+            ((config or {}).get("configurable") or {}).get("reviewer_write_mode", "disabled"),
+        )
+        return {}
+
     location_tool = await get_location_tool()
     reviewer_tool = await get_reviewer_tool()
     if not reviewer_tool:
@@ -1094,6 +1101,15 @@ async def ensure_location_node(
     return {}
 
 
+def _is_reviewer_upload_disabled(config: Optional[RunnableConfig]) -> bool:
+    """Return True only when an evaluation run explicitly disables reviewer uploads."""
+    configurable = (config or {}).get("configurable") or {}
+    if configurable.get("disable_reviewer_upload") is True:
+        return True
+    mode = str(configurable.get("reviewer_write_mode") or "").strip().lower()
+    return mode in {"disabled", "mock"}
+
+
 async def upload_reviewer_only_node(
     state: AjraSakhaState,
     config: RunnableConfig,
@@ -1109,6 +1125,13 @@ async def upload_reviewer_only_node(
     messages = state.get("messages") or []
     user_query = _last_human_text(messages)
     loc = state.get("location")
+
+    if _is_reviewer_upload_disabled(config):
+        logger.info(
+            "upload_reviewer_only: reviewer upload skipped for evaluation (reviewer_write_mode=%s)",
+            ((config or {}).get("configurable") or {}).get("reviewer_write_mode", "disabled"),
+        )
+        return {}
 
     location_tool = await get_location_tool()
     reviewer_tool = await get_reviewer_tool()
@@ -1169,6 +1192,13 @@ async def execute_plan_node(
         plan_reasoning=plan.get("reasoning"),
     )
 
+    if _is_reviewer_upload_disabled(config):
+        logger.info(
+            "upload_reviewer_only: reviewer upload skipped for evaluation (reviewer_write_mode=%s)",
+            ((config or {}).get("configurable") or {}).get("reviewer_write_mode", "disabled"),
+        )
+        return {}
+
     location_tool = await get_location_tool()
     reviewer_tool = await get_reviewer_tool()
     question_source = resolve_question_source(config)
@@ -1187,6 +1217,11 @@ async def execute_plan_node(
     )
     
     if not specialist_calls:
+        if _is_reviewer_upload_disabled(config):
+            logger.info(
+                "execute_plan_node: reviewer upload skipped for evaluation (no specialist calls)"
+            )
+            return {}
         # No specialist tools needed, but still upload to reviewer with empty tools_used
         reviewer_calls = await build_reviewer_upload_with_tools_used(
             plan,
@@ -1235,18 +1270,25 @@ async def execute_plan_node(
     
     logger.info("execute_plan_node: computed actual tools_used=%s", actual_tools_used)
 
-    # Step 3: Upload to reviewer with actual tools_used
-    reviewer_calls = await build_reviewer_upload_with_tools_used(
-        plan,
-        user_query,
-        merged_loc,
-        tools_used=actual_tools_used,
-        question_source=question_source,
-        thread_id=thread_id,
-        user_id=user_id,
-        message_id=message_id,
-        resolved=resolved,
-    )
+    # Step 3: Upload to reviewer with actual tools_used (unless disabled for evaluation)
+    if _is_reviewer_upload_disabled(config):
+        logger.info(
+            "execute_plan_node: reviewer upload skipped for evaluation (reviewer_write_mode=%s)",
+            ((config or {}).get("configurable") or {}).get("reviewer_write_mode", "disabled"),
+        )
+        reviewer_calls = []
+    else:
+        reviewer_calls = await build_reviewer_upload_with_tools_used(
+            plan,
+            user_query,
+            merged_loc,
+            tools_used=actual_tools_used,
+            question_source=question_source,
+            thread_id=thread_id,
+            user_id=user_id,
+            message_id=message_id,
+            resolved=resolved,
+        )
     
     logger.info("execute_plan_node: reviewer_calls=%s question_source=%s", reviewer_calls, question_source)
     

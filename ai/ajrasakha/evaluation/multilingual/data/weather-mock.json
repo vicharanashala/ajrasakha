@@ -1,0 +1,7 @@
+{
+  "weather-001__hi": {
+    "status": "success",
+    "response_text": "पुणे के लिए उपलब्ध स्थानीय पूर्वानुमान देखें। बारिश की संभावना हो तो टमाटर पर छिड़काव टालें।",
+    "component_used": "weather_tool"
+  }
+}

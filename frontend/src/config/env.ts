@@ -14,6 +14,7 @@ type EnvKey =
   | "VITE_FIREBASE_MESSAGING_SENDER_ID"
   | "VITE_FIREBASE_APP_ID"
   | "VITE_FIREBASE_MEASUREMENT_ID"
+  | "VITE_FIREBASE_AUTH_EMULATOR_URL"
 
   // Sarvam keys
   | "VITE_SARVAM_API_KEY"
@@ -75,6 +76,7 @@ export const env = {
     messagingSenderId: () => getEnv("VITE_FIREBASE_MESSAGING_SENDER_ID", true, "000000000000"),
     appId: () => getEnv("VITE_FIREBASE_APP_ID", true, "1:000000000000:web:dummy-app-id"),
     measurementId: () => getEnv("VITE_FIREBASE_MEASUREMENT_ID", false, "G-DUMMY00000"),
+    authEmulatorUrl: () => getEnv("VITE_FIREBASE_AUTH_EMULATOR_URL", false, ""),
   },
 
   sarvamApiKey: () => getEnv("VITE_SARVAM_API_KEY", true, "dummy-sarvam-api-key"),

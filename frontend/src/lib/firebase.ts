@@ -136,4 +136,4 @@ export const updateUserPassword = async (newPassword: string) => {
   }
 };
 
-export const analytics = getAnalytics(app);
+export const analytics = firebaseConfig.measurementId ? getAnalytics(app) : null;

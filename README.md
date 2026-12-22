@@ -1,4 +1,4 @@
-# Ajrasakha
+# Ajrasakha note not start working on main directly make a separate branch for our contribution
 
 A farmer-friendly chat interface where agricultural workers can ask questions in their own language and get reliable answers instantly.
 

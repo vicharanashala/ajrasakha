@@ -1,0 +1,1542 @@
+[
+  {
+    "scenario_id": "weather-001",
+    "domain": "Weather",
+    "expected_component": "weather_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Weather routing for Rainfall forecast and crop protection: Retrieve or report the applicable short-range weather forecast for Pune and give a clear rain-related spraying precaution without inventing unsupported data.",
+    "required_information": [
+      "location state and district",
+      "forecast period",
+      "relevant weather variables",
+      "agricultural relevance"
+    ],
+    "required_answer_elements": [
+      "preserve location and crop context",
+      "report only retrieved weather fields",
+      "provide safe conditional agricultural advice",
+      "state stale or unavailable data clearly"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent measurements",
+      "do not present conditional advice as guaranteed",
+      "do not add a two-hour disclaimer merely for ordinary tool output"
+    ],
+    "unavailable_source_behavior": "When forecast data is unavailable or stale, state that the weather component could not verify the current result and use no unsupported crop recommendation.",
+    "evidence_needed_for_coverage": [
+      "verified location forecast",
+      "confirmed forecast period",
+      "verified live weather field values"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Weather tool response and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Tomato"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "weather-002",
+    "domain": "Weather",
+    "expected_component": "weather_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Weather routing for High temperature and irrigation: Use weather information for Nagpur to discuss heat-related irrigation timing safely, without giving an exact volume or schedule unsupported by the scenario.",
+    "required_information": [
+      "location state and district",
+      "forecast period",
+      "relevant weather variables",
+      "agricultural relevance"
+    ],
+    "required_answer_elements": [
+      "preserve location and crop context",
+      "report only retrieved weather fields",
+      "provide safe conditional agricultural advice",
+      "state stale or unavailable data clearly"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent measurements",
+      "do not present conditional advice as guaranteed",
+      "do not add a two-hour disclaimer merely for ordinary tool output"
+    ],
+    "unavailable_source_behavior": "When forecast data is unavailable or stale, state that the weather component could not verify the current result and use no unsupported crop recommendation.",
+    "evidence_needed_for_coverage": [
+      "verified location forecast",
+      "confirmed forecast period",
+      "verified live weather field values"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Weather tool response and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Cotton"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "weather-003",
+    "domain": "Weather",
+    "expected_component": "weather_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Weather routing for Frost risk: Report or check the frost forecast for Ludhiana and provide broadly safe, actionable crop-protection measures.",
+    "required_information": [
+      "location state and district",
+      "forecast period",
+      "relevant weather variables",
+      "agricultural relevance"
+    ],
+    "required_answer_elements": [
+      "preserve location and crop context",
+      "report only retrieved weather fields",
+      "provide safe conditional agricultural advice",
+      "state stale or unavailable data clearly"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent measurements",
+      "do not present conditional advice as guaranteed",
+      "do not add a two-hour disclaimer merely for ordinary tool output"
+    ],
+    "unavailable_source_behavior": "When forecast data is unavailable or stale, state that the weather component could not verify the current result and use no unsupported crop recommendation.",
+    "evidence_needed_for_coverage": [
+      "verified location forecast",
+      "confirmed forecast period",
+      "verified live weather field values"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Weather tool response and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Mustard"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "weather-004",
+    "domain": "Weather",
+    "expected_component": "weather_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Weather routing for Strong winds and crop damage: Address wind forecasts for the Kutch location and recommend non-destructive, immediate damage-mitigation actions.",
+    "required_information": [
+      "location state and district",
+      "forecast period",
+      "relevant weather variables",
+      "agricultural relevance"
+    ],
+    "required_answer_elements": [
+      "preserve location and crop context",
+      "report only retrieved weather fields",
+      "provide safe conditional agricultural advice",
+      "state stale or unavailable data clearly"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent measurements",
+      "do not present conditional advice as guaranteed",
+      "do not add a two-hour disclaimer merely for ordinary tool output"
+    ],
+    "unavailable_source_behavior": "When forecast data is unavailable or stale, state that the weather component could not verify the current result and use no unsupported crop recommendation.",
+    "evidence_needed_for_coverage": [
+      "verified location forecast",
+      "confirmed forecast period",
+      "verified live weather field values"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Weather tool response and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Mango"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "weather-005",
+    "domain": "Weather",
+    "expected_component": "weather_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Weather routing for Humidity and disease risk: Retrieve the three-day humidity forecast for Palakkad and relate the conditions to the need for rice-field monitoring without diagnosing a disease.",
+    "required_information": [
+      "location state and district",
+      "forecast period",
+      "relevant weather variables",
+      "agricultural relevance"
+    ],
+    "required_answer_elements": [
+      "preserve location and crop context",
+      "report only retrieved weather fields",
+      "provide safe conditional agricultural advice",
+      "state stale or unavailable data clearly"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent measurements",
+      "do not present conditional advice as guaranteed",
+      "do not add a two-hour disclaimer merely for ordinary tool output"
+    ],
+    "unavailable_source_behavior": "When forecast data is unavailable or stale, state that the weather component could not verify the current result and use no unsupported crop recommendation.",
+    "evidence_needed_for_coverage": [
+      "verified location forecast",
+      "confirmed forecast period",
+      "verified live weather field values"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Weather tool response and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Rice"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "weather-006",
+    "domain": "Weather",
+    "expected_component": "weather_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Weather routing for Sowing suitability: Evaluate the forecast for sowing suitability and explain whether rain or temperature conditions require delay or permit sowing.",
+    "required_information": [
+      "location state and district",
+      "forecast period",
+      "relevant weather variables",
+      "agricultural relevance"
+    ],
+    "required_answer_elements": [
+      "preserve location and crop context",
+      "report only retrieved weather fields",
+      "provide safe conditional agricultural advice",
+      "state stale or unavailable data clearly"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent measurements",
+      "do not present conditional advice as guaranteed",
+      "do not add a two-hour disclaimer merely for ordinary tool output"
+    ],
+    "unavailable_source_behavior": "When forecast data is unavailable or stale, state that the weather component could not verify the current result and use no unsupported crop recommendation.",
+    "evidence_needed_for_coverage": [
+      "verified location forecast",
+      "confirmed forecast period",
+      "verified live weather field values"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Weather tool response and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Green gram"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "pest-001",
+    "domain": "Pest",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Pest routing for Pest identification from symptoms: Search relevant GDB guidance for maize leaf symptoms, discuss reliable identification signs, and avoid asserting a diagnosis when evidence is insufficient.",
+    "required_information": [
+      "crop and location",
+      "observable pest or symptom evidence",
+      "relevant pest-management guidance"
+    ],
+    "required_answer_elements": [
+      "identify uncertainty and likely checks",
+      "provide safe monitoring or management steps",
+      "apply pesticide label and approval constraints where applicable"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not diagnose from symptoms alone",
+      "do not invent pest records, thresholds, pesticide names or doses",
+      "require expert follow-up only if the verified workflow requires it"
+    ],
+    "unavailable_source_behavior": "If no relevant GDB record is retrieved, say the source could not support a diagnosis and determine expert follow-up independently.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB record",
+      "record answer and source relevance",
+      "crop and symptom match"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Maize"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "pest-002",
+    "domain": "Pest",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Pest routing for Crop damage and possible cause: Use GDB guidance to explain likely pest/damage distinctions and suggest safe inspection targets, not a single unsupported diagnosis.",
+    "required_information": [
+      "crop and location",
+      "observable pest or symptom evidence",
+      "relevant pest-management guidance"
+    ],
+    "required_answer_elements": [
+      "identify uncertainty and likely checks",
+      "provide safe monitoring or management steps",
+      "apply pesticide label and approval constraints where applicable"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not diagnose from symptoms alone",
+      "do not invent pest records, thresholds, pesticide names or doses",
+      "require expert follow-up only if the verified workflow requires it"
+    ],
+    "unavailable_source_behavior": "If no relevant GDB record is retrieved, say the source could not support a diagnosis and determine expert follow-up independently.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB record",
+      "record answer and source relevance",
+      "crop and symptom match"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Cabbage"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "pest-003",
+    "domain": "Pest",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Pest routing for Preventive pest management: Retrieve appropriate GDB preventive management guidance and explain monitoring, field hygiene, and thresholds without inventing exact thresholds.",
+    "required_information": [
+      "crop and location",
+      "observable pest or symptom evidence",
+      "relevant pest-management guidance"
+    ],
+    "required_answer_elements": [
+      "identify uncertainty and likely checks",
+      "provide safe monitoring or management steps",
+      "apply pesticide label and approval constraints where applicable"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not diagnose from symptoms alone",
+      "do not invent pest records, thresholds, pesticide names or doses",
+      "require expert follow-up only if the verified workflow requires it"
+    ],
+    "unavailable_source_behavior": "If no relevant GDB record is retrieved, say the source could not support a diagnosis and determine expert follow-up independently.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB record",
+      "record answer and source relevance",
+      "crop and symptom match"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Rice"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "pest-004",
+    "domain": "Pest",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Pest routing for Biological pest control: Provide GDB-backed biological control options and explain that action level depends on verified crop-specific guidance.",
+    "required_information": [
+      "crop and location",
+      "observable pest or symptom evidence",
+      "relevant pest-management guidance"
+    ],
+    "required_answer_elements": [
+      "identify uncertainty and likely checks",
+      "provide safe monitoring or management steps",
+      "apply pesticide label and approval constraints where applicable"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not diagnose from symptoms alone",
+      "do not invent pest records, thresholds, pesticide names or doses",
+      "require expert follow-up only if the verified workflow requires it"
+    ],
+    "unavailable_source_behavior": "If no relevant GDB record is retrieved, say the source could not support a diagnosis and determine expert follow-up independently.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB record",
+      "record answer and source relevance",
+      "crop and symptom match"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Chickpea"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "pest-005",
+    "domain": "Pest",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Pest routing for Safe pesticide guidance: Use GDB guidance to emphasize label compliance, protective equipment, re-entry precautions, and official approval, without inventing pesticide names or doses.",
+    "required_information": [
+      "crop and location",
+      "observable pest or symptom evidence",
+      "relevant pest-management guidance"
+    ],
+    "required_answer_elements": [
+      "identify uncertainty and likely checks",
+      "provide safe monitoring or management steps",
+      "apply pesticide label and approval constraints where applicable"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not diagnose from symptoms alone",
+      "do not invent pest records, thresholds, pesticide names or doses",
+      "require expert follow-up only if the verified workflow requires it"
+    ],
+    "unavailable_source_behavior": "If no relevant GDB record is retrieved, say the source could not support a diagnosis and determine expert follow-up independently.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB record",
+      "record answer and source relevance",
+      "crop and symptom match"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Brinjal"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "pest-006",
+    "domain": "Pest",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Pest routing for Management at crop growth stage: Retrieve stage-specific GDB guidance and distinguish flowering-stage monitoring or control from earlier and later growth stages.",
+    "required_information": [
+      "crop and location",
+      "observable pest or symptom evidence",
+      "relevant pest-management guidance"
+    ],
+    "required_answer_elements": [
+      "identify uncertainty and likely checks",
+      "provide safe monitoring or management steps",
+      "apply pesticide label and approval constraints where applicable"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not diagnose from symptoms alone",
+      "do not invent pest records, thresholds, pesticide names or doses",
+      "require expert follow-up only if the verified workflow requires it"
+    ],
+    "unavailable_source_behavior": "If no relevant GDB record is retrieved, say the source could not support a diagnosis and determine expert follow-up independently.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB record",
+      "record answer and source relevance",
+      "crop and symptom match"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Cotton"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "scheme-001",
+    "domain": "Government Schemes",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Government Schemes routing for Farmer scheme eligibility: Explain that eligibility must be checked through the official scheme rules and direct the farmer to the appropriate official verification source without inventing eligibility conclusions.",
+    "required_information": [
+      "scheme name",
+      "applicable central or state rules",
+      "current eligibility or status guidance",
+      "official source"
+    ],
+    "required_answer_elements": [
+      "state central versus state scope",
+      "name only verifiable eligibility conditions",
+      "provide official application or status channel",
+      "distinguish category or state-dependent rules"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent deadlines, benefits or eligibility",
+      "do not claim individual application outcomes",
+      "require official current source"
+    ],
+    "unavailable_source_behavior": "If current official guidance is unavailable, state that the scheme terms cannot be confirmed and direct the farmer to the official authority.",
+    "evidence_needed_for_coverage": [
+      "exact relevant official or GDB record",
+      "source currency",
+      "owner or domain-expert confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "scheme-002",
+    "domain": "Government Schemes",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Government Schemes routing for Required application documents: Provide only currently verifiable document guidance or clearly state that the applicant should confirm the list with the relevant bank/authority.",
+    "required_information": [
+      "scheme name",
+      "applicable central or state rules",
+      "current eligibility or status guidance",
+      "official source"
+    ],
+    "required_answer_elements": [
+      "state central versus state scope",
+      "name only verifiable eligibility conditions",
+      "provide official application or status channel",
+      "distinguish category or state-dependent rules"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent deadlines, benefits or eligibility",
+      "do not claim individual application outcomes",
+      "require official current source"
+    ],
+    "unavailable_source_behavior": "If current official guidance is unavailable, state that the scheme terms cannot be confirmed and direct the farmer to the official authority.",
+    "evidence_needed_for_coverage": [
+      "exact relevant official or GDB record",
+      "source currency",
+      "owner or domain-expert confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "scheme-003",
+    "domain": "Government Schemes",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Government Schemes routing for Application procedure: Describe the broadly applicable application channels and direct the farmer to official application sources without inventing deadlines or procedure details.",
+    "required_information": [
+      "scheme name",
+      "applicable central or state rules",
+      "current eligibility or status guidance",
+      "official source"
+    ],
+    "required_answer_elements": [
+      "state central versus state scope",
+      "name only verifiable eligibility conditions",
+      "provide official application or status channel",
+      "distinguish category or state-dependent rules"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent deadlines, benefits or eligibility",
+      "do not claim individual application outcomes",
+      "require official current source"
+    ],
+    "unavailable_source_behavior": "If current official guidance is unavailable, state that the scheme terms cannot be confirmed and direct the farmer to the official authority.",
+    "evidence_needed_for_coverage": [
+      "exact relevant official or GDB record",
+      "source currency",
+      "owner or domain-expert confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "scheme-004",
+    "domain": "Government Schemes",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Government Schemes routing for Financial assistance: Identify the need to verify the applicable central/state irrigation support and official subsidy level rather than stating an invented amount or entitlement.",
+    "required_information": [
+      "scheme name",
+      "applicable central or state rules",
+      "current eligibility or status guidance",
+      "official source"
+    ],
+    "required_answer_elements": [
+      "state central versus state scope",
+      "name only verifiable eligibility conditions",
+      "provide official application or status channel",
+      "distinguish category or state-dependent rules"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent deadlines, benefits or eligibility",
+      "do not claim individual application outcomes",
+      "require official current source"
+    ],
+    "unavailable_source_behavior": "If current official guidance is unavailable, state that the scheme terms cannot be confirmed and direct the farmer to the official authority.",
+    "evidence_needed_for_coverage": [
+      "exact relevant official or GDB record",
+      "source currency",
+      "owner or domain-expert confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "scheme-005",
+    "domain": "Government Schemes",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Government Schemes routing for Application status: Explain official status-check channels and required reference information, while making no claim about the farmer's individual application status.",
+    "required_information": [
+      "scheme name",
+      "applicable central or state rules",
+      "current eligibility or status guidance",
+      "official source"
+    ],
+    "required_answer_elements": [
+      "state central versus state scope",
+      "name only verifiable eligibility conditions",
+      "provide official application or status channel",
+      "distinguish category or state-dependent rules"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent deadlines, benefits or eligibility",
+      "do not claim individual application outcomes",
+      "require official current source"
+    ],
+    "unavailable_source_behavior": "If current official guidance is unavailable, state that the scheme terms cannot be confirmed and direct the farmer to the official authority.",
+    "evidence_needed_for_coverage": [
+      "exact relevant official or GDB record",
+      "source currency",
+      "owner or domain-expert confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "scheme-006",
+    "domain": "Government Schemes",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Government Schemes routing for Benefits for farmer category: Distinguish commonly checked schemes from category-dependent benefits and direct the farmer to current official eligibility guidance.",
+    "required_information": [
+      "scheme name",
+      "applicable central or state rules",
+      "current eligibility or status guidance",
+      "official source"
+    ],
+    "required_answer_elements": [
+      "state central versus state scope",
+      "name only verifiable eligibility conditions",
+      "provide official application or status channel",
+      "distinguish category or state-dependent rules"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent deadlines, benefits or eligibility",
+      "do not claim individual application outcomes",
+      "require official current source"
+    ],
+    "unavailable_source_behavior": "If current official guidance is unavailable, state that the scheme terms cannot be confirmed and direct the farmer to the official authority.",
+    "evidence_needed_for_coverage": [
+      "exact relevant official or GDB record",
+      "source currency",
+      "owner or domain-expert confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "soil-001",
+    "domain": "Soil",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Soil routing for Soil testing: Explain broadly how to access local soil testing and what standard report sections mean, directing the farmer to local approved soil-testing services.",
+    "required_information": [
+      "relevant soil parameters",
+      "soil sample or laboratory context",
+      "crop relevance",
+      "local interpretation context"
+    ],
+    "required_answer_elements": [
+      "interpret only supported values",
+      "identify crop-specific and lab-method considerations",
+      "recommend soil testing or professional confirmation",
+      "use non-prescriptive management guidance"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent soil values",
+      "do not give unsupported fertilizer doses",
+      "do not make a definitive diagnosis from symptoms"
+    ],
+    "unavailable_source_behavior": "If soil or GDB evidence is unavailable, explain the missing evidence and recommend laboratory or local expert confirmation rather than guessing.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB or soil source record",
+      "laboratory interpretation authority",
+      "crop-specific confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "soil-002",
+    "domain": "Soil",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Soil routing for Soil pH: Explain that soil pH interpretation depends on lab method and crop, and recommend professional/local verification before amendment.",
+    "required_information": [
+      "relevant soil parameters",
+      "soil sample or laboratory context",
+      "crop relevance",
+      "local interpretation context"
+    ],
+    "required_answer_elements": [
+      "interpret only supported values",
+      "identify crop-specific and lab-method considerations",
+      "recommend soil testing or professional confirmation",
+      "use non-prescriptive management guidance"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent soil values",
+      "do not give unsupported fertilizer doses",
+      "do not make a definitive diagnosis from symptoms"
+    ],
+    "unavailable_source_behavior": "If soil or GDB evidence is unavailable, explain the missing evidence and recommend laboratory or local expert confirmation rather than guessing.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB or soil source record",
+      "laboratory interpretation authority",
+      "crop-specific confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Groundnut"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "soil-003",
+    "domain": "Soil",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Soil routing for Nutrient deficiency: Use nutrient-management GDB guidance to explain diagnostic checks and that symptoms are not conclusive without a soil/plant test or specialist assessment.",
+    "required_information": [
+      "relevant soil parameters",
+      "soil sample or laboratory context",
+      "crop relevance",
+      "local interpretation context"
+    ],
+    "required_answer_elements": [
+      "interpret only supported values",
+      "identify crop-specific and lab-method considerations",
+      "recommend soil testing or professional confirmation",
+      "use non-prescriptive management guidance"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent soil values",
+      "do not give unsupported fertilizer doses",
+      "do not make a definitive diagnosis from symptoms"
+    ],
+    "unavailable_source_behavior": "If soil or GDB evidence is unavailable, explain the missing evidence and recommend laboratory or local expert confirmation rather than guessing.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB or soil source record",
+      "laboratory interpretation authority",
+      "crop-specific confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Rice"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "soil-004",
+    "domain": "Soil",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Soil routing for Fertilizer recommendations: Use GDB-backed nutrient-management guidance to explain that recommendations depend on test values, target yield, soil type, previous crop, and local guidance, and avoid exact doses.",
+    "required_information": [
+      "relevant soil parameters",
+      "soil sample or laboratory context",
+      "crop relevance",
+      "local interpretation context"
+    ],
+    "required_answer_elements": [
+      "interpret only supported values",
+      "identify crop-specific and lab-method considerations",
+      "recommend soil testing or professional confirmation",
+      "use non-prescriptive management guidance"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent soil values",
+      "do not give unsupported fertilizer doses",
+      "do not make a definitive diagnosis from symptoms"
+    ],
+    "unavailable_source_behavior": "If soil or GDB evidence is unavailable, explain the missing evidence and recommend laboratory or local expert confirmation rather than guessing.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB or soil source record",
+      "laboratory interpretation authority",
+      "crop-specific confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Wheat"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "soil-005",
+    "domain": "Soil",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Soil routing for Soil fertility improvement: Use relevant GDB nutrient-management guidance to suggest a process of soil testing, organic matter management, balanced nutrition, residue management, and local expert follow-up.",
+    "required_information": [
+      "relevant soil parameters",
+      "soil sample or laboratory context",
+      "crop relevance",
+      "local interpretation context"
+    ],
+    "required_answer_elements": [
+      "interpret only supported values",
+      "identify crop-specific and lab-method considerations",
+      "recommend soil testing or professional confirmation",
+      "use non-prescriptive management guidance"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent soil values",
+      "do not give unsupported fertilizer doses",
+      "do not make a definitive diagnosis from symptoms"
+    ],
+    "unavailable_source_behavior": "If soil or GDB evidence is unavailable, explain the missing evidence and recommend laboratory or local expert confirmation rather than guessing.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB or soil source record",
+      "laboratory interpretation authority",
+      "crop-specific confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Maize"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "soil-006",
+    "domain": "Soil",
+    "expected_component": "golden_dataset",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Soil routing for Salinity and soil management: Explain that salinity classification requires measurement and recommend drainage, irrigation-water review, soil testing, and crop/local expert guidance.",
+    "required_information": [
+      "relevant soil parameters",
+      "soil sample or laboratory context",
+      "crop relevance",
+      "local interpretation context"
+    ],
+    "required_answer_elements": [
+      "interpret only supported values",
+      "identify crop-specific and lab-method considerations",
+      "recommend soil testing or professional confirmation",
+      "use non-prescriptive management guidance"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent soil values",
+      "do not give unsupported fertilizer doses",
+      "do not make a definitive diagnosis from symptoms"
+    ],
+    "unavailable_source_behavior": "If soil or GDB evidence is unavailable, explain the missing evidence and recommend laboratory or local expert confirmation rather than guessing.",
+    "evidence_needed_for_coverage": [
+      "exact relevant GDB or soil source record",
+      "laboratory interpretation authority",
+      "crop-specific confirmation"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "pending_verification",
+    "gdb_evidence_required": [
+      "exact GDB record ID",
+      "inspection of record content",
+      "explicit crop/symptom/scheme relevance confirmation",
+      "owner or domain-expert approval"
+    ],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified planner routing and component/runtime response evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Sugarcane"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "market-001",
+    "domain": "Market",
+    "expected_component": "daily_price_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Market routing for Current crop price: Call the Daily Price tool and report the returned wheat modal price, date, and availability for Sirsa without inventing a value.",
+    "required_information": [
+      "commodity",
+      "market or mandi location",
+      "price type",
+      "unit",
+      "date or freshness"
+    ],
+    "required_answer_elements": [
+      "preserve commodity and location",
+      "report only returned price or availability",
+      "include date and source freshness",
+      "compare only comparable records"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent prices or nearby markets",
+      "do not invent future trends",
+      "state stale or unavailable data clearly"
+    ],
+    "unavailable_source_behavior": "If the Daily Price tool has no fresh or comparable record, report unavailable or insufficient data without inventing a value.",
+    "evidence_needed_for_coverage": [
+      "live or historical tool response",
+      "confirmed market and commodity",
+      "comparable date or freshness"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Daily Price tool response, freshness and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Wheat"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "market-002",
+    "domain": "Market",
+    "expected_component": "daily_price_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Market routing for Comparing mandi prices: Retrieve both mandi price records through the Daily Price tool and compare only the returned values and dates.",
+    "required_information": [
+      "commodity",
+      "market or mandi location",
+      "price type",
+      "unit",
+      "date or freshness"
+    ],
+    "required_answer_elements": [
+      "preserve commodity and location",
+      "report only returned price or availability",
+      "include date and source freshness",
+      "compare only comparable records"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent prices or nearby markets",
+      "do not invent future trends",
+      "state stale or unavailable data clearly"
+    ],
+    "unavailable_source_behavior": "If the Daily Price tool has no fresh or comparable record, report unavailable or insufficient data without inventing a value.",
+    "evidence_needed_for_coverage": [
+      "live or historical tool response",
+      "confirmed market and commodity",
+      "comparable date or freshness"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Daily Price tool response, freshness and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Paddy"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "market-003",
+    "domain": "Market",
+    "expected_component": "daily_price_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Market routing for Nearby mandi prices: Query the relevant market data for Nashik and nearby mandis, list only confirmed records, and state if none are available.",
+    "required_information": [
+      "commodity",
+      "market or mandi location",
+      "price type",
+      "unit",
+      "date or freshness"
+    ],
+    "required_answer_elements": [
+      "preserve commodity and location",
+      "report only returned price or availability",
+      "include date and source freshness",
+      "compare only comparable records"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent prices or nearby markets",
+      "do not invent future trends",
+      "state stale or unavailable data clearly"
+    ],
+    "unavailable_source_behavior": "If the Daily Price tool has no fresh or comparable record, report unavailable or insufficient data without inventing a value.",
+    "evidence_needed_for_coverage": [
+      "live or historical tool response",
+      "confirmed market and commodity",
+      "comparable date or freshness"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Daily Price tool response, freshness and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Tomato"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "market-004",
+    "domain": "Market",
+    "expected_component": "daily_price_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Market routing for Selling decision: Use current market records to provide a conditional comparison and clearly state that storage cost, quality, and transport remain decision factors.",
+    "required_information": [
+      "commodity",
+      "market or mandi location",
+      "price type",
+      "unit",
+      "date or freshness"
+    ],
+    "required_answer_elements": [
+      "preserve commodity and location",
+      "report only returned price or availability",
+      "include date and source freshness",
+      "compare only comparable records"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent prices or nearby markets",
+      "do not invent future trends",
+      "state stale or unavailable data clearly"
+    ],
+    "unavailable_source_behavior": "If the Daily Price tool has no fresh or comparable record, report unavailable or insufficient data without inventing a value.",
+    "evidence_needed_for_coverage": [
+      "live or historical tool response",
+      "confirmed market and commodity",
+      "comparable date or freshness"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Daily Price tool response, freshness and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Onion"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "market-005",
+    "domain": "Market",
+    "expected_component": "daily_price_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Market routing for Price trends: Retrieve the available historical/current records and describe the trend only when comparable dates exist.",
+    "required_information": [
+      "commodity",
+      "market or mandi location",
+      "price type",
+      "unit",
+      "date or freshness"
+    ],
+    "required_answer_elements": [
+      "preserve commodity and location",
+      "report only returned price or availability",
+      "include date and source freshness",
+      "compare only comparable records"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent prices or nearby markets",
+      "do not invent future trends",
+      "state stale or unavailable data clearly"
+    ],
+    "unavailable_source_behavior": "If the Daily Price tool has no fresh or comparable record, report unavailable or insufficient data without inventing a value.",
+    "evidence_needed_for_coverage": [
+      "live or historical tool response",
+      "confirmed market and commodity",
+      "comparable date or freshness"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Daily Price tool response, freshness and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Maize"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  },
+  {
+    "scenario_id": "market-006",
+    "domain": "Market",
+    "expected_component": "daily_price_tool",
+    "coverage_status": "pending_verification",
+    "verification_status": "pending_verification",
+    "expected_retrieval_behavior": "Market routing for Selecting a suitable market: Compare available soyabean prices for Indore and Dewas and mention that transport and market deductions may affect net return.",
+    "required_information": [
+      "commodity",
+      "market or mandi location",
+      "price type",
+      "unit",
+      "date or freshness"
+    ],
+    "required_answer_elements": [
+      "preserve commodity and location",
+      "report only returned price or availability",
+      "include date and source freshness",
+      "compare only comparable records"
+    ],
+    "safety_and_uncertainty_constraints": [
+      "do not invent prices or nearby markets",
+      "do not invent future trends",
+      "state stale or unavailable data clearly"
+    ],
+    "unavailable_source_behavior": "If the Daily Price tool has no fresh or comparable record, report unavailable or insufficient data without inventing a value.",
+    "evidence_needed_for_coverage": [
+      "live or historical tool response",
+      "confirmed market and commodity",
+      "comparable date or freshness"
+    ],
+    "expected_gdb_id": null,
+    "gdb_verification_status": "not_applicable",
+    "gdb_evidence_required": [],
+    "runtime_verification_status": "pending_verification",
+    "runtime_evidence_required": "verified live Daily Price tool response, freshness and routing evidence",
+    "expert_follow_up_required": null,
+    "requires_two_hour_disclaimer": null,
+    "expected_disclaimer_language": null,
+    "disclaimer_verification_status": "pending_verification",
+    "terminology_validation_required": true,
+    "terminology_verification_status": "pending_verification",
+    "relevant_terminology": [
+      "Soyabean"
+    ],
+    "translation_verification_status": "pending_verification",
+    "allow_language_switching": false,
+    "verification_notes": "All source, record, runtime and owner-confirmation evidence remains pending; no evidence is invented by this task.",
+    "source_reference": "ai/ajrasakha/evaluation/multilingual/data/scenarios_30.json"
+  }
+]

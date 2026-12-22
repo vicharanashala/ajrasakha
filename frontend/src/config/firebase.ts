@@ -1,5 +1,6 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import { connectAuthEmulator, getAuth, GoogleAuthProvider } from "firebase/auth";
+import { env } from "./env";
 import { resolveEnv } from "./runtime-env";
 
 export const firebaseConfig = {
@@ -28,4 +29,8 @@ export const firebaseConfig = {
 };
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+const authEmulatorUrl = env.firebase.authEmulatorUrl();
+if (authEmulatorUrl) {
+  connectAuthEmulator(auth, authEmulatorUrl, { disableWarnings: true });
+}
 export const googleProvider = new GoogleAuthProvider();

@@ -1,8 +1,17 @@
 import { FirebaseAuthService } from "#root/modules/auth/services/FirebaseAuthService.js";
 import { getFromContainer } from "routing-controllers";
 import { getFirebaseAuth } from '#root/config/firebaseAdmin.js';
+import { appConfig } from '#root/config/app.js';
+
+// ── Dev bypass: skip Firebase when SKIP_DB_CONNECTION is set ──
+const SKIP_DB = process.env.SKIP_DB_CONNECTION === 'true';
 
 export async function authorizationChecker(action): Promise<boolean> {
+  // In development with no DB, bypass Firebase auth entirely
+  if (appConfig.isDevelopment && SKIP_DB) {
+    return true;
+  }
+
   getFirebaseAuth();
   const firebaseAuthService = getFromContainer(FirebaseAuthService);
   const token = action.request.headers.authorization?.split(' ')[1];

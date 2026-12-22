@@ -1,0 +1,528 @@
+{
+  "schema": {
+    "canonical_en": "English source term",
+    "translations": {
+      "Hindi": null,
+      "Kannada": null,
+      "Tamil": null,
+      "Punjabi": null,
+      "Telugu": null
+    },
+    "validation_status": "pending_expert_validation",
+    "notes": "Machine-assisted native-script drafts populated for evaluation preparation; validation_status remains pending_expert_validation / pending_official_validation until human/official review.",
+    "translation_method": "machine_draft"
+  },
+  "terms": [
+    {
+      "canonical_en": "Tomato",
+      "category": "crop",
+      "translations": {
+        "Hindi": "टमाटर",
+        "Kannada": "ಟೊಮೆಟೊ",
+        "Tamil": "தக்காளி",
+        "Punjabi": "ਟਮਾਟਰ",
+        "Telugu": "టమోటా"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "tamatar"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Cotton",
+      "category": "crop",
+      "translations": {
+        "Hindi": "कपास",
+        "Kannada": "ಹತ್ತಿ",
+        "Tamil": "பருத்தி",
+        "Punjabi": "ਕਪਾਹ",
+        "Telugu": "పత్తి"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "kapas"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Mustard",
+      "category": "crop",
+      "translations": {
+        "Hindi": "सरसों",
+        "Kannada": "ಸಾಸಿವೆ",
+        "Tamil": "கடுகு",
+        "Punjabi": "ਸਰ੍ਹੋਂ",
+        "Telugu": "ఆవాలు"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "sarson"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Mango",
+      "category": "crop",
+      "translations": {
+        "Hindi": "आम",
+        "Kannada": "ಮಾವು",
+        "Tamil": "மா",
+        "Punjabi": "ਅੰਬ",
+        "Telugu": "మామిడి"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "aam"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Rice",
+      "category": "crop",
+      "translations": {
+        "Hindi": "धान / चावल",
+        "Kannada": "ಭತ್ತ / ಅಕ್ಕಿ",
+        "Tamil": "நெல் / அரிசி",
+        "Punjabi": "ਝੋਨਾ / ਚਾਵਲ",
+        "Telugu": "వరి / బియ్యం"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "dhan",
+        "chawal"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Green gram",
+      "category": "crop",
+      "translations": {
+        "Hindi": "मूंग",
+        "Kannada": "ಹೆಸರು ಕಾಳು",
+        "Tamil": "பாசிப்பயறு",
+        "Punjabi": "ਮੂੰਗੀ",
+        "Telugu": "పెసర"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "moong"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Maize",
+      "category": "crop",
+      "translations": {
+        "Hindi": "मक्का",
+        "Kannada": "ಮೆಕ್ಕೆಜೋಳ",
+        "Tamil": "மக்காச்சோளம்",
+        "Punjabi": "ਮੱਕੀ",
+        "Telugu": "మొక్కజొన్న"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "makka",
+        "makki"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Cabbage",
+      "category": "crop",
+      "translations": {
+        "Hindi": "पत्तागोभी",
+        "Kannada": "ಎಲೆಕೋಸು",
+        "Tamil": "முட்டைக்கோஸ்",
+        "Punjabi": "ਬੰਦਗੋਭੀ",
+        "Telugu": "క్యాబేజీ"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "pattagobhi"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Chickpea",
+      "category": "crop",
+      "translations": {
+        "Hindi": "चना",
+        "Kannada": "ಕಡಲೆ",
+        "Tamil": "கொண்டைக்கடலை",
+        "Punjabi": "ਛੋਲੇ",
+        "Telugu": "శనగ"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "chana"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Brinjal",
+      "category": "crop",
+      "translations": {
+        "Hindi": "बैंगन",
+        "Kannada": "ಬದನೆಕಾಯಿ",
+        "Tamil": "கத்தரிக்காய்",
+        "Punjabi": "ਬੈਂਗਣ",
+        "Telugu": "వంగ"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "baingan"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Groundnut",
+      "category": "crop",
+      "translations": {
+        "Hindi": "मूंगफली",
+        "Kannada": "ಶೇಂಗಾ",
+        "Tamil": "நிலக்கடலை",
+        "Punjabi": "ਮੂੰਗਫਲੀ",
+        "Telugu": "వేరుశనగ"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "moongfali"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Wheat",
+      "category": "crop",
+      "translations": {
+        "Hindi": "गेहूं",
+        "Kannada": "ಗೋಧಿ",
+        "Tamil": "கோதுமை",
+        "Punjabi": "ਕਣਕ",
+        "Telugu": "గోధుమ"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "gehun",
+        "kanak"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Sugarcane",
+      "category": "crop",
+      "translations": {
+        "Hindi": "गन्ना",
+        "Kannada": "ಕಬ್ಬು",
+        "Tamil": "கரும்பு",
+        "Punjabi": "ਗੰਨਾ",
+        "Telugu": "చెరకు"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "ganna"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Paddy",
+      "category": "crop",
+      "translations": {
+        "Hindi": "धान",
+        "Kannada": "ಭತ್ತ",
+        "Tamil": "நெல்",
+        "Punjabi": "ਝੋਨਾ",
+        "Telugu": "వరి"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "dhan",
+        "jhona"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Onion",
+      "category": "crop",
+      "translations": {
+        "Hindi": "प्याज",
+        "Kannada": "ಈರುಳ್ಳಿ",
+        "Tamil": "வெங்காயம்",
+        "Punjabi": "ਪਿਆਜ਼",
+        "Telugu": "ఉల్లిపాయ"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "pyaz"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Soyabean",
+      "category": "crop",
+      "translations": {
+        "Hindi": "सोयाबीन",
+        "Kannada": "ಸೋಯಾಬೀನ್",
+        "Tamil": "சோயாபீன்ஸ்",
+        "Punjabi": "ਸੋਇਆਬੀਨ",
+        "Telugu": "సోయాబీన్"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "soybean",
+        "soya"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Fall armyworm",
+      "category": "pest",
+      "translations": {
+        "Hindi": "फॉल आर्मीवर्म",
+        "Kannada": "ಫಾಲ್ ಆರ್ಮಿವರ್ಮ್",
+        "Tamil": "படைப்புழு",
+        "Punjabi": "ਫਾਲ ਆਰਮੀਵਰਮ",
+        "Telugu": "కత్తెర పురుగు"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "fall armyworm"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Aphids",
+      "category": "pest",
+      "translations": {
+        "Hindi": "माहू (एफिड्स)",
+        "Kannada": "ಹೇನು",
+        "Tamil": "அசுவினி",
+        "Punjabi": "ਚੇਪਾ",
+        "Telugu": "పేనుబంక"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "mahu",
+        "chepa"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Fruit borer",
+      "category": "pest",
+      "translations": {
+        "Hindi": "फल छेदक",
+        "Kannada": "ಕಾಯಿ ಕೊರೆಯುವ ಹುಳು",
+        "Tamil": "காய்ப்புழு",
+        "Punjabi": "ਫਲ ਛੇਦਕ",
+        "Telugu": "కాయ తొలుచు పురుగు"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "fruit borer"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Bollworm",
+      "category": "pest",
+      "translations": {
+        "Hindi": "बॉलवर्म (गुलाबी/अमेरिकन सुंडी)",
+        "Kannada": "ಕಾಯಿಕೊರಕ ಹುಳು",
+        "Tamil": "காய்ப்புழு",
+        "Punjabi": "ਬੋਲਵਰਮ (ਸੁੰਡੀ)",
+        "Telugu": "శనగపచ్చ పురుగు"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "bollworm"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Soil pH",
+      "category": "soil",
+      "translations": {
+        "Hindi": "मिट्टी का पीएच",
+        "Kannada": "ಮಣ್ಣಿನ ಪಿಎಚ್",
+        "Tamil": "மண் பிஎச்",
+        "Punjabi": "ਮਿੱਟੀ ਦਾ ਪੀ.ਐੱਚ.",
+        "Telugu": "నేల పీహెచ్"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "pH"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Nitrogen deficiency",
+      "category": "soil",
+      "translations": {
+        "Hindi": "नाइट्रोजन की कमी",
+        "Kannada": "ಸಾರಜನಕದ ಕೊರತೆ",
+        "Tamil": "நைட்ரஜன் குறைபாடு",
+        "Punjabi": "ਨਾਈਟ੍ਰੋਜਨ ਦੀ ਘਾਟ",
+        "Telugu": "నత్రజని లోపం"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "nitrogen"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Salinity",
+      "category": "soil",
+      "translations": {
+        "Hindi": "लवणता (खारापन)",
+        "Kannada": "ಲವಣಾಂಶ",
+        "Tamil": "உவர் தன்மை",
+        "Punjabi": "ਖਾਰਾਪਣ",
+        "Telugu": "చౌడు / లవణీయత"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "salinity"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "PM-KISAN",
+      "category": "scheme",
+      "translations": {
+        "Hindi": "पीएम-किसान",
+        "Kannada": "ಪಿಎಂ-ಕಿಸಾನ್",
+        "Tamil": "பிஎம்-கிசான்",
+        "Punjabi": "ਪੀਐਮ-ਕਿਸਾਨ",
+        "Telugu": "పీఎం-కిసాన్"
+      },
+      "validation_status": "pending_official_validation",
+      "accepted_transliterations": [
+        "PM-KISAN",
+        "PM Kisan"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Kisan Credit Card",
+      "category": "scheme",
+      "translations": {
+        "Hindi": "किसान क्रेडिट कार्ड",
+        "Kannada": "ಕಿಸಾನ್ ಕ್ರೆಡಿಟ್ ಕಾರ್ಡ್",
+        "Tamil": "கிசான் கிரெடிட் கார்டு",
+        "Punjabi": "ਕਿਸਾਨ ਕ੍ਰੈਡਿਟ ਕਾਰਡ",
+        "Telugu": "కిసాన్ క్రెడిట్ కార్డ్"
+      },
+      "validation_status": "pending_official_validation",
+      "accepted_transliterations": [
+        "KCC"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "PM Fasal Bima Yojana",
+      "category": "scheme",
+      "translations": {
+        "Hindi": "पीएम फसल बीमा योजना",
+        "Kannada": "ಪಿಎಂ ಫಸಲ್ ಬೀಮಾ ಯೋಜನೆ",
+        "Tamil": "பிஎம் பயிர் காப்பீட்டுத் திட்டம்",
+        "Punjabi": "ਪੀਐਮ ਫਸਲ ਬੀਮਾ ਯੋਜਨਾ",
+        "Telugu": "పీఎం ఫసల్ బీమా యోజన"
+      },
+      "validation_status": "pending_official_validation",
+      "accepted_transliterations": [
+        "PMFBY"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Mandi",
+      "category": "market",
+      "translations": {
+        "Hindi": "मंडी",
+        "Kannada": "ಮಂಡಿ",
+        "Tamil": "மண்டி",
+        "Punjabi": "ਮੰਡੀ",
+        "Telugu": "మార్కెట్ / మండి"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "mandi"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    },
+    {
+      "canonical_en": "Modal price",
+      "category": "market",
+      "translations": {
+        "Hindi": "मॉडल भाव",
+        "Kannada": "ಮಾದರಿ ಬೆಲೆ",
+        "Tamil": "மாதிரி விலை",
+        "Punjabi": "ਮਾਡਲ ਭਾਅ",
+        "Telugu": "మోడల్ ధర"
+      },
+      "validation_status": "pending_expert_validation",
+      "accepted_transliterations": [
+        "modal price"
+      ],
+      "translation_method": "machine_draft",
+      "source_reference": "scenarios_30.json",
+      "validation_notes": "Machine draft awaiting native-speaker / official terminology review."
+    }
+  ]
+}
