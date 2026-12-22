@@ -32,11 +32,17 @@ import {IAnswerRepository} from '#root/shared/database/interfaces/IAnswerReposit
 
 export type TrendGranularity = 'hour' | 'day' | 'week' | 'month';
 
+const ANSWER_COUNTS_TTL_MS = 2 * 60 * 1000;
+
 @injectable()
 export class UserRepository implements IUserRepository {
   private usersCollection!: Collection<IUser>;
   private userRoleHistoryCollection!: Collection<IUserRoleHistory>;
   private AnswerCollection: Collection<IAnswer>;
+  private answerCounts?: {
+    value: Promise<{_id: ObjectId; count: number}[]>;
+    expiresAt: number;
+  };
 
   constructor(
     @inject(GLOBAL_TYPES.Database)
@@ -56,6 +62,51 @@ export class UserRepository implements IUserRepository {
     }
     this.AnswerCollection = await this.db.getCollection<IAnswer>('answers');
   }
+
+  /**
+   * Answers per author, counted once from the authorId index (a per-user $lookup
+   * loads every answer document) and reused for ANSWER_COUNTS_TTL_MS.
+   */
+  private getAnswerCounts(): Promise<{_id: ObjectId; count: number}[]> {
+    const now = Date.now();
+    if (!this.answerCounts || this.answerCounts.expiresAt <= now) {
+      const value = this.AnswerCollection.aggregate<{
+        _id: ObjectId;
+        count: number;
+      }>([
+        // Any ObjectId; the range keeps the count on the authorId index.
+        {$match: {authorId: {$gte: new ObjectId('0'.repeat(24))}}},
+        {$group: {_id: '$authorId', count: {$sum: 1}}},
+      ]).toArray();
+      const entry = {value, expiresAt: now + ANSWER_COUNTS_TTL_MS};
+      this.answerCounts = entry;
+      // Do not keep serving a failed count.
+      value.catch(() => {
+        if (this.answerCounts === entry) this.answerCounts = undefined;
+      });
+    }
+    return this.answerCounts.value;
+  }
+
+  /** Aggregation expression giving the current user document's answer count. */
+  private async getTotalAnswersExpression() {
+    const counts = await this.getAnswerCounts();
+    return {
+      $let: {
+        vars: {
+          i: {$indexOfArray: [{$literal: counts.map(c => c._id)}, '$_id']},
+        },
+        in: {
+          $cond: [
+            {$gte: ['$$i', 0]},
+            {$arrayElemAt: [{$literal: counts.map(c => c.count)}, '$$i']},
+            0,
+          ],
+        },
+      },
+    };
+  }
+
   private async ensureIndexes() {
     try {
       await this.usersCollection.createIndex({
@@ -459,6 +510,8 @@ export class UserRepository implements IUserRepository {
 
       const selectedSort = sortMap[sortOption] || sortMap.default;
 
+      const totalAnswersExpression = await this.getTotalAnswersExpression();
+
       const result = await this.usersCollection
         .aggregate([
           /** Default isBlocked */
@@ -474,25 +527,10 @@ export class UserRepository implements IUserRepository {
             },
           },
 
-          /** Answers count */
-          {
-            $lookup: {
-              from: 'answers',
-              let: {userId: '$_id'},
-              pipeline: [
-                {$match: {$expr: {$eq: ['$authorId', '$$userId']}}},
-                {$count: 'count'},
-              ],
-              as: 'answersMeta',
-            },
-          },
-
           /** Derived fields */
           {
             $addFields: {
-              totalAnswers_Created: {
-                $ifNull: [{$arrayElemAt: ['$answersMeta.count', 0]}, 0],
-              },
+              totalAnswers_Created: totalAnswersExpression,
               penalty: {$ifNull: ['$penalty', 0]},
               incentive: {$ifNull: ['$incentive', 0]},
               reputation_score: {$ifNull: ['$reputation_score', 0]},
@@ -1791,6 +1829,8 @@ export class UserRepository implements IUserRepository {
 
       const selectedSort = sortMap[sortOption] || sortMap.default;
 
+      const totalAnswersExpression = await this.getTotalAnswersExpression();
+
       const result = await this.usersCollection
         .aggregate([
           /** Match experts */
@@ -1803,25 +1843,10 @@ export class UserRepository implements IUserRepository {
             },
           },
 
-          /** Answers count */
-          {
-            $lookup: {
-              from: 'answers',
-              let: {userId: '$_id'},
-              pipeline: [
-                {$match: {$expr: {$eq: ['$authorId', '$$userId']}}},
-                {$count: 'count'},
-              ],
-              as: 'answersMeta',
-            },
-          },
-
           /** Derived fields */
           {
             $addFields: {
-              totalAnswers_Created: {
-                $ifNull: [{$arrayElemAt: ['$answersMeta.count', 0]}, 0],
-              },
+              totalAnswers_Created: totalAnswersExpression,
               penalty: {$ifNull: ['$penalty', 0]},
               incentive: {$ifNull: ['$incentive', 0]},
               reputation_score: {$ifNull: ['$reputation_score', 0]},

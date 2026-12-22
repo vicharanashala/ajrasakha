@@ -141,6 +141,18 @@ function submissionHistoryCountExpression(): Document {
   };
 }
 
+// Submissions that can be waiting on this user: they hold an in-review history entry,
+// or nobody has answered yet and they are in the queue. A superset of the exact rules
+// (last entry / first in queue), which an index cannot express.
+function submissionsPossiblyWaitingOn(userId: ObjectId): Document {
+  return {
+    $or: [
+      { history: { $elemMatch: { updatedBy: userId, status: 'in-review' } } },
+      { queue: userId, 'history.0': { $exists: false } },
+    ],
+  };
+}
+
 // Stages applied after pagination to shape the lean rows of the questions table.
 function buildQuestionListRowStages(): Document[] {
   return [
@@ -456,6 +468,34 @@ export class QuestionRepository implements IQuestionRepository {
         this.QuestionCollection.createIndex(
           { source: 1, status: 1, auditorId: 1, createdAt: 1 },
           { name: 'queue_auditor' },
+        ),
+
+        // ── Per-person activity (dashboards, reviewer lifecycle, reports) ──
+        // These filter on the assignee alone; the queue indexes above lead with
+        // status/source, so without these every request scanned the collection.
+        this.QuestionCollection.createIndex(
+          { moderatorId: 1, moderatorAssignedAt: 1 },
+          { name: 'questions_moderator_activity' },
+        ),
+        this.QuestionCollection.createIndex(
+          { gateKeeperId: 1, gateKeeperFinishedAt: 1 },
+          { name: 'questions_gatekeeper_activity' },
+        ),
+        this.QuestionCollection.createIndex(
+          { auditorId: 1, auditorFinishedAt: 1 },
+          { name: 'questions_auditor_activity' },
+        ),
+
+        // ── Questions table search (findSearchMatchIds) ───────────────────
+        this.QuestionCollection.createIndex(
+          { threadId: 1 },
+          { name: 'questions_thread_id' },
+        ),
+        // Holds every field the text search reads, so matching never loads the
+        // question documents (embeddings make those large).
+        this.QuestionCollection.createIndex(
+          { createdAt: -1, _id: -1, isTesting: 1, question: 1, threadId: 1 },
+          { name: 'questions_search_covered' },
         ),
 
         // "Stuck" section: submissions allocated >45min ago and never opened.
@@ -1943,6 +1983,7 @@ export class QuestionRepository implements IQuestionRepository {
         return { questions: formattedQuestions, totalPages, totalCount };
       }
 
+      let isTextSearch = false;
       if (search && search.trim() !== '') {
         // A search must surface ANY matching question that exists in the DB,
         // independent of every tab / scope / filter (status, source, PAE-review,
@@ -1950,20 +1991,7 @@ export class QuestionRepository implements IQuestionRepository {
         // accumulated filter and match on the search term alone — only the
         // isTesting exclusion is kept so seeded test data never leaks in.
         for (const key of Object.keys(filter)) delete filter[key];
-        filter.isTesting = { $ne: true };
-
-        // Escape special regex characters so literal strings like "How to control weeds?"
-        // are matched as-is rather than being interpreted as regex patterns.
-        const escapedSearch = escapeRegex(search.trim());
-        // Search only the question text and threadId. A full question id is matched
-        // exactly on _id, which is an index lookup.
-        filter.$or = [
-          { question: { $regex: escapedSearch, $options: 'i' } },
-          { threadId: { $regex: escapedSearch, $options: 'i' } },
-          ...(/^[0-9a-fA-F]{24}$/.test(search.trim())
-            ? [{ _id: new ObjectId(search.trim()) }]
-            : []),
-        ];
+        isTextSearch = true;
       }
 
       // Determine sort order
@@ -2019,6 +2047,31 @@ export class QuestionRepository implements IQuestionRepository {
           embedding: 0,
         })
         .toArray();*/
+
+      // Find the matching ids first, from an index alone, then load only the rows of
+      // the requested page. The createdAt sorts (default) get their ids already in
+      // order, so they stop at SEARCH_COUNT_CAP matches and slice the page here; other
+      // column sorts need every match and are paged by the pipeline.
+      const SEARCH_COUNT_CAP = 1000;
+      let searchMatchCount = 0;
+      let rowsToSkip = (page - 1) * limit;
+      if (isTextSearch) {
+        const sortsByCreatedAt = 'createdAt' in sortStage;
+        const matchIds = await this.findSearchMatchIds(
+          search!.trim(),
+          sortsByCreatedAt ? sortStage.createdAt : -1,
+          sortsByCreatedAt
+            ? Math.max(SEARCH_COUNT_CAP, rowsToSkip + limit)
+            : undefined,
+        );
+        searchMatchCount = Math.min(matchIds.length, SEARCH_COUNT_CAP);
+        if (sortsByCreatedAt) {
+          filter._id = { $in: matchIds.slice(rowsToSkip, rowsToSkip + limit) };
+          rowsToSkip = 0;
+        } else {
+          filter._id = { $in: matchIds };
+        }
+      }
 
       const aggregationPipeline: any[] = [{ $match: filter }];
 
@@ -2088,22 +2141,17 @@ export class QuestionRepository implements IQuestionRepository {
 
       aggregationPipeline.push(
         { $sort: sortStage },
-        { $skip: (page - 1) * limit },
+        { $skip: rowsToSkip },
         { $limit: limit },
       );
 
       // The total count and the page are independent, so run them together.
       // Lean rows: only what the questions table renders. The rest is fetched on
       // demand with ?questionId=<id> (see findDetailedQuestionById).
-      // A text search cannot use an index, so an exact count reads every question.
-      // Stop counting at SEARCH_COUNT_CAP matches; the page rows are unaffected.
-      const SEARCH_COUNT_CAP = 1000;
-      const isTextSearch = Boolean(search && search.trim() !== '');
       const [matchingCount, pageRows] = await Promise.all([
-        questionsCollection.countDocuments(
-          filter,
-          isTextSearch ? { limit: SEARCH_COUNT_CAP } : undefined,
-        ),
+        isTextSearch
+          ? searchMatchCount
+          : questionsCollection.countDocuments(filter),
         questionsCollection
           .aggregate([...aggregationPipeline, ...buildQuestionListRowStages()])
           .toArray(),
@@ -2141,6 +2189,63 @@ export class QuestionRepository implements IQuestionRepository {
     } catch (error) {
       throw new InternalServerError(`Failed to get Questions: ${error}`);
     }
+  }
+
+  // Ids of the non-test questions matching a search term, ordered by createdAt.
+  // Case-insensitive substring match on question text and threadId.
+  private async findSearchMatchIds(
+    term: string,
+    createdAtOrder: 1 | -1,
+    limit?: number,
+  ): Promise<ObjectId[]> {
+    const toIds = (rows: { _id?: any }[]) => rows.map(r => r._id as ObjectId);
+
+    // Pasted ids: plain index lookups, no text matching needed.
+    if (!/\s/.test(term)) {
+      const exact: any[] = [{ threadId: term }];
+      if (/^[0-9a-fA-F]{24}$/.test(term)) exact.push({ _id: new ObjectId(term) });
+      const exactRows = await this.QuestionCollection.find(
+        { $or: exact, isTesting: { $ne: true } } as any,
+        { projection: { _id: 1 } },
+      )
+        .sort({ createdAt: createdAtOrder, _id: createdAtOrder })
+        .toArray();
+      if (exactRows.length > 0) return toIds(exactRows);
+    }
+
+    const regex = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const contains = (field: string) => ({
+      $cond: [
+        { $eq: [{ $type: field }, 'string'] },
+        { $regexMatch: { input: field, regex, options: 'i' } },
+        false,
+      ],
+    });
+
+    // The match is computed in $project, not written as a $regex filter: MongoDB
+    // would otherwise load each full document to evaluate the filter. This way the
+    // whole search is answered from questions_search_covered.
+    const rows = await this.QuestionCollection.aggregate([
+      { $sort: { createdAt: createdAtOrder, _id: createdAtOrder } },
+      {
+        $project: {
+          isMatch: {
+            $and: [
+              { $ne: ['$isTesting', true] },
+              { $or: [contains('$question'), contains('$threadId')] },
+            ],
+          },
+        },
+      },
+      { $match: { isMatch: true } },
+      ...(limit ? [{ $limit: limit }] : []),
+      { $project: { _id: 1 } },
+    ], {
+      // Same keys as questions_search_covered; the default list index also satisfies
+      // the sort but would load every document.
+      hint: { createdAt: -1, _id: -1, isTesting: 1, question: 1, threadId: 1 },
+    }).toArray();
+    return toIds(rows);
   }
 
   // Returns one question with the full row data (context, submission, authors history)
@@ -2210,6 +2315,9 @@ export class QuestionRepository implements IQuestionRepository {
         },
       ]).toArray();*/
       const submissions = await this.QuestionSubmissionCollection.aggregate([
+        // Narrow to this user's submissions through the queue / history.updatedBy
+        // indexes; the exact visibility rules are applied below.
+        { $match: submissionsPossiblyWaitingOn(userObjectId) },
         // --------------------------------------------------
         // 1. Minimal helper fields
         // --------------------------------------------------
@@ -3549,6 +3657,7 @@ export class QuestionRepository implements IQuestionRepository {
 
     // 1. Fetch submissions to know what questions are assigned to this user
     const submissions = await this.QuestionSubmissionCollection.aggregate([
+      { $match: submissionsPossiblyWaitingOn(userObjectId) },
       {
         $addFields: {
           lastHistory: { $arrayElemAt: ['$history', -1] },
