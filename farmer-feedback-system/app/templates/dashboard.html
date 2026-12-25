@@ -1,0 +1,2359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ACE. — Farmer Feedback Loop & Agricultural Intelligence</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React 18 & ReactDOM -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <!-- Babel Standalone for JSX -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Marked for Markdown rendering -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
+    :root {
+      --bg-parchment: #F7F5EE;
+      --bg-card: #FFFFFF;
+      --bg-sand-soft: #EFE2CB;
+      --bg-stone: #F1EFE7;
+      --border-sand: #E6E2D6;
+      --forest-dark: #132A1C;
+      --forest-primary: #1D4B30;
+      --wheat-gold: #E4BA83;
+      --terracotta: #C04A35;
+      --sage-green: #2F6A43;
+      --ink-dark: #1E241E;
+      --ink-muted: #6E6A5E;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: #F7F5EE;
+      color: #1E241E;
+    }
+
+    .font-editorial {
+      font-family: 'Newsreader', Georgia, 'Times New Roman', serif;
+    }
+
+    .sidebar-gradient {
+      background: linear-gradient(180deg, #12291B 0%, #173121 58%, #2E3219 100%);
+    }
+
+    .greeting-wheat {
+      background: linear-gradient(115deg, #F5E9CE 0%, #EAD4A9 55%, #DFC18D 100%);
+      border: 1px solid #D9BE91;
+    }
+
+    .chat-bubble-farmer {
+      background-color: #DCF8C6;
+      border-radius: 14px 14px 2px 14px;
+    }
+
+    .chat-bubble-bot {
+      background-color: #FFFFFF;
+      border-radius: 14px 14px 14px 2px;
+    }
+
+    /* Editorial markdown digest formatting */
+    .digest-prose h1, .digest-prose h2, .digest-prose h3 {
+      font-family: 'Newsreader', Georgia, serif;
+      color: #1E241E;
+      margin-top: 1.5rem;
+      margin-bottom: 0.65rem;
+      font-weight: 500;
+    }
+    .digest-prose h2 { font-size: 1.35rem; border-bottom: 1px solid #ECE8DC; padding-bottom: 0.35rem; }
+    .digest-prose h3 { font-size: 1.125rem; }
+    .digest-prose p { color: #524F45; line-height: 1.7; margin-bottom: 0.85rem; font-size: 0.9rem; }
+    .digest-prose ul { list-style: disc; padding-left: 1.25rem; margin-bottom: 1rem; color: #524F45; font-size: 0.875rem; }
+    .digest-prose li { margin-bottom: 0.35rem; }
+    .digest-prose table { width: 100%; border-collapse: collapse; margin: 1.25rem 0; font-size: 0.8rem; }
+    .digest-prose th { text-align: left; padding: 0.6rem 0.75rem; background: #F7F5EE; color: #6E6A5E; font-weight: 600; border-bottom: 1px solid #E6E2D6; }
+    .digest-prose td { padding: 0.65rem 0.75rem; border-bottom: 1px solid #F1EFE7; color: #2A302A; }
+    .digest-prose strong { color: #1E241E; font-weight: 600; }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #D5D0C3; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #B8B2A2; }
+  </style>
+</head>
+<body class="bg-[#F7F5EE] text-[#1E241E] antialiased min-h-screen">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+
+    // Botanical SVG Icons
+    const LeafIcon = ({ className = "w-4 h-4", color = "currentColor" }) => (
+      <svg className={className} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+        <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+      </svg>
+    );
+
+    const CircularGauge = ({ pct = 0, size = 34 }) => {
+      const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+      const stroke = clamped < 60 ? '#C04A35' : '#2F6A43';
+      const r = 13;
+      const c = 2 * Math.PI * r;
+      const offset = c - (clamped / 100) * c;
+      return (
+        <div className="relative inline-flex items-center justify-center" style={{ width: size, height: size }}>
+          <svg className="transform -rotate-90" width={size} height={size} viewBox="0 0 34 34">
+            <circle cx="17" cy="17" r={r} fill="none" stroke="#EAE6DA" strokeWidth="3" />
+            <circle
+              cx="17"
+              cy="17"
+              r={r}
+              fill="none"
+              stroke={stroke}
+              strokeWidth="3"
+              strokeDasharray={c}
+              strokeDashoffset={offset}
+              strokeLinecap="round"
+            />
+          </svg>
+          <span className="absolute text-[9px] font-bold text-[#1E241E]">{Math.round(clamped)}%</span>
+        </div>
+      );
+    };
+
+    // Toast Notification Component
+    function Toast({ message, type, onClose }) {
+      if (!message) return null;
+      const bg = type === 'error' ? 'bg-[#C04A35]' : 'bg-[#1D4B30]';
+      return (
+        <div className={`fixed bottom-6 right-6 z-50 text-white px-5 py-3 rounded-xl shadow-xl flex items-center space-x-3 ${bg} border border-white/15 transition-all`}>
+          <span className="text-xs font-medium">{message}</span>
+          <button onClick={onClose} className="text-white/80 hover:text-white font-bold ml-2 text-base leading-none">&times;</button>
+        </div>
+      );
+    }
+
+    function App() {
+      const [activeTab, setActiveTab] = useState('overview'); // overview, deep_insights, entries, reviewer, digest, simulator
+      const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+      const [stats, setStats] = useState(null);
+      const [entries, setEntries] = useState([]);
+      const [queueItems, setQueueItems] = useState([]);
+      const [digest, setDigest] = useState(null);
+      const [domainBreakdown, setDomainBreakdown] = useState([]);
+      const [deepInsights, setDeepInsights] = useState(null);
+      const [cronMetrics, setCronMetrics] = useState(null);
+      const [loading, setLoading] = useState(true);
+      const [toast, setToast] = useState(null);
+
+      // Header global controls
+      const [globalSearch, setGlobalSearch] = useState('');
+      const [timeframeLabel, setTimeframeLabel] = useState('This week');
+
+      // Filtering states for GDB Entries
+      const [domainFilter, setDomainFilter] = useState('All');
+      const [stateFilter, setStateFilter] = useState('All');
+      const [langFilter, setLangFilter] = useState('All');
+      const [statusFilter, setStatusFilter] = useState('All');
+      const [searchQuery, setSearchQuery] = useState('');
+      const [entriesViewMode, setEntriesViewMode] = useState('table'); // table | card
+      const [selectedEntry, setSelectedEntry] = useState(null);
+
+      // Reviewer Queue inline expand & action modal
+      const [expandedCards, setExpandedCards] = useState({});
+      const [reviewModalItem, setReviewModalItem] = useState(null);
+      const [revisedAnswer, setRevisedAnswer] = useState('');
+      const [reviewerNotes, setReviewerNotes] = useState('');
+
+      // WhatsApp Simulator State
+      const [simPhone, setSimPhone] = useState('+919876543210');
+      const [simQuery, setSimQuery] = useState('Bt कपास में 60 दिन बाद गुलाबी सुंडी (Pink Bollworm) का नियंत्रण कैसे करें?');
+      const [simState, setSimState] = useState('Maharashtra');
+      const [simLang, setSimLang] = useState('hi');
+      const [useEmotionalAppeal, setUseEmotionalAppeal] = useState(true);
+      const [chatMessages, setChatMessages] = useState([
+        { sender: 'bot', text: '🌱 *AjraSakha Krishi Mitra* में आपका स्वागत है!\nअपनी फसल का नाम या कृषि समस्या लिखकर भेजें।' }
+      ]);
+      const [awaitingFeedback, setAwaitingFeedback] = useState(false);
+      const [simLog, setSimLog] = useState([]);
+      const chatEndRef = useRef(null);
+
+      // Chart canvas refs (all analytical charts live inside Master Analysis only)
+      const domainChartRef = useRef(null);
+      const diurnalChartRef = useRef(null);
+      const latencyChartRef = useRef(null);
+      const elasticityChartRef = useRef(null);
+      const paretoChartRef = useRef(null);
+
+      const showToast = (message, type = 'success') => {
+        setToast({ message, type });
+        setTimeout(() => setToast(null), 4000);
+      };
+
+      // Load all data from unchanged backend endpoints
+      const loadAllData = async () => {
+        try {
+          setLoading(true);
+          const [overviewRes, entriesRes, queueRes, digestRes, domRes, deepRes, cronRes] = await Promise.all([
+            fetch('/api/analytics/overview').then(r => r.json()),
+            fetch('/api/analytics/entries').then(r => r.json()),
+            fetch('/api/reviewer/queue').then(r => r.json()),
+            fetch('/api/digest/latest').then(r => r.json()),
+            fetch('/api/analytics/domains').then(r => r.json()),
+            fetch('/api/analytics/deep-insights').then(r => r.json()),
+            fetch('/api/whatsapp/cron/metrics').then(r => r.json())
+          ]);
+
+          setStats(overviewRes);
+          setEntries(entriesRes);
+          setQueueItems(queueRes);
+          setDigest(digestRes);
+          setDomainBreakdown(domRes);
+          setDeepInsights(deepRes);
+          setCronMetrics(cronRes);
+        } catch (err) {
+          console.error('Failed to load data', err);
+          showToast('Failed to load dashboard data. Check backend.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      useEffect(() => {
+        loadAllData();
+      }, []);
+
+      useEffect(() => {
+        chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, [chatMessages]);
+
+      // Render Chart.js visualizations ONLY inside Master Analysis (deep_insights)
+      useEffect(() => {
+        if (activeTab === 'deep_insights' && deepInsights) {
+          Chart.defaults.font.family = "'Plus Jakarta Sans', sans-serif";
+          Chart.defaults.color = '#6E6A5E';
+
+          // Domain Helpfulness Bar Chart (moved from Overview into Master Analysis)
+          if (domainChartRef.current && domainBreakdown.length > 0) {
+            const ctx = domainChartRef.current.getContext('2d');
+            if (window.domainChartInstance) window.domainChartInstance.destroy();
+            window.domainChartInstance = new Chart(ctx, {
+              type: 'bar',
+              data: {
+                labels: domainBreakdown.map(d => d.domain.split('&')[0].trim()),
+                datasets: [{
+                  label: 'Helpfulness Score %',
+                  data: domainBreakdown.map(d => d.helpfulness_percentage),
+                  backgroundColor: domainBreakdown.map(d => d.helpfulness_percentage < 60 ? '#C04A35' : '#1D4B30'),
+                  borderRadius: 8
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                  y: { min: 0, max: 100, grid: { color: '#EFECE2' } },
+                  x: { grid: { display: false } }
+                },
+                plugins: { legend: { display: false } }
+              }
+            });
+          }
+
+          // Diurnal 24h engagement chart
+          if (diurnalChartRef.current) {
+            const ctx = diurnalChartRef.current.getContext('2d');
+            if (window.diurnalChartInstance) window.diurnalChartInstance.destroy();
+            const diurnalData = deepInsights["7_hourly_diurnal_engagement"] || [];
+            window.diurnalChartInstance = new Chart(ctx, {
+              type: 'line',
+              data: {
+                labels: diurnalData.map(d => d.hour),
+                datasets: [{
+                  label: 'Interactions Volume',
+                  data: diurnalData.map(d => d.interactions),
+                  borderColor: '#1D4B30',
+                  backgroundColor: 'rgba(29, 75, 48, 0.12)',
+                  fill: true,
+                  tension: 0.35,
+                  pointRadius: 3.5,
+                  pointBackgroundColor: '#1D4B30',
+                  pointHoverRadius: 6
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                  y: { beginAtZero: true, grid: { color: '#EFECE2' } },
+                  x: { grid: { display: false } }
+                },
+                plugins: { legend: { display: false } }
+              }
+            });
+          }
+
+          // Latency decay curve chart
+          if (latencyChartRef.current) {
+            const ctx = latencyChartRef.current.getContext('2d');
+            if (window.latencyChartInstance) window.latencyChartInstance.destroy();
+            const latencyData = deepInsights["6_response_latency_decay"] || [];
+            window.latencyChartInstance = new Chart(ctx, {
+              type: 'doughnut',
+              data: {
+                labels: latencyData.map(d => d.time_bucket.split('(')[0].trim()),
+                datasets: [{
+                  data: latencyData.map(d => d.percentage),
+                  backgroundColor: ['#1D4B30', '#4A7C59', '#E4BA83', '#C04A35'],
+                  borderWidth: 2,
+                  borderColor: '#FFFFFF'
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                cutout: '64%',
+                plugins: { legend: { position: 'right', labels: { boxWidth: 12, padding: 14 } } }
+              }
+            });
+          }
+
+          // Text Length Elasticity chart
+          if (elasticityChartRef.current) {
+            const ctx = elasticityChartRef.current.getContext('2d');
+            if (window.elasticityChartInstance) window.elasticityChartInstance.destroy();
+            const elasticityData = deepInsights["8_answer_length_elasticity"] || [];
+            window.elasticityChartInstance = new Chart(ctx, {
+              type: 'bar',
+              data: {
+                labels: elasticityData.map(d => d.tier.split('(')[0].trim()),
+                datasets: [{
+                  label: 'Helpfulness %',
+                  data: elasticityData.map(d => d.helpfulness_pct),
+                  backgroundColor: ['#1D4B30', '#4A7C59', '#D9A154', '#C04A35'],
+                  borderRadius: 8
+                }]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                  y: { min: 0, max: 100, grid: { color: '#EFECE2' } },
+                  x: { grid: { display: false } }
+                },
+                plugins: { legend: { display: false } }
+              }
+            });
+          }
+
+          // Pareto chart
+          if (paretoChartRef.current) {
+            const ctx = paretoChartRef.current.getContext('2d');
+            if (window.paretoChartInstance) window.paretoChartInstance.destroy();
+            const paretoData = deepInsights["11_root_cause_pareto"] || [];
+            window.paretoChartInstance = new Chart(ctx, {
+              type: 'bar',
+              data: {
+                labels: paretoData.map(d => d.reason.slice(0, 22) + (d.reason.length > 22 ? '...' : '')),
+                datasets: [
+                  {
+                    type: 'bar',
+                    label: 'Complaint Count',
+                    data: paretoData.map(d => d.count),
+                    backgroundColor: '#C04A35',
+                    borderRadius: 6,
+                    yAxisID: 'y'
+                  },
+                  {
+                    type: 'line',
+                    label: 'Cumulative %',
+                    data: paretoData.map(d => d.cumulative_pct),
+                    borderColor: '#1D4B30',
+                    backgroundColor: '#1D4B30',
+                    borderWidth: 2,
+                    yAxisID: 'y1'
+                  }
+                ]
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                  y: { beginAtZero: true, grid: { color: '#EFECE2' }, title: { display: true, text: 'Count' } },
+                  y1: { beginAtZero: true, max: 100, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Cumulative %' } },
+                  x: { grid: { display: false } }
+                }
+              }
+            });
+          }
+        }
+      }, [activeTab, deepInsights, domainBreakdown]);
+
+      // Trigger flagging pipeline manually
+      const handleRunPipeline = async () => {
+        try {
+          const res = await fetch('/api/reviewer/pipeline/run', { method: 'POST' }).then(r => r.json());
+          showToast(`Flagging rule ran: ${res.flagged_entries_count} entries queued (<60% across 10+ votes).`);
+          loadAllData();
+        } catch (err) {
+          showToast('Error triggering pipeline', 'error');
+        }
+      };
+
+      // Reseed data
+      const handleReseed = async () => {
+        if (!confirm('Reset and re-seed pilot feedback data and regenerate the review pipeline?')) return;
+        try {
+          await fetch('/api/seed/reseed', { method: 'POST' }).then(r => r.json());
+          showToast('Database re-seeded with pilot feedback dataset.');
+          loadAllData();
+        } catch (err) {
+          showToast('Failed to reseed database', 'error');
+        }
+      };
+
+      // Trigger Cron Job Reminders manually
+      const handleTriggerCron = async () => {
+        try {
+          const res = await fetch('/api/whatsapp/cron/trigger?force_all=true', { method: 'POST' }).then(r => r.json());
+          showToast(`Cron dispatched ${res.reminders_sent} community reminders to unanswered sessions.`);
+
+          setSimLog(prev => [
+            {
+              time: new Date().toLocaleTimeString(),
+              event: 'WhatsApp Cron Job Dispatched',
+              detail: `Dispatched ${res.reminders_sent} community follow-up reminders to unanswered sessions.`
+            },
+            ...prev
+          ]);
+          loadAllData();
+        } catch (err) {
+          showToast('Failed to trigger reminder cron', 'error');
+        }
+      };
+
+      // Filtered entries
+      const effectiveSearch = (activeTab === 'entries' && searchQuery) ? searchQuery : globalSearch;
+      const filteredEntries = entries.filter(e => {
+        if (domainFilter !== 'All' && e.domain !== domainFilter) return false;
+        if (stateFilter !== 'All' && e.state !== stateFilter) return false;
+        if (langFilter !== 'All' && e.language !== langFilter) return false;
+        if (statusFilter !== 'All' && e.status !== statusFilter) return false;
+        if (effectiveSearch) {
+          const q = effectiveSearch.toLowerCase();
+          const matchId = e.entry_id.toLowerCase().includes(q);
+          const matchCrop = e.crop.toLowerCase().includes(q);
+          const matchQuest = e.question.toLowerCase().includes(q);
+          if (!matchId && !matchCrop && !matchQuest) return false;
+        }
+        return true;
+      });
+
+      const handleClearFilters = () => {
+        setDomainFilter('All');
+        setStateFilter('All');
+        setLangFilter('All');
+        setStatusFilter('All');
+        setSearchQuery('');
+        setGlobalSearch('');
+      };
+
+      // Submit Reviewer Resolution
+      const handleResolveTicket = async () => {
+        if (!revisedAnswer.trim()) {
+          alert('Please enter the improved answer for the GDB entry.');
+          return;
+        }
+        try {
+          const resp = await fetch(`/api/reviewer/resolve/${reviewModalItem.queue_id}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              revised_answer: revisedAnswer,
+              reviewer_notes: reviewerNotes || 'Clarified dosage and removed technical jargon for farmers.',
+              reviewer_name: 'Dr. Ramesh (Lead Agronomist)'
+            })
+          });
+          if (!resp.ok) throw new Error('Resolution request failed');
+          await resp.json();
+
+          showToast(`Resolved! Entry ${reviewModalItem.gdb_entry_id} updated in GDB.`);
+          setReviewModalItem(null);
+          setRevisedAnswer('');
+          setReviewerNotes('');
+          loadAllData();
+        } catch (err) {
+          showToast('Failed to resolve review ticket', 'error');
+        }
+      };
+
+      // Move Reviewer Ticket to In Progress
+      const handleMoveToInProgress = async (item) => {
+        try {
+          const resp = await fetch(`/api/reviewer/queue/${item.queue_id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              status: 'in_progress',
+              assigned_reviewer: 'Dr. Ramesh (Lead Agronomist)'
+            })
+          });
+          if (!resp.ok) throw new Error('Update failed');
+          showToast(`Moved ${item.gdb_entry_id} to In Progress.`);
+          loadAllData();
+        } catch (err) {
+          showToast('Failed to update queue status', 'error');
+        }
+      };
+
+      // Simulator: Send Farmer Query
+      const handleSimulateQuery = async () => {
+        if (!simQuery.trim()) return;
+        const farmerText = simQuery;
+        setChatMessages(prev => [...prev, { sender: 'farmer', text: farmerText }]);
+        setSimQuery('');
+
+        try {
+          const res = await fetch('/api/whatsapp/simulate/query', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              phone_number: simPhone,
+              query: farmerText,
+              state: simState,
+              language: simLang,
+              use_emotional_appeal: useEmotionalAppeal
+            })
+          }).then(r => r.json());
+
+          setChatMessages(prev => [
+            ...prev,
+            { sender: 'bot', text: res.full_message, buttons: res.interactive_buttons, entryId: res.gdb_entry_id }
+          ]);
+          setAwaitingFeedback(true);
+
+          setSimLog(prev => [
+            {
+              time: new Date().toLocaleTimeString(),
+              event: 'Query Delivered (' + (useEmotionalAppeal ? 'Community Appeal' : 'Standard') + ')',
+              detail: `GDB Entry: ${res.gdb_entry_id} (${res.crop}) | Linked to session: ${simPhone}`
+            },
+            ...prev
+          ]);
+        } catch (err) {
+          showToast('Simulator error delivering answer', 'error');
+        }
+      };
+
+      // Simulator: Send Feedback (1 or 2)
+      const handleSimulateFeedback = async (replyValue, label) => {
+        setChatMessages(prev => [...prev, { sender: 'farmer', text: label || replyValue }]);
+        setAwaitingFeedback(false);
+
+        try {
+          const res = await fetch('/api/whatsapp/simulate/feedback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              phone_number: simPhone,
+              reply: replyValue
+            })
+          }).then(r => r.json());
+
+          setChatMessages(prev => [
+            ...prev,
+            { sender: 'bot', text: res.reply_message }
+          ]);
+
+          setSimLog(prev => [
+            {
+              time: new Date().toLocaleTimeString(),
+              event: 'Feedback Captured & Evaluated',
+              detail: `Reply: ${replyValue} (${res.is_helpful ? 'Helpful' : 'Not Helpful'}) -> Linked to GDB: ${res.gdb_entry_id} | Flagged: ${res.flagged_for_review ? 'YES' : 'NO'}`
+            },
+            ...prev
+          ]);
+
+          if (res.flagged_for_review) {
+            showToast(`Automated Flag Triggered: ${res.gdb_entry_id} sent to Reviewer Queue.`, 'error');
+          } else {
+            showToast('Farmer feedback recorded and linked to GDB entry.');
+          }
+
+          loadAllData();
+        } catch (err) {
+          showToast('Simulator error recording feedback', 'error');
+        }
+      };
+
+      // Greeting based on local hour
+      const hr = new Date().getHours();
+      const timeGreeting = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+
+      // Split reviewer queue into Kanban columns matching backend status values
+      const pendingItems = queueItems.filter(q =>
+        ['pending', 'pending_review', 'flagged_for_review'].includes(q.status) || !q.status
+      );
+      const inProgressItems = queueItems.filter(q =>
+        ['in_progress', 'under_review'].includes(q.status)
+      );
+      const resolvedQueueItems = queueItems.filter(q => q.status === 'resolved');
+      const resolvedIds = new Set(resolvedQueueItems.map(q => q.gdb_entry_id));
+      const extraUpdatedEntries = entries
+        .filter(e => e.status === 'updated' && !resolvedIds.has(e.entry_id))
+        .map(e => ({
+          queue_id: `REV-${e.entry_id}`,
+          gdb_entry_id: e.entry_id,
+          crop: e.crop,
+          domain: e.domain,
+          state: e.state,
+          language: e.language,
+          positive_responses: e.positive_responses,
+          negative_responses: e.negative_responses,
+          total_responses: e.total_responses,
+          question: e.question,
+          answer: e.answer,
+          flag_reason: e.flagged_reason || 'Revised and updated in GDB',
+          status: 'resolved'
+        }));
+      const resolvedItems = [...resolvedQueueItems, ...extraUpdatedEntries];
+      const activeReviewCount = pendingItems.length + inProgressItems.length;
+
+      const navItems = [
+        { id: 'overview', label: 'Executive Overview', icon: (
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" />
+          </svg>
+        )},
+        { id: 'deep_insights', label: 'Master Analysis', badge: 13, badgeBg: 'bg-[#264C33] text-[#CFE2D4]', icon: (
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M3 3v18h18" /><path d="m7 14 4-4 4 4 5-6" />
+          </svg>
+        )},
+        { id: 'entries', label: 'GDB Helpfulness Scores', badge: entries.length, badgeBg: 'bg-[#264C33] text-[#CFE2D4]', icon: (
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M3 3v18h18" /><rect x="7" y="10" width="3" height="7" rx="0.5" /><rect x="13" y="6" width="3" height="11" rx="0.5" /><rect x="19" y="12" width="2" height="5" rx="0.5" />
+          </svg>
+        )},
+        { id: 'reviewer', label: 'Reviewer Queue', badge: activeReviewCount, badgeBg: 'bg-[#C04A35] text-white', icon: (
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 7h6" /><path d="M9 12h6" /><path d="M9 17h4" />
+          </svg>
+        )},
+        { id: 'digest', label: 'Agri Team Digest', icon: (
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" /><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+          </svg>
+        )},
+        { id: 'simulator', label: 'WhatsApp Bot Simulator', icon: (
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+        )}
+      ];
+
+      const currentNavTitle = navItems.find(n => n.id === activeTab)?.label || 'Executive Overview';
+
+      const renderKanbanCard = (item, variant) => {
+        const isExpanded = !!expandedCards[item.gdb_entry_id];
+        const total = item.total_responses || 1;
+        const posPct = Math.round(((item.positive_responses || 0) / total) * 100);
+        return (
+          <div key={item.gdb_entry_id} className="bg-white rounded-2xl border border-[#E7E3D8] p-5 shadow-[0_1px_2px_rgba(30,36,30,0.03)] space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="px-2.5 py-1 rounded-md bg-[#F2EFE5] text-[#4C493F] text-[11px] font-semibold tracking-wide">
+                {item.gdb_entry_id}
+              </span>
+              <LeafIcon className="w-4 h-4 text-[#8FA289]" />
+            </div>
+
+            <div>
+              <h4 className="font-editorial text-xl text-[#1E241E] font-medium leading-tight">{item.crop}</h4>
+              <p className="text-xs text-[#4D524A] font-medium mt-0.5">{item.domain}</p>
+              <p className="text-[11px] text-[#858176] mt-0.5">
+                {item.state} &middot; {item.language ? item.language.toUpperCase() : 'HI'}
+              </p>
+            </div>
+
+            <div>
+              <div className="w-full h-1.5 bg-[#EFE6DC] rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${variant === 'resolved' ? 'bg-[#6F8F76]' : 'bg-[#C96B56]'}`}
+                  style={{ width: `${Math.max(12, posPct)}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-[#6E6A5E] mt-1.5">
+                {item.positive_responses} Yes / {item.negative_responses} No of {item.total_responses} farmers
+              </p>
+            </div>
+
+            <div>
+              <button
+                onClick={() => setExpandedCards(prev => ({ ...prev, [item.gdb_entry_id]: !prev[item.gdb_entry_id] }))}
+                className="text-xs font-semibold text-[#1E241E] hover:text-[#1D4B30] flex items-center gap-1.5"
+              >
+                <span>{isExpanded ? '▾' : '▸'}</span>
+                <span>Question / Current Answer</span>
+              </button>
+              {isExpanded && (
+                <div className="mt-2 p-3 rounded-xl bg-[#F7F5EE] border border-[#E7E3D8] text-[11px] text-[#3B403B] space-y-1.5">
+                  <div className="font-semibold text-[#1E241E]">{item.question}</div>
+                  <div className="text-[#5D594E] leading-relaxed">{item.answer}</div>
+                </div>
+              )}
+            </div>
+
+            {variant !== 'resolved' ? (
+              <div className="space-y-3">
+                <div className="bg-[#FCF1EE] border border-[#F3DCD5] rounded-xl p-3 text-[11px]">
+                  <span className="font-semibold text-[#9F3D2B] block mb-0.5">Flag reason</span>
+                  <span className="text-[#8B4739] leading-relaxed block">{item.flag_reason}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {variant === 'pending' && (
+                    <button
+                      onClick={() => handleMoveToInProgress(item)}
+                      className="px-3 py-2.5 bg-[#F7F5EE] hover:bg-[#EFE2CB] text-[#1E241E] border border-[#E3DAC8] text-xs font-semibold rounded-xl transition-colors whitespace-nowrap"
+                    >
+                      Start Review
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setReviewModalItem(item);
+                      setRevisedAnswer(item.answer);
+                    }}
+                    className="flex-1 py-2.5 bg-[#1D4B30] hover:bg-[#153924] text-white text-xs font-semibold rounded-xl transition-colors"
+                  >
+                    Revise &amp; Resolve &rarr;
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  setReviewModalItem(item);
+                  setRevisedAnswer(item.answer);
+                }}
+                className="w-full py-2.5 bg-[#1D4B30] hover:bg-[#153924] text-white text-xs font-semibold rounded-xl transition-colors"
+              >
+                Review revision &rarr;
+              </button>
+            )}
+          </div>
+        );
+      };
+
+      return (
+        <div className="min-h-screen flex bg-[#F7F5EE]">
+          <Toast message={toast?.message} type={toast?.type} onClose={() => setToast(null)} />
+
+          {/* LEFT FOREST SIDEBAR (Desktop & Mobile Slide-over) */}
+          <aside className={`fixed inset-y-0 left-0 z-40 w-64 sidebar-gradient text-[#E8EDE7] flex flex-col justify-between transition-transform duration-200 lg:static lg:translate-x-0 ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+            <div>
+              {/* Sidebar Brand Header (Zero "Figma" text) */}
+              <div className="px-6 pt-7 pb-6">
+                <div className="flex items-center space-x-2.5">
+                  <LeafIcon className="w-5 h-5 text-[#E4BA83]" />
+                  <span className="font-editorial text-2xl font-medium tracking-tight text-white">ACE.</span>
+                </div>
+                <p className="text-[11px] text-[#9BB09D] mt-1 font-medium">AjraSakha WhatsApp Bot</p>
+              </div>
+
+              {/* Navigation Section */}
+              <div className="px-4">
+                <span className="px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#7D9480] block mb-2.5">
+                  WORKSPACE
+                </span>
+                <nav className="space-y-1">
+                  {navItems.map(item => {
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-[13px] transition-all ${
+                          active
+                            ? 'bg-[#E4BA83] text-[#1A251B] font-semibold shadow-sm'
+                            : 'text-[#DCE5DC] hover:bg-white/[0.06] font-medium'
+                        }`}
+                      >
+                        <div className="flex items-center space-x-3 text-left">
+                          <span className={active ? 'text-[#1A251B]' : 'text-[#A9BCA9]'}>{item.icon}</span>
+                          <span className="leading-snug">{item.label}</span>
+                        </div>
+                        {item.badge !== undefined && (
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+                            active && item.id !== 'reviewer'
+                              ? 'bg-[#1D4B30] text-white'
+                              : item.badgeBg
+                          }`}>
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
+            </div>
+
+            {/* Bottom Botanical Tagline Card */}
+            <div className="p-4">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-4 space-y-1.5">
+                <div className="flex items-center space-x-2">
+                  <span className="w-2 h-2 rounded-full bg-[#77A876]"></span>
+                  <span className="text-xs font-medium text-[#EDEFE8]">Rooted in better answers</span>
+                </div>
+                <p className="text-[11px] text-[#98AA98] leading-relaxed pl-4">
+                  A little feedback. A healthier harvest.
+                </p>
+              </div>
+            </div>
+          </aside>
+
+          {/* Mobile Sidebar Backdrop */}
+          {mobileMenuOpen && (
+            <div
+              onClick={() => setMobileMenuOpen(false)}
+              className="fixed inset-0 bg-black/40 z-30 lg:hidden"
+            />
+          )}
+
+          {/* RIGHT WORKSPACE SHELL */}
+          <div className="flex-1 flex flex-col min-w-0">
+            {/* Top Sticky Header */}
+            <header className="sticky top-0 z-20 h-16 bg-[#F7F5EE]/95 backdrop-blur border-b border-[#E6E2D5] px-5 sm:px-8 flex items-center justify-between gap-4">
+              <div className="flex items-center space-x-3">
+                <button
+                  onClick={() => setMobileMenuOpen(true)}
+                  className="lg:hidden p-2 rounded-lg border border-[#E3DFD3] bg-white text-[#1E241E]"
+                  aria-label="Open navigation"
+                >
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 6h16M4 12h16M4 18h16" />
+                  </svg>
+                </button>
+                <div className="flex items-center space-x-2 text-xs">
+                  <span className="text-[#878377]">Workspace</span>
+                  <span className="text-[#B5B0A3]">/</span>
+                  <span className="font-semibold text-[#1E241E]">{currentNavTitle}</span>
+                </div>
+              </div>
+
+              <div className="flex items-center space-x-3">
+                {/* Search anything */}
+                <div className="hidden md:flex items-center space-x-2 px-3 py-1.5 rounded-xl bg-transparent hover:bg-white/70 focus-within:bg-white focus-within:border focus-within:border-[#DFDBD0] transition-all">
+                  <svg className="w-3.5 h-3.5 text-[#8A8579]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+                  </svg>
+                  <input
+                    type="text"
+                    value={globalSearch}
+                    onChange={e => {
+                      setGlobalSearch(e.target.value);
+                      if (e.target.value && activeTab !== 'entries') setActiveTab('entries');
+                    }}
+                    placeholder="Search anything..."
+                    className="bg-transparent text-xs text-[#1E241E] placeholder-[#8A8579] focus:outline-none w-36"
+                  />
+                </div>
+
+                {/* Timeframe selector */}
+                <select
+                  value={timeframeLabel}
+                  onChange={e => setTimeframeLabel(e.target.value)}
+                  className="hidden sm:block px-3 py-2 text-xs font-medium text-[#1E241E] bg-white border border-[#E4E0D4] rounded-xl focus:outline-none"
+                >
+                  <option value="This week">This week</option>
+                  <option value="Pilot Week 1">Pilot Week 1</option>
+                  <option value="Last 30 days">Last 30 days</option>
+                </select>
+
+                {/* Primary CTA Button */}
+                <button
+                  onClick={handleRunPipeline}
+                  className="px-4 py-2 bg-[#1D4B30] hover:bg-[#163924] text-white text-xs font-semibold rounded-xl shadow-sm transition-colors flex items-center space-x-2"
+                >
+                  <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                  </svg>
+                  <span>Run Flagging Rule</span>
+                </button>
+              </div>
+            </header>
+
+            {/* MAIN VIEWPORT CONTENT */}
+            <main className="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 py-8">
+              {loading && (
+                <div className="flex justify-center items-center py-24">
+                  <div className="animate-spin rounded-full h-9 w-9 border-b-2 border-[#1D4B30]"></div>
+                  <span className="ml-3 text-[#6E6A5E] font-medium text-xs">Loading agricultural feedback intelligence...</span>
+                </div>
+              )}
+
+              {/* =================================================================
+                  TAB 1: EXECUTIVE OVERVIEW (Strictly 3 sections per user spec)
+                  1. Greeting Banner
+                  2. Four Small Metric Cards
+                  3. Navigation Bar to Master Analysis (13 Insights)
+                 ================================================================= */}
+              {!loading && activeTab === 'overview' && (
+                <div className="space-y-6">
+                  {/* Page Title Row */}
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                    <div>
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786C] block">
+                        THE FARMER FEEDBACK LOOP
+                      </span>
+                      <h1 className="font-editorial text-4xl text-[#1E241E] font-normal mt-1 tracking-tight">
+                        Executive Overview
+                      </h1>
+                      <p className="text-xs text-[#6E6A5E] mt-1.5">
+                        Turning farmer voices into better advice, one answer at a time.
+                      </p>
+                    </div>
+                    <button
+                      onClick={handleReseed}
+                      className="self-start sm:self-auto text-xs font-medium text-[#524E44] hover:text-[#1E241E] flex items-center space-x-1.5 py-1.5 px-2.5 rounded-lg hover:bg-black/[0.04] transition-colors"
+                    >
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        <rect x="8" y="2" width="8" height="4" rx="1" />
+                        <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+                      </svg>
+                      <span>Reset / Reseed Data</span>
+                    </button>
+                  </div>
+
+                  {/* SECTION 1: Greeting Banner */}
+                  <div className="greeting-wheat rounded-2xl p-6 sm:p-7 relative overflow-hidden flex items-center justify-between shadow-sm">
+                    <div className="z-10 max-w-2xl space-y-2">
+                      <div className="flex items-center space-x-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6D5B3E]">
+                        <svg className="w-3.5 h-3.5 text-[#8A6D3B]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+                        </svg>
+                        <span>A GOOD DAY TO GROW</span>
+                      </div>
+                      <h2 className="font-editorial text-2xl sm:text-3xl text-[#1E241E] font-normal">
+                        {timeGreeting}, Agri Team —
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[#574931]">
+                        <span className="font-semibold text-[#1D4B30]">{stats?.overall_helpfulness_ratio}% of farmers</span> found answers helpful this week. Every response helps us cultivate trust.
+                      </p>
+                    </div>
+
+                    {/* Delicate Rolling Hill & Sprout Botanical Sketch SVG */}
+                    <svg className="hidden md:block w-64 h-28 text-[#8A9467]/50 -mr-2 -mb-4 pointer-events-none" viewBox="0 0 260 110" fill="none" stroke="currentColor" strokeWidth="1.2">
+                      <circle cx="178" cy="24" r="14" />
+                      <path d="M210 40c0-10 8-18 16-18M210 40c-6-6-13-6-16-2M210 40v18" />
+                      <path d="M10 105 C70 40, 170 40, 255 100" />
+                      <path d="M35 105 C90 55, 175 55, 245 105" />
+                      <path d="M65 105 C115 70, 180 70, 235 105" />
+                      <path d="M95 105 C140 82, 185 82, 225 105" />
+                    </svg>
+                  </div>
+
+                  {/* SECTION 2: 4 Small KPI Cards */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                    {/* Card 1 */}
+                    <div className="bg-white rounded-2xl border border-[#E7E3D8] p-5 flex flex-col justify-between space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="w-8 h-8 rounded-full bg-[#F7F1E3] text-[#8E6A3A] flex items-center justify-center">
+                          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                          </svg>
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#EDF4EE] text-[#2F6A43] text-[11px] font-semibold">
+                          +12.8%
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-[#6E6A5E] font-medium block">Total Feedback Captured</span>
+                        <div className="flex items-end justify-between mt-1.5">
+                          <span className="font-editorial text-4xl text-[#1E241E] leading-none">
+                            {stats?.total_feedback}
+                          </span>
+                          <svg className="w-14 h-6 text-[#3E7650]" viewBox="0 0 56 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="2 20 12 14 20 17 30 9 38 11 52 3" />
+                          </svg>
+                        </div>
+                        <span className="text-[11px] text-[#878377] mt-3 block">100% via WhatsApp follow-up</span>
+                      </div>
+                    </div>
+
+                    {/* Card 2 */}
+                    <div className="bg-white rounded-2xl border border-[#E7E3D8] p-5 flex flex-col justify-between space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="w-8 h-8 rounded-full bg-[#EEF3EC] text-[#2F6A43] flex items-center justify-center">
+                          <LeafIcon className="w-4 h-4" />
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#EDF4EE] text-[#2F6A43] text-[11px] font-semibold">
+                          Target &ge;80%
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-[#6E6A5E] font-medium block">System-Wide Helpfulness</span>
+                        <div className="flex items-end justify-between mt-1.5">
+                          <span className="font-editorial text-4xl text-[#1E241E] leading-none">
+                            {stats?.overall_helpfulness_ratio}%
+                          </span>
+                          <CircularGauge pct={stats?.overall_helpfulness_ratio} size={36} />
+                        </div>
+                        <span className="text-[11px] text-[#878377] mt-3 block">
+                          {stats?.positive_feedback} helpful &middot; {stats?.negative_feedback} not helpful
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Card 3 */}
+                    <div className="bg-white rounded-2xl border border-[#E7E3D8] p-5 flex flex-col justify-between space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="w-8 h-8 rounded-full bg-[#FBECE9] text-[#C04A35] flex items-center justify-center">
+                          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                            <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                            <line x1="4" y1="22" x2="4" y2="15" />
+                          </svg>
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#FCECE9] text-[#BA4A36] text-[11px] font-semibold">
+                          Needs attention
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-[#6E6A5E] font-medium block">Flagged for Re-Review</span>
+                        <div className="flex items-end justify-between mt-1.5">
+                          <span className="font-editorial text-4xl text-[#C04A35] leading-none">
+                            {String(stats?.flagged_entries_count || 0).padStart(2, '0')}
+                          </span>
+                          <svg className="w-14 h-6 text-[#C04A35]" viewBox="0 0 56 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="2 6 12 10 20 8 30 16 38 14 52 20" />
+                          </svg>
+                        </div>
+                        <span className="text-[11px] text-[#878377] mt-3 block">&lt;60% across 10+ responses</span>
+                      </div>
+                    </div>
+
+                    {/* Card 4 */}
+                    <div className="bg-white rounded-2xl border border-[#E7E3D8] p-5 flex flex-col justify-between space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="w-8 h-8 rounded-full bg-[#F4F0E5] text-[#6B5D45] flex items-center justify-center">
+                          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" /><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+                          </svg>
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#EDF4EE] text-[#2F6A43] text-[11px] font-semibold">
+                          Growing stronger
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-[#6E6A5E] font-medium block">Active GDB Knowledge Base</span>
+                        <div className="flex items-end justify-between mt-1.5">
+                          <span className="font-editorial text-4xl text-[#1E241E] leading-none">
+                            {String(entries.length).padStart(2, '0')}
+                          </span>
+                          <svg className="w-14 h-6 text-[#3E7650]" viewBox="0 0 56 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="2 18 12 15 20 18 30 11 40 13 52 4" />
+                          </svg>
+                        </div>
+                        <span className="text-[11px] text-[#878377] mt-3 block">Validated by agronomy reviewers</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* SECTION 3: Navigation Bar to Master Analysis (13 Insights) */}
+                  <div className="bg-white rounded-2xl border border-[#E7E3D8] p-6 sm:p-7 flex flex-col md:flex-row items-start md:items-center justify-between gap-5 shadow-[0_1px_2px_rgba(30,36,30,0.03)]">
+                    <div className="space-y-1.5 max-w-2xl">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786C] block">
+                        MASTER ANALYSIS &amp; DATA SCIENCE
+                      </span>
+                      <h3 className="font-editorial text-2xl text-[#1E241E] font-normal">
+                        Explore all 13 Statistical Insights &amp; Field Diagnostics
+                      </h3>
+                      <p className="text-xs text-[#6E6A5E] leading-relaxed">
+                        Inspect Wilson 95% confidence bounds, domain helpfulness breakdown, crop risk quadrants, Tamil &amp; vernacular gaps, chemical jargon penalties, Pareto root causes, community appeal uplift, and cron reminder recovery.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 shrink-0">
+                      <button
+                        onClick={() => setActiveTab('deep_insights')}
+                        className="px-5 py-3 bg-[#1D4B30] hover:bg-[#153924] text-white text-xs font-semibold rounded-xl shadow-sm transition-all flex items-center space-x-2"
+                      >
+                        <span>Open Master Analysis (13)</span>
+                        <span>&rarr;</span>
+                      </button>
+                      <button
+                        onClick={() => setActiveTab('simulator')}
+                        className="px-4 py-3 bg-[#F7F5EE] hover:bg-[#EFE2CB] text-[#1E241E] border border-[#E3DFD3] text-xs font-semibold rounded-xl transition-colors"
+                      >
+                        WhatsApp Simulator
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  TAB 2: MASTER ANALYSIS (Complete 13 Analyses + Moved Domain Chart)
+                 ================================================================= */}
+              {!loading && activeTab === 'deep_insights' && deepInsights && (
+                <div className="space-y-7">
+                  {/* Header */}
+                  <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E6E2D5] pb-5">
+                    <div>
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786C] block">
+                        MASTER ANALYSIS SUITE &bull; 13 ANALYSES
+                      </span>
+                      <h1 className="font-editorial text-3xl sm:text-4xl text-[#1E241E] font-normal mt-1">
+                        Field Analytics &amp; Statistical Diagnostics
+                      </h1>
+                      <p className="text-xs text-[#6E6A5E] mt-1">
+                        13 statistical, behavioral, and linguistic models computed live across {deepInsights.total_sample_size} farmer responses.
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setActiveTab('overview')}
+                      className="px-4 py-2 text-xs font-semibold text-[#1E241E] bg-white border border-[#E4E0D4] rounded-xl hover:bg-[#F1EFE7] transition-colors"
+                    >
+                      &larr; Back to Overview
+                    </button>
+                  </div>
+
+                  {/* Analysis 1: Bayesian & Wilson Bounds */}
+                  <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#2F6A43] bg-[#EDF4EE] px-2.5 py-1 rounded-md">
+                        Analysis 1 &bull; Statistical Confidence Bounds
+                      </span>
+                      <span className="text-xs text-[#7D786C] font-mono">Sample N = {deepInsights["1_bayesian_confidence"].sample_n}</span>
+                    </div>
+                    <h3 className="font-editorial text-xl text-[#1E241E]">
+                      Wilson Score 95% Confidence Interval &amp; Bayesian Beta Posterior
+                    </h3>
+                    <p className="text-xs text-[#6E6A5E] leading-relaxed">
+                      {deepInsights["1_bayesian_confidence"].interpretation}
+                    </p>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+                      <div className="p-4 rounded-xl bg-[#F7F5EE] border border-[#E7E3D8]">
+                        <span className="text-xs text-[#6E6A5E] block">Observed Sample Mean</span>
+                        <span className="font-editorial text-3xl text-[#1E241E] mt-1 block">
+                          {deepInsights["1_bayesian_confidence"].sample_proportion}%
+                        </span>
+                      </div>
+                      <div className="p-4 rounded-xl bg-[#EDF4EE] border border-[#CFE2D2]">
+                        <span className="text-xs text-[#2F6A43] block">Wilson 95% Confidence Bounds</span>
+                        <span className="font-editorial text-3xl text-[#1D4B30] mt-1 block">
+                          [{deepInsights["1_bayesian_confidence"].wilson_95_ci_low}% &ndash; {deepInsights["1_bayesian_confidence"].wilson_95_ci_high}%]
+                        </span>
+                      </div>
+                      <div className="p-4 rounded-xl bg-[#FBF4E6] border border-[#E9D7B5]">
+                        <span className="text-xs text-[#7A5E2E] block">Bayesian Beta(1,1) Mean</span>
+                        <span className="font-editorial text-3xl text-[#5D451D] mt-1 block">
+                          {deepInsights["1_bayesian_confidence"].bayesian_beta_mean}%
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Analysis 2: Domain Helpfulness Chart (moved from Overview) + Domain Frustration Ranking */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-3">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#2F6A43] bg-[#EDF4EE] px-2.5 py-1 rounded-md inline-block">
+                        Domain Comparison Chart
+                      </span>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        Helpfulness Ratio by Agricultural Domain
+                      </h3>
+                      <p className="text-[11px] text-[#C04A35] font-medium">
+                        Terracotta bars indicate &lt;60% quarantine threshold
+                      </p>
+                      <div className="h-64 pt-1">
+                        <canvas ref={domainChartRef}></canvas>
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-4">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8C5B20] bg-[#FAF0DC] px-2.5 py-1 rounded-md inline-block">
+                        Analysis 2 &bull; Domain Frustration Index
+                      </span>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        Domain Frustration Severity Ranking
+                      </h3>
+                      <div className="space-y-2.5">
+                        {(deepInsights["2_domain_frustration_matrix"] || []).map((dom, i) => (
+                          <div key={i} className="p-3 rounded-xl border border-[#ECE8DC] bg-[#FAF9F5] flex items-center justify-between">
+                            <div>
+                              <span className="font-semibold text-xs text-[#1E241E] block">{dom.domain}</span>
+                              <span className="text-[11px] text-[#7D786C]">{dom.total_volume} queries &bull; Frustration: {dom.frustration_score}</span>
+                            </div>
+                            <div className="text-right">
+                              <span className={`text-xs font-bold ${dom.helpfulness_pct < 60 ? 'text-[#C04A35]' : 'text-[#2F6A43]'}`}>
+                                {dom.helpfulness_pct}%
+                              </span>
+                              <span className={`text-[10px] block font-semibold ${dom.status === 'Critical Review' ? 'text-[#C04A35]' : 'text-[#7D786C]'}`}>
+                                {dom.status}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Analysis 3 & 4 */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-4">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9F3D2B] bg-[#FCECE9] px-2.5 py-1 rounded-md inline-block">
+                        Analysis 3 &bull; Crop Risk Quadrants
+                      </span>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        Crop-Level Advice Vulnerability Matrix
+                      </h3>
+                      <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                        {(deepInsights["3_crop_vulnerability_matrix"] || []).map((c, i) => (
+                          <div key={i} className="p-3 rounded-xl border border-[#ECE8DC] bg-[#FAF9F5] flex items-center justify-between">
+                            <div>
+                              <span className="font-semibold text-xs text-[#1E241E] block">{c.crop}</span>
+                              <span className="text-[11px] text-[#7D786C]">{c.total_volume} interactions</span>
+                            </div>
+                            <div className="text-right">
+                              <span className={`text-xs font-bold ${c.helpfulness_pct < 60 ? 'text-[#C04A35]' : 'text-[#2F6A43]'}`}>
+                                {c.helpfulness_pct}%
+                              </span>
+                              <span className={`text-[10px] block font-semibold ${c.risk_tier.includes('P0') ? 'text-[#C04A35]' : 'text-[#7D786C]'}`}>
+                                {c.risk_tier}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-4">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#2F6A43] bg-[#EDF4EE] px-2.5 py-1 rounded-md inline-block">
+                        Analysis 4 &bull; Dialect Disparity Index
+                      </span>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        Vernacular Language Satisfaction Gaps
+                      </h3>
+                      <div className="space-y-2.5">
+                        {(deepInsights["4_vernacular_disparity"] || []).map((l, i) => (
+                          <div key={i} className="p-3 rounded-xl border border-[#ECE8DC] bg-[#FAF9F5] flex items-center justify-between">
+                            <div>
+                              <span className="font-semibold text-xs text-[#1E241E] block">{l.language_name}</span>
+                              <span className="text-[11px] text-[#7D786C]">{l.total_queries} queries &bull; Variance: {l.variance_from_mean}%</span>
+                            </div>
+                            <div className="text-right">
+                              <span className={`text-xs font-bold ${l.helpfulness_pct < 60 ? 'text-[#C04A35]' : 'text-[#2F6A43]'}`}>
+                                {l.helpfulness_pct}%
+                              </span>
+                              <span className={`text-[10px] block font-semibold ${l.dialect_mismatch_alert.includes('Barrier') ? 'text-[#B26A1E]' : 'text-[#2F6A43]'}`}>
+                                {l.dialect_mismatch_alert}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Analysis 5 & 6 */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-4">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#5A4F2C] bg-[#F3EBD8] px-2.5 py-1 rounded-md inline-block">
+                        Analysis 5 &bull; Geographic Regional Atlas
+                      </span>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        State-by-State Agro-Climatic Disparities
+                      </h3>
+                      <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                        {(deepInsights["5_regional_state_atlas"] || []).map((s, i) => (
+                          <div key={i} className="p-3 rounded-xl border border-[#ECE8DC] bg-[#FAF9F5] flex items-center justify-between">
+                            <div>
+                              <span className="font-semibold text-xs text-[#1E241E] block">{s.state}</span>
+                              <span className="text-[11px] text-[#7D786C]">{s.total_interactions} farmers &bull; {s.infrastructure_gap}</span>
+                            </div>
+                            <span className={`text-xs font-bold ${s.satisfaction_pct < 60 ? 'text-[#C04A35]' : 'text-[#2F6A43]'}`}>
+                              {s.satisfaction_pct}%
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-3">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#2F6A43] bg-[#EDF4EE] px-2.5 py-1 rounded-md inline-block">
+                        Analysis 6 &bull; Feedback Decay Latency
+                      </span>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        When Do Farmers Respond?
+                      </h3>
+                      <div className="h-60">
+                        <canvas ref={latencyChartRef}></canvas>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Analysis 7 & 8 */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-3">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#2F6A43] bg-[#EDF4EE] px-2.5 py-1 rounded-md inline-block">
+                        Analysis 7 &bull; Diurnal 24-Hour Cycle
+                      </span>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        Hourly Farmer Interaction Peak Times
+                      </h3>
+                      <div className="h-60">
+                        <canvas ref={diurnalChartRef}></canvas>
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-3">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9F3D2B] bg-[#FCECE9] px-2.5 py-1 rounded-md inline-block">
+                        Analysis 8 &bull; Text Length Elasticity
+                      </span>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        Answer Length vs. Farmer Satisfaction
+                      </h3>
+                      <div className="h-60">
+                        <canvas ref={elasticityChartRef}></canvas>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Analysis 9 & 10 */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-4">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8C5B20] bg-[#FAF0DC] px-2.5 py-1 rounded-md inline-block">
+                        Analysis 9 &bull; Chemical Jargon Penalty Index
+                      </span>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        Active Ingredient Jargon vs. Local Brand Names
+                      </h3>
+                      <div className="space-y-3 pt-1">
+                        {(deepInsights["9_chemical_jargon_penalty"] || []).map((j, i) => (
+                          <div key={i} className="p-3.5 rounded-xl border border-[#ECE8DC] bg-[#FAF9F5] flex items-center justify-between">
+                            <div>
+                              <span className="font-semibold text-xs text-[#1E241E] block">{j.style}</span>
+                              <span className="text-[11px] text-[#7D786C]">Sample: {j.sample_size} responses</span>
+                            </div>
+                            <div className="text-right">
+                              <span className="text-xs font-bold text-[#1E241E] block">{j.helpfulness_pct}%</span>
+                              <span className={`text-[10px] font-semibold ${j.drop.includes('-') ? 'text-[#C04A35]' : 'text-[#2F6A43]'}`}>
+                                Penalty: {j.drop}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-4">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9F3D2B] bg-[#FCECE9] px-2.5 py-1 rounded-md inline-block">
+                        Analysis 10 &bull; Quarantine Risk Quadrant
+                      </span>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        Automated Reviewer Priority Matrix (P0 &amp; P1)
+                      </h3>
+                      <div className="space-y-2.5 text-xs">
+                        <div className="p-3.5 rounded-xl bg-[#FCF1EE] border border-[#F3DCD5]">
+                          <span className="font-semibold text-[#9F3D2B] block mb-1">P0 Critical (High Volume, Low Score):</span>
+                          <div className="space-y-1 text-[#4A2E28]">
+                            {deepInsights["10_quarantine_quadrant"]?.p0_critical?.map(item => (
+                              <div key={item.id} className="flex justify-between">
+                                <span><b>{item.id}</b> ({item.crop}) &bull; {item.problem}</span>
+                                <span className="font-bold text-[#C04A35]">{item.score}% ({item.votes} votes)</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="p-3.5 rounded-xl bg-[#FBF4E6] border border-[#E9D7B5]">
+                          <span className="font-semibold text-[#7A5E2E] block mb-1">P1 High Priority (Outdated / Structural):</span>
+                          <div className="space-y-1 text-[#4E3F24]">
+                            {deepInsights["10_quarantine_quadrant"]?.p1_high?.map(item => (
+                              <div key={item.id} className="flex justify-between">
+                                <span><b>{item.id}</b> ({item.crop}) &bull; {item.problem}</span>
+                                <span className="font-bold text-[#8C5B20]">{item.score}% ({item.votes} votes)</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Analysis 11 */}
+                  <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-3">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9F3D2B] bg-[#FCECE9] px-2.5 py-1 rounded-md inline-block">
+                      Analysis 11 &bull; Pareto Root Cause Analysis
+                    </span>
+                    <h3 className="font-editorial text-xl text-[#1E241E]">
+                      Pareto 80/20 Breakdown of Negative Farmer Feedback
+                    </h3>
+                    <div className="h-64">
+                      <canvas ref={paretoChartRef}></canvas>
+                    </div>
+                  </div>
+
+                  {/* Analysis 12 & 13 */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div className="sidebar-gradient text-white p-6 rounded-2xl shadow-sm space-y-4">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#E4BA83] bg-white/10 px-2.5 py-1 rounded">
+                          Analysis 12 &bull; Solidarity Appeal Uplift
+                        </span>
+                        <span className="text-xs text-[#E4BA83] font-bold">
+                          {deepInsights["12_emotional_appeal_ab_test"].conversion_uplift_pct}
+                        </span>
+                      </div>
+                      <h3 className="font-editorial text-2xl font-normal">
+                        Community Solidarity Appeal vs. Standard Prompt
+                      </h3>
+                      <p className="text-xs text-[#C7D6C8] leading-relaxed">
+                        Framing feedback as mutual aid ("Your 1 reply protects 10,000 fellow farmers") eliminates apathy and drives near-90% participation.
+                      </p>
+                      <div className="grid grid-cols-2 gap-4 pt-1">
+                        <div className="p-4 rounded-xl bg-white/[0.08] border border-white/10">
+                          <span className="text-xs text-[#B6C8B8] block">Standard Prompt</span>
+                          <span className="font-editorial text-3xl text-white mt-1 block">
+                            {deepInsights["12_emotional_appeal_ab_test"].standard_prompt.response_rate_pct}%
+                          </span>
+                          <span className="text-[11px] text-[#9EB2A0] block mt-1">124 of 300 replied</span>
+                        </div>
+                        <div className="p-4 rounded-xl bg-[#E4BA83]/20 border border-[#E4BA83]/40">
+                          <span className="text-xs text-[#F3D9B3] block">Community Solidarity</span>
+                          <span className="font-editorial text-3xl text-[#E4BA83] mt-1 block">
+                            {deepInsights["12_emotional_appeal_ab_test"].community_appeal.response_rate_pct}%
+                          </span>
+                          <span className="text-[11px] text-[#E9D7BC] block mt-1">274 of 310 replied</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-white p-6 rounded-2xl border border-[#E7E3D8] space-y-4">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#2F6A43] bg-[#EDF4EE] px-2.5 py-1 rounded-md">
+                          Analysis 13 &bull; WhatsApp Cron Recovery Funnel
+                        </span>
+                        <button
+                          onClick={handleTriggerCron}
+                          className="px-3 py-1.5 bg-[#1D4B30] text-white rounded-lg text-xs font-semibold hover:bg-[#153924]"
+                        >
+                          Dispatch Reminders
+                        </button>
+                      </div>
+                      <h3 className="font-editorial text-xl text-[#1E241E]">
+                        Unanswered Query Recovery Funnel
+                      </h3>
+                      <div className="space-y-2 text-xs">
+                        <div className="flex justify-between p-2.5 rounded-xl bg-[#F7F5EE] border border-[#E7E3D8]">
+                          <span>1. Initial Advisories Delivered</span>
+                          <span className="font-bold text-[#1E241E]">{deepInsights["13_cron_reminder_funnel"].initial_advisories_delivered}</span>
+                        </div>
+                        <div className="flex justify-between p-2.5 rounded-xl bg-[#EDF4EE] border border-[#D4E6D7]">
+                          <span>2. Immediate Replies Captured</span>
+                          <span className="font-bold text-[#2F6A43]">{deepInsights["13_cron_reminder_funnel"].immediate_replies_captured}</span>
+                        </div>
+                        <div className="flex justify-between p-2.5 rounded-xl bg-[#FBF4E6] border border-[#E9D7B5]">
+                          <span>3. Unanswered Sessions Detected</span>
+                          <span className="font-bold text-[#8C5B20]">{deepInsights["13_cron_reminder_funnel"].unanswered_sessions}</span>
+                        </div>
+                        <div className="flex justify-between p-2.5 rounded-xl bg-[#F1EFE7] border border-[#DFDBD0]">
+                          <span>4. Follow-Up Reminders Sent ({cronMetrics?.schedule_frequency || 'Every 30m'})</span>
+                          <span className="font-bold text-[#1E241E]">{deepInsights["13_cron_reminder_funnel"].reminders_dispatched_by_cron}</span>
+                        </div>
+                        <div className="flex justify-between p-3 rounded-xl bg-[#1D4B30] text-white">
+                          <span className="font-semibold">5. Recovered Efficacy ({cronMetrics?.recovery_conversion_rate || 62}% uplift)</span>
+                          <span className="font-bold">{deepInsights["13_cron_reminder_funnel"].net_completion_rate}% Net Completion</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  TAB 3: GDB HELPFULNESS SCORES (Exact match to Figma Screenshot 1)
+                 ================================================================= */}
+              {!loading && activeTab === 'entries' && (
+                <div className="space-y-5">
+                  {/* Page Title Row */}
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                    <div>
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786C] block">
+                        THE FARMER FEEDBACK LOOP
+                      </span>
+                      <h1 className="font-editorial text-4xl text-[#1E241E] font-normal mt-1">
+                        GDB Helpfulness Scores
+                      </h1>
+                      <p className="text-xs text-[#6E6A5E] mt-1.5">
+                        A closer look at the answers shaping every harvest.
+                      </p>
+                    </div>
+                    <button
+                      onClick={handleReseed}
+                      className="self-start sm:self-auto text-xs font-medium text-[#524E44] hover:text-[#1E241E] flex items-center space-x-1.5 py-1.5 px-2.5 rounded-lg hover:bg-black/[0.04]"
+                    >
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        <rect x="8" y="2" width="8" height="4" rx="1" />
+                        <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+                      </svg>
+                      <span>Reset / Reseed Data</span>
+                    </button>
+                  </div>
+
+                  {/* Warm Sand Search & Filters Container */}
+                  <div className="bg-[#EFE2CB] border border-[#E3CFAF] rounded-2xl p-3.5 flex flex-wrap gap-2.5 items-center justify-between">
+                    <div className="flex-1 min-w-[230px] relative">
+                      <svg className="w-3.5 h-3.5 text-[#8A8579] absolute left-3.5 top-1/2 -translate-y-1/2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+                      </svg>
+                      <input
+                        type="text"
+                        placeholder="Search questions, crops or GDB IDs"
+                        value={searchQuery}
+                        onChange={e => setSearchQuery(e.target.value)}
+                        className="w-full pl-9 pr-3.5 py-2 text-xs bg-white border border-[#E3DAC8] rounded-xl focus:outline-none focus:border-[#1D4B30]"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <select
+                        value={domainFilter}
+                        onChange={e => setDomainFilter(e.target.value)}
+                        className="px-3 py-2 bg-white border border-[#E3DAC8] rounded-xl text-[#1E241E] font-medium"
+                      >
+                        <option value="All">Domain</option>
+                        <option value="Pest & Disease Management">Pest &amp; Disease</option>
+                        <option value="Soil & Nutrition">Soil &amp; Nutrition</option>
+                        <option value="Weather & Irrigation">Weather &amp; Irrigation</option>
+                        <option value="Crop Advisory">Crop Advisory</option>
+                        <option value="Govt Schemes & Subsidies">Govt Schemes</option>
+                      </select>
+
+                      <select
+                        value={stateFilter}
+                        onChange={e => setStateFilter(e.target.value)}
+                        className="px-3 py-2 bg-white border border-[#E3DAC8] rounded-xl text-[#1E241E] font-medium"
+                      >
+                        <option value="All">State</option>
+                        <option value="Tamil Nadu">Tamil Nadu</option>
+                        <option value="Maharashtra">Maharashtra</option>
+                        <option value="Madhya Pradesh">Madhya Pradesh</option>
+                        <option value="Uttar Pradesh">Uttar Pradesh</option>
+                        <option value="Andhra Pradesh">Andhra Pradesh</option>
+                        <option value="Gujarat">Gujarat</option>
+                      </select>
+
+                      <select
+                        value={langFilter}
+                        onChange={e => setLangFilter(e.target.value)}
+                        className="px-3 py-2 bg-white border border-[#E3DAC8] rounded-xl text-[#1E241E] font-medium"
+                      >
+                        <option value="All">Language</option>
+                        <option value="ta">Tamil (தமிழ்)</option>
+                        <option value="hi">Hindi (हिंदी)</option>
+                        <option value="mr">Marathi (मराठी)</option>
+                        <option value="te">Telugu (తెలుగు)</option>
+                        <option value="en">English</option>
+                      </select>
+
+                      <select
+                        value={statusFilter}
+                        onChange={e => setStatusFilter(e.target.value)}
+                        className="px-3 py-2 bg-white border border-[#E3DAC8] rounded-xl text-[#1E241E] font-medium"
+                      >
+                        <option value="All">Status</option>
+                        <option value="active">Active</option>
+                        <option value="flagged_for_review">Flagged</option>
+                        <option value="under_review">In Review</option>
+                        <option value="updated">Revised</option>
+                      </select>
+
+                      <button
+                        onClick={handleClearFilters}
+                        className="px-2.5 py-2 text-xs font-medium text-[#5C4E38] hover:text-[#1E241E]"
+                      >
+                        Clear all
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Knowledge Base Container */}
+                  <div className="bg-white rounded-2xl border border-[#C8A677]/70 shadow-sm overflow-hidden">
+                    <div className="px-6 py-4 border-b border-[#EFECE3] flex items-center justify-between gap-4">
+                      <div>
+                        <h3 className="text-base font-semibold text-[#5E4527]">
+                          {filteredEntries.length} knowledge base entries
+                        </h3>
+                        <p className="text-[11px] text-[#8A8579]">Real questions. Measurable impact.</p>
+                      </div>
+                      <button
+                        onClick={() => setEntriesViewMode(m => m === 'table' ? 'card' : 'table')}
+                        className="px-3 py-1.5 rounded-xl border border-[#E4E0D4] bg-white hover:bg-[#F7F5EE] text-xs font-medium text-[#1E241E] flex items-center space-x-1.5"
+                      >
+                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                          <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
+                          <rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+                        </svg>
+                        <span>{entriesViewMode === 'table' ? 'Card view' : 'Table view'}</span>
+                      </button>
+                    </div>
+
+                    {entriesViewMode === 'table' ? (
+                      <div className="overflow-x-auto">
+                        <table className="min-w-full divide-y divide-[#F0ECE2] text-xs">
+                          <thead className="text-[#7D786C] text-[11px] font-medium">
+                            <tr>
+                              <th className="px-6 py-3.5 text-left">GDB ID &amp; Crop</th>
+                              <th className="px-6 py-3.5 text-left">Farmer Question</th>
+                              <th className="px-6 py-3.5 text-left">Domain</th>
+                              <th className="px-6 py-3.5 text-left">Helpfulness</th>
+                              <th className="px-6 py-3.5 text-center">Status</th>
+                              <th className="px-6 py-3.5 text-right"></th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#F4F1E8]">
+                            {filteredEntries.map(e => (
+                              <tr key={e.entry_id} className="hover:bg-[#FAF8F2] transition-colors">
+                                <td className="px-6 py-4 whitespace-nowrap">
+                                  <div className="flex items-center space-x-3">
+                                    <LeafIcon className="w-4 h-4 text-[#8DA086] shrink-0" />
+                                    <div>
+                                      <span className="font-bold text-[#1E241E] block">{e.entry_id}</span>
+                                      <span className="text-[11px] text-[#7D786C]">{e.crop} &middot; {e.state}</span>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-6 py-4 max-w-md">
+                                  <div className="text-[#1E241E] font-semibold line-clamp-1">{e.question}</div>
+                                  <div className="text-[#7D786C] text-[11px] line-clamp-1 mt-0.5">{e.answer}</div>
+                                </td>
+                                <td className="px-6 py-4 whitespace-nowrap">
+                                  <span className="px-2.5 py-1 rounded-full bg-[#F1EFE6] text-[#4E5348] text-[11px] font-medium">
+                                    {e.domain.split('&')[0].trim()}
+                                  </span>
+                                </td>
+                                <td className="px-6 py-4 whitespace-nowrap">
+                                  {e.total_responses === 0 ? (
+                                    <span className="text-[#8A8579]">No votes yet</span>
+                                  ) : (
+                                    <div className="flex items-center space-x-2.5">
+                                      <CircularGauge pct={e.helpfulness_percentage} size={34} />
+                                      <span className="text-[11px] text-[#7D786C]">
+                                        {e.positive_responses}/{e.total_responses} votes
+                                      </span>
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-6 py-4 whitespace-nowrap text-center">
+                                  {e.status === 'flagged_for_review' && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-full bg-[#FCECE9] text-[#C04A35]">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#C04A35]"></span>
+                                      Flagged
+                                    </span>
+                                  )}
+                                  {e.status === 'under_review' && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-full bg-[#FAF0DC] text-[#9A621B]">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#D49238]"></span>
+                                      In Review
+                                    </span>
+                                  )}
+                                  {e.status === 'updated' && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-full bg-[#EDF4EE] text-[#2F6A43]">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#2F6A43]"></span>
+                                      Revised
+                                    </span>
+                                  )}
+                                  {e.status === 'active' && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-full bg-[#EDF4EE] text-[#2F6A43]">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#2F6A43]"></span>
+                                      Active
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-6 py-4 whitespace-nowrap text-right">
+                                  <button
+                                    onClick={() => setSelectedEntry(e)}
+                                    className="text-xs font-semibold text-[#1E241E] hover:text-[#1D4B30] transition-colors"
+                                  >
+                                    Inspect &rarr;
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 bg-[#FAF9F4]">
+                        {filteredEntries.map(e => (
+                          <div key={e.entry_id} className="bg-white rounded-2xl border border-[#E7E3D8] p-5 flex flex-col justify-between space-y-3">
+                            <div className="flex items-center justify-between">
+                              <span className="px-2.5 py-1 rounded-md bg-[#F2EFE5] text-[#4C493F] text-[11px] font-semibold">
+                                {e.entry_id}
+                              </span>
+                              <span className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full ${
+                                e.status === 'flagged_for_review' ? 'bg-[#FCECE9] text-[#C04A35]' : 'bg-[#EDF4EE] text-[#2F6A43]'
+                              }`}>
+                                {e.status === 'flagged_for_review' ? 'Flagged' : e.status === 'updated' ? 'Revised' : 'Active'}
+                              </span>
+                            </div>
+                            <div>
+                              <h4 className="font-editorial text-lg text-[#1E241E]">{e.crop} &middot; {e.state}</h4>
+                              <p className="text-xs text-[#1E241E] font-medium mt-1 line-clamp-2">{e.question}</p>
+                            </div>
+                            <div className="flex items-center justify-between pt-2 border-t border-[#F0ECE2]">
+                              <div className="flex items-center space-x-2">
+                                <CircularGauge pct={e.helpfulness_percentage} size={32} />
+                                <span className="text-[11px] text-[#7D786C]">{e.positive_responses}/{e.total_responses}</span>
+                              </div>
+                              <button
+                                onClick={() => setSelectedEntry(e)}
+                                className="text-xs font-semibold text-[#1D4B30] hover:underline"
+                              >
+                                Inspect &rarr;
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  TAB 4: REVIEWER QUEUE (Exact 3-Column Kanban match to Screenshot 3)
+                 ================================================================= */}
+              {!loading && activeTab === 'reviewer' && (
+                <div className="space-y-6">
+                  {/* Top Pipeline Banner */}
+                  <div className="bg-[#F8EBD2] border border-[#E8D5AF] rounded-2xl p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="flex items-center space-x-5">
+                      {/* Farmer Line-Art Illustration */}
+                      <svg className="w-16 h-14 text-[#7D7156] shrink-0 hidden sm:block" viewBox="0 0 80 64" fill="none" stroke="currentColor" strokeWidth="1.2">
+                        <circle cx="32" cy="18" r="7" />
+                        <path d="M23 16c4-3 14-3 18 0" />
+                        <path d="M22 44V29c0-3 4-5 10-5s10 2 10 5v15" />
+                        <rect x="28" y="30" width="8" height="10" rx="1" />
+                        <path d="M4 54c18-10 46-10 72 2" />
+                        <path d="M8 60c18-8 44-8 66 2" />
+                        <circle cx="62" cy="18" r="6" />
+                      </svg>
+                      <div>
+                        <h2 className="font-editorial text-2xl sm:text-3xl text-[#1E241E] font-normal">
+                          Automated Agronomy Review Pipeline
+                        </h2>
+                        <p className="text-xs text-[#6B5F47] mt-1">
+                          Entries under 60% helpful across 10+ farmers land here. Your expertise turns uncertainty into practical advice.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="bg-white border border-[#E5D7BA] text-[#1E241E] text-xs font-semibold px-4 py-2 rounded-full shrink-0 shadow-xs">
+                      {activeReviewCount} to review
+                    </span>
+                  </div>
+
+                  {/* 3-Column Kanban */}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
+                    {/* Pending Review Column */}
+                    <div className="bg-[#EFECE3] border border-[#E5E1D6] rounded-2xl p-4 space-y-4">
+                      <div className="flex items-center justify-between px-1">
+                        <h3 className="text-sm font-semibold text-[#1E241E]">Pending Review</h3>
+                        <span className="w-6 h-6 rounded-full bg-white text-[#6E6A5E] text-xs font-bold flex items-center justify-center border border-[#E4E0D4]">
+                          {pendingItems.length}
+                        </span>
+                      </div>
+                      <div className="space-y-4">
+                        {pendingItems.length === 0 ? (
+                          <div className="bg-white/70 rounded-2xl p-6 text-center text-xs text-[#8A8579]">
+                            No pending entries in queue.
+                          </div>
+                        ) : pendingItems.map(item => renderKanbanCard(item, 'pending'))}
+                      </div>
+                    </div>
+
+                    {/* In Progress Column */}
+                    <div className="bg-[#EFECE3] border border-[#E5E1D6] rounded-2xl p-4 space-y-4">
+                      <div className="flex items-center justify-between px-1">
+                        <h3 className="text-sm font-semibold text-[#1E241E]">In Progress</h3>
+                        <span className="w-6 h-6 rounded-full bg-white text-[#6E6A5E] text-xs font-bold flex items-center justify-center border border-[#E4E0D4]">
+                          {inProgressItems.length}
+                        </span>
+                      </div>
+                      <div className="space-y-4">
+                        {inProgressItems.length === 0 ? (
+                          <div className="bg-white/70 rounded-2xl p-6 text-center text-xs text-[#8A8579]">
+                            Click &ldquo;Revise &amp; Resolve&rdquo; on any pending card to update it.
+                          </div>
+                        ) : inProgressItems.map(item => renderKanbanCard(item, 'progress'))}
+                      </div>
+                    </div>
+
+                    {/* Resolved Column */}
+                    <div className="bg-[#EFECE3] border border-[#E5E1D6] rounded-2xl p-4 space-y-4">
+                      <div className="flex items-center justify-between px-1">
+                        <h3 className="text-sm font-semibold text-[#1E241E]">Resolved</h3>
+                        <span className="w-6 h-6 rounded-full bg-white text-[#6E6A5E] text-xs font-bold flex items-center justify-center border border-[#E4E0D4]">
+                          {resolvedItems.length}
+                        </span>
+                      </div>
+                      <div className="space-y-4">
+                        {resolvedItems.length === 0 ? (
+                          <div className="bg-white/70 rounded-2xl p-6 text-center text-xs text-[#8A8579]">
+                            Revised GDB answers appear here after approval.
+                          </div>
+                        ) : resolvedItems.map(item => renderKanbanCard(item, 'resolved'))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  TAB 5: AGRI TEAM DIGEST (Editorial Paper Sheet match to Screenshot 2)
+                 ================================================================= */}
+              {!loading && activeTab === 'digest' && (
+                <div className="bg-[#EFE2CB] rounded-3xl p-4 sm:p-10">
+                  <div className="bg-white rounded-3xl border border-[#E7E3D8] p-8 sm:p-14 shadow-sm max-w-3xl mx-auto space-y-8">
+                    {/* Top Eyebrow & Date */}
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#7D786C]">
+                        ACE / FIELD NOTES
+                      </span>
+                      <div className="flex items-center space-x-2">
+                        <span className="px-3.5 py-1 rounded-full bg-[#F1EFE7] text-[#5C584C] text-xs font-medium">
+                          {digest?.date_label || 'Weekly Digest'}
+                        </span>
+                        <a
+                          href="/api/digest/export/markdown"
+                          download="Weekly_Agri_Digest.md"
+                          className="px-3 py-1 rounded-full bg-[#1D4B30] text-white text-xs font-medium hover:bg-[#153924] transition-colors"
+                        >
+                          Export .md
+                        </a>
+                      </div>
+                    </div>
+
+                    {/* Editorial Title */}
+                    <div className="space-y-3">
+                      <h1 className="font-editorial text-4xl sm:text-5xl text-[#1E241E] font-normal leading-[1.12]">
+                        Better answers.<br />Stronger harvests.
+                      </h1>
+                      <p className="text-sm text-[#6E6A5E] max-w-xl leading-relaxed">
+                        Your weekly pulse on the conversations that matter. A small feedback loop, with a growing impact on farmers.
+                      </p>
+                    </div>
+
+                    {/* 3 Editorial Stat Columns */}
+                    <div className="grid grid-cols-3 gap-6 py-6 border-y border-[#ECE8DC]">
+                      <div>
+                        <div className="font-editorial text-3xl sm:text-4xl text-[#1E241E]">{stats?.total_feedback}</div>
+                        <span className="text-xs text-[#7D786C] block mt-1">Farmer responses</span>
+                      </div>
+                      <div>
+                        <div className="font-editorial text-3xl sm:text-4xl text-[#1E241E]">{stats?.overall_helpfulness_ratio}%</div>
+                        <span className="text-xs text-[#7D786C] block mt-1">Found it helpful</span>
+                      </div>
+                      <div>
+                        <div className="font-editorial text-3xl sm:text-4xl text-[#1E241E]">{queueItems.length}</div>
+                        <span className="text-xs text-[#7D786C] block mt-1">Need our expertise</span>
+                      </div>
+                    </div>
+
+                    {/* Taking root callout */}
+                    <div className="space-y-2">
+                      <div className="flex items-center space-x-2 font-editorial text-2xl text-[#1E241E]">
+                        <LeafIcon className="w-5 h-5 text-[#2F6A43]" />
+                        <span>Taking root</span>
+                      </div>
+                      <p className="text-sm text-[#5A564B] leading-relaxed">
+                        {stats?.positive_feedback} farmers found practical value in our advice across Tamil, Hindi, Marathi, Telugu &amp; English. Clear spray measures and local trade names continue to cultivate trust.
+                      </p>
+                    </div>
+
+                    {/* Rendered Markdown Findings */}
+                    <div className="pt-2 border-t border-[#ECE8DC]">
+                      <div className="flex items-center space-x-2 font-editorial text-2xl text-[#1E241E] mb-3">
+                        <LeafIcon className="w-5 h-5 text-[#C04A35]" />
+                        <span>Where we can do better</span>
+                      </div>
+                      {digest?.markdown_content ? (
+                        <div
+                          className="digest-prose max-w-none"
+                          dangerouslySetInnerHTML={{ __html: marked.parse(digest.markdown_content) }}
+                        />
+                      ) : (
+                        <div className="text-center py-8 text-xs text-[#8A8579]">No digest generated yet.</div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  TAB 6: WHATSAPP BOT SIMULATOR (Styled cleanly in Figma Aesthetic)
+                 ================================================================= */}
+              {!loading && activeTab === 'simulator' && (
+                <div className="space-y-5">
+                  <div>
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#7D786C] block">
+                      LIVE FIELD TESTING
+                    </span>
+                    <h1 className="font-editorial text-3xl sm:text-4xl text-[#1E241E] font-normal mt-1">
+                      WhatsApp Bot Simulator
+                    </h1>
+                    <p className="text-xs text-[#6E6A5E] mt-1">
+                      Simulate AjraSakha farmer queries, solidarity appeals, multilingual feedback capture (Tamil, Hindi, Marathi, Telugu, English) and reminder cron scans.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    {/* Left side: Phone Simulator Frame */}
+                    <div className="lg:col-span-2 flex justify-center">
+                      <div className="w-full max-w-md bg-[#12291B] rounded-[42px] p-4 shadow-xl border-4 border-[#233E2B] flex flex-col h-[720px]">
+                        {/* Phone Header */}
+                        <div className="bg-[#1D4B30] text-white px-5 py-3.5 rounded-t-[30px] flex items-center justify-between">
+                          <div className="flex items-center space-x-3">
+                            <div className="w-9 h-9 rounded-full bg-[#E4BA83] text-[#1A251B] flex items-center justify-center font-bold text-sm">
+                              🌱
+                            </div>
+                            <div>
+                              <div className="font-semibold text-sm leading-none">AjraSakha Agri Bot</div>
+                              <span className="text-[10px] text-[#C6DAC8]">Official Farmer Community Advisory</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center space-x-2">
+                            {useEmotionalAppeal && (
+                              <span className="text-[10px] bg-[#E4BA83] text-[#1A251B] font-bold px-2 py-0.5 rounded-full">
+                                Solidarity Appeal
+                              </span>
+                            )}
+                            <span className="text-[10px] bg-[#12291B] px-2 py-0.5 rounded text-[#DCE5DC] font-mono">
+                              {simLang.toUpperCase()}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Chat Messages Screen */}
+                        <div className="flex-1 bg-[#EFEAE2] p-4 overflow-y-auto space-y-3">
+                          {chatMessages.map((msg, idx) => (
+                            <div
+                              key={idx}
+                              className={`flex ${msg.sender === 'farmer' ? 'justify-end' : 'justify-start'}`}
+                            >
+                              <div
+                                className={`p-3.5 max-w-[85%] text-xs shadow-sm space-y-2 ${
+                                  msg.sender === 'farmer' ? 'chat-bubble-farmer text-[#1E241E]' : 'chat-bubble-bot text-[#1E241E]'
+                                }`}
+                              >
+                                <div className="whitespace-pre-line leading-relaxed">{msg.text}</div>
+
+                                {msg.buttons && msg.buttons.length > 0 && awaitingFeedback && (
+                                  <div className="pt-2 border-t border-[#EAE6DA] flex flex-col space-y-1.5">
+                                    {msg.buttons.map(btn => (
+                                      <button
+                                        key={btn.id}
+                                        onClick={() => handleSimulateFeedback(btn.id === 'FEEDBACK_YES' ? '1' : '2', btn.title)}
+                                        className="w-full text-center py-2 px-3 text-xs font-semibold rounded-xl bg-[#EDF4EE] text-[#1D4B30] hover:bg-[#DFEBE1] border border-[#CFE2D2] transition-colors"
+                                      >
+                                        {btn.title}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                          <div ref={chatEndRef} />
+                        </div>
+
+                        {/* Chat Input Controls */}
+                        <div className="bg-[#F7F5EE] p-2.5 rounded-b-[30px] border-t border-[#E6E2D5] space-y-2">
+                          {awaitingFeedback ? (
+                            <div className="bg-[#FBF4E6] text-[#5D451D] border border-[#E9D7B5] p-2.5 rounded-xl text-xs flex items-center justify-between">
+                              <span className="font-medium">Reply <b>1</b> (Yes) or <b>2</b> (No):</span>
+                              <div className="space-x-1.5">
+                                <button
+                                  onClick={() => handleSimulateFeedback('1', '1 - Yes 👍')}
+                                  className="px-3 py-1 bg-[#1D4B30] text-white rounded-lg font-semibold text-xs hover:bg-[#153924]"
+                                >
+                                  1 (Yes)
+                                </button>
+                                <button
+                                  onClick={() => handleSimulateFeedback('2', '2 - No 👎')}
+                                  className="px-3 py-1 bg-[#C04A35] text-white rounded-lg font-semibold text-xs hover:bg-[#A63D2A]"
+                                >
+                                  2 (No)
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex space-x-2">
+                              <input
+                                type="text"
+                                placeholder="Type agricultural problem..."
+                                value={simQuery}
+                                onChange={e => setSimQuery(e.target.value)}
+                                onKeyDown={e => e.key === 'Enter' && handleSimulateQuery()}
+                                className="flex-1 px-4 py-2 text-xs border border-[#DED9CC] rounded-full focus:outline-none focus:border-[#1D4B30] bg-white"
+                              />
+                              <button
+                                onClick={handleSimulateQuery}
+                                className="bg-[#1D4B30] text-white px-5 py-2 rounded-full text-xs font-semibold hover:bg-[#153924] transition-colors"
+                              >
+                                Send
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right side: Controls & Webhook Console */}
+                    <div className="space-y-4">
+                      <div className="bg-white p-5 rounded-2xl border border-[#E7E3D8] space-y-4">
+                        <h3 className="font-editorial text-lg text-[#1E241E]">Behavioral &amp; Community Controls</h3>
+
+                        <div className="flex items-center justify-between p-3 rounded-xl bg-[#EDF4EE] border border-[#CFE2D2]">
+                          <div>
+                            <span className="text-xs font-semibold text-[#1D4B30] block">Community Solidarity Appeal</span>
+                            <span className="text-[11px] text-[#3F6B4E]">"Your reply protects 10,000 fellow farmers"</span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={useEmotionalAppeal}
+                            onChange={e => setUseEmotionalAppeal(e.target.checked)}
+                            className="w-5 h-5 accent-[#1D4B30] rounded cursor-pointer"
+                          />
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-[#FAF0DC] border border-[#E9D7B5] space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-semibold text-[#5D451D]">WhatsApp Follow-Up Cron</span>
+                            <span className="text-[10px] font-bold text-[#2F6A43] bg-[#EDF4EE] px-2 py-0.5 rounded">Active</span>
+                          </div>
+                          <p className="text-[11px] text-[#7A5E2E] leading-relaxed">
+                            Scans unanswered sessions and sends polite community-appeal follow-up reminders.
+                          </p>
+                          <button
+                            onClick={handleTriggerCron}
+                            className="w-full py-2 bg-[#1D4B30] hover:bg-[#153924] text-white text-xs font-semibold rounded-xl transition-colors"
+                          >
+                            Trigger Reminder Cron Now
+                          </button>
+                        </div>
+
+                        <div className="space-y-2 pt-2 border-t border-[#EFECE2]">
+                          <span className="text-[11px] font-semibold text-[#7D786C] block uppercase tracking-wider">Quick Scenarios</span>
+
+                          <button
+                            onClick={() => {
+                              setSimQuery('Bt कपास में 60 दिन बाद गुलाबी सुंडी (Pink Bollworm) का नियंत्रण कैसे करें?');
+                              setSimLang('hi');
+                              setSimState('Maharashtra');
+                            }}
+                            className="w-full text-left p-2.5 rounded-xl border border-[#E7E3D8] hover:border-[#C04A35] text-xs bg-[#FAF9F4]"
+                          >
+                            <div className="font-semibold text-[#C04A35]">Cotton Pink Bollworm (Low-rated)</div>
+                            <div className="text-[#7D786C] text-[11px] mt-0.5">Academic chemical answer triggering dissatisfaction.</div>
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              setSimQuery('सोयाबीन में पीला मोजेक वायरस दिख रहा है, क्या छिड़कें?');
+                              setSimLang('hi');
+                              setSimState('Madhya Pradesh');
+                            }}
+                            className="w-full text-left p-2.5 rounded-xl border border-[#E7E3D8] hover:border-[#2F6A43] text-xs bg-[#FAF9F4]"
+                          >
+                            <div className="font-semibold text-[#2F6A43]">Soybean Yellow Mosaic (Helpful)</div>
+                            <div className="text-[#7D786C] text-[11px] mt-0.5">Actionable farmer-friendly spray recommendation.</div>
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              setSimQuery('தென்னை மரத்தில் காண்டாமிருக வண்டு மற்றும் சிவப்பு கூன்வண்டு தாக்குதலை எவ்வாறு கட்டுப்படுத்துவது?');
+                              setSimLang('ta');
+                              setSimState('Tamil Nadu');
+                            }}
+                            className="w-full text-left p-2.5 rounded-xl border border-[#E7E3D8] hover:border-[#1D4B30] text-xs bg-[#FAF9F4]"
+                          >
+                            <div className="font-semibold text-[#1D4B30]">Coconut Pest Control &mdash; Tamil Nadu (தமிழ்)</div>
+                            <div className="text-[#7D786C] text-[11px] mt-0.5">Pollachi / Cauvery Rhinoceros beetle advisory.</div>
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              setSimQuery('வாழையில் சிகடோகா இலைப்புள்ளி நோய் (Sigatoka Leaf Spot) மற்றும் இலை கருகலை கட்டுப்படுத்துவது எப்படி?');
+                              setSimLang('ta');
+                              setSimState('Tamil Nadu');
+                            }}
+                            className="w-full text-left p-2.5 rounded-xl border border-[#E7E3D8] hover:border-[#8C5B20] text-xs bg-[#FAF9F4]"
+                          >
+                            <div className="font-semibold text-[#8C5B20]">Banana Sigatoka &mdash; Tamil Nadu (தமிழ்)</div>
+                            <div className="text-[#7D786C] text-[11px] mt-0.5">Trichy / Theni banana leaf spot protection.</div>
+                          </button>
+                        </div>
+
+                        <div className="pt-2 border-t border-[#EFECE2] grid grid-cols-2 gap-2 text-xs">
+                          <div>
+                            <span className="text-[#7D786C] block mb-1">Language</span>
+                            <select
+                              value={simLang}
+                              onChange={e => setSimLang(e.target.value)}
+                              className="w-full border border-[#E3DAC8] rounded-lg px-2 py-1.5 text-xs font-medium bg-white"
+                            >
+                              <option value="ta">Tamil (தமிழ்)</option>
+                              <option value="hi">Hindi (हिंदी)</option>
+                              <option value="mr">Marathi (मराठी)</option>
+                              <option value="te">Telugu (తెలుగు)</option>
+                              <option value="en">English</option>
+                            </select>
+                          </div>
+                          <div>
+                            <span className="text-[#7D786C] block mb-1">State</span>
+                            <select
+                              value={simState}
+                              onChange={e => setSimState(e.target.value)}
+                              className="w-full border border-[#E3DAC8] rounded-lg px-2 py-1.5 text-xs font-medium bg-white"
+                            >
+                              <option value="Tamil Nadu">Tamil Nadu</option>
+                              <option value="Maharashtra">Maharashtra</option>
+                              <option value="Madhya Pradesh">Madhya Pradesh</option>
+                              <option value="Andhra Pradesh">Andhra Pradesh</option>
+                              <option value="Gujarat">Gujarat</option>
+                              <option value="Punjab">Punjab</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-[#EFECE2] flex items-center justify-between text-xs">
+                          <span className="text-[#7D786C]">Farmer Phone</span>
+                          <input
+                            type="text"
+                            value={simPhone}
+                            onChange={e => setSimPhone(e.target.value)}
+                            className="border border-[#E3DAC8] rounded-lg px-2.5 py-1 text-xs font-mono w-32"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Live Webhook Event Stream */}
+                      <div className="bg-[#12291B] text-[#DCE5DC] p-4 rounded-2xl text-xs font-mono space-y-2 max-h-52 overflow-y-auto border border-[#233E2B]">
+                        <div className="text-[#E4BA83] font-bold border-b border-white/10 pb-1.5 flex justify-between">
+                          <span>Live Webhook Stream</span>
+                          <span className="text-[10px] text-[#9BB09D]">Session Linked</span>
+                        </div>
+                        {simLog.length === 0 ? (
+                          <div className="text-[#7D9480] italic py-4 text-center">Interact with the simulator to view live events...</div>
+                        ) : (
+                          simLog.map((log, i) => (
+                            <div key={i} className="border-b border-white/10 pb-1.5 pt-1">
+                              <span className="text-[#8DA18E] text-[10px]">{log.time}</span> &bull;{' '}
+                              <span className="text-[#E4BA83] font-bold">{log.event}</span>
+                              <div className="text-[#DCE5DC] text-[11px] mt-0.5">{log.detail}</div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </main>
+
+            {/* Footer (No Figma labels) */}
+            <footer className="border-t border-[#E6E2D5] py-4 px-8 bg-[#F7F5EE] text-center text-[11px] text-[#8A8579]">
+              ACE. &bull; AjraSakha WhatsApp Bot &bull; Global Knowledge Database (GDB) Farmer Feedback Loop
+            </footer>
+          </div>
+
+          {/* REVIEWER RESOLUTION MODAL */}
+          {reviewModalItem && (
+            <div className="fixed inset-0 z-50 bg-[#12291B]/50 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl border border-[#E7E3D8] max-w-2xl w-full p-6 shadow-2xl space-y-4">
+                <div className="flex items-center justify-between border-b border-[#EFECE2] pb-3">
+                  <div>
+                    <h3 className="font-editorial text-2xl text-[#1E241E]">
+                      Revise GDB Entry: {reviewModalItem.gdb_entry_id}
+                    </h3>
+                    <span className="text-xs text-[#6E6A5E]">{reviewModalItem.crop} &bull; {reviewModalItem.domain}</span>
+                  </div>
+                  <button onClick={() => setReviewModalItem(null)} className="text-[#8A8579] hover:text-[#1E241E] font-bold text-xl">
+                    &times;
+                  </button>
+                </div>
+
+                <div className="text-xs bg-[#FCF1EE] border border-[#F3DCD5] text-[#9F3D2B] p-3.5 rounded-xl">
+                  <span className="font-semibold">Flag reason:</span> {reviewModalItem.flag_reason}
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#1E241E] block mb-1">Original Farmer Question</label>
+                  <p className="text-xs text-[#524E44] bg-[#F7F5EE] p-3 rounded-xl border border-[#E7E3D8]">
+                    {reviewModalItem.question}
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#1E241E] block mb-1">
+                    Revised Practical Answer (Use plain farmer language, trade names, exact 15L pump dose):
+                  </label>
+                  <textarea
+                    rows="5"
+                    value={revisedAnswer}
+                    onChange={e => setRevisedAnswer(e.target.value)}
+                    className="w-full text-xs p-3.5 border border-[#DED9CC] rounded-xl focus:outline-none focus:border-[#1D4B30] bg-white"
+                    placeholder="Enter simplified, actionable recommendation..."
+                  ></textarea>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#1E241E] block mb-1">Reviewer Notes</label>
+                  <input
+                    type="text"
+                    value={reviewerNotes}
+                    onChange={e => setReviewerNotes(e.target.value)}
+                    placeholder="e.g. Replaced scientific terms with Coragen & 15L spray dosage."
+                    className="w-full text-xs p-2.5 border border-[#DED9CC] rounded-xl focus:outline-none focus:border-[#1D4B30]"
+                  />
+                </div>
+
+                <div className="flex justify-end space-x-2 pt-3 border-t border-[#EFECE2]">
+                  <button
+                    onClick={() => setReviewModalItem(null)}
+                    className="px-4 py-2 text-xs font-semibold text-[#6E6A5E] hover:bg-[#F7F5EE] rounded-xl"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={handleResolveTicket}
+                    className="px-5 py-2 text-xs font-semibold text-white bg-[#1D4B30] hover:bg-[#153924] rounded-xl"
+                  >
+                    Save &amp; Update GDB
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* GDB ENTRY DETAIL DRAWER */}
+          {selectedEntry && (
+            <div className="fixed inset-0 z-50 bg-[#12291B]/45 backdrop-blur-xs flex justify-end">
+              <div className="bg-white w-full max-w-xl h-full shadow-2xl border-l border-[#E7E3D8] p-6 overflow-y-auto space-y-4">
+                <div className="flex items-center justify-between border-b border-[#EFECE2] pb-3">
+                  <div>
+                    <span className="font-editorial text-2xl text-[#1E241E]">{selectedEntry.entry_id}</span>
+                    <span className="text-xs text-[#6E6A5E] block">{selectedEntry.crop} &bull; {selectedEntry.domain}</span>
+                  </div>
+                  <button onClick={() => setSelectedEntry(null)} className="text-[#8A8579] hover:text-[#1E241E] font-bold text-2xl">
+                    &times;
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="bg-[#F7F5EE] p-3 rounded-xl border border-[#E7E3D8]">
+                    <span className="text-[#7D786C] block">State / Region</span>
+                    <span className="font-semibold text-[#1E241E]">{selectedEntry.state}</span>
+                  </div>
+                  <div className="bg-[#F7F5EE] p-3 rounded-xl border border-[#E7E3D8]">
+                    <span className="text-[#7D786C] block">Language</span>
+                    <span className="font-semibold text-[#1E241E]">{selectedEntry.language.toUpperCase()}</span>
+                  </div>
+                </div>
+
+                <div className="bg-[#F7F5EE] p-3.5 rounded-xl border border-[#E7E3D8] space-y-1">
+                  <span className="text-[11px] font-semibold text-[#7D786C]">Farmer Question</span>
+                  <div className="text-sm font-semibold text-[#1E241E]">{selectedEntry.question}</div>
+                </div>
+
+                <div className="bg-[#F7F5EE] p-3.5 rounded-xl border border-[#E7E3D8] space-y-1">
+                  <span className="text-[11px] font-semibold text-[#7D786C]">Current GDB Answer</span>
+                  <div className="text-xs text-[#3B403B] leading-relaxed whitespace-pre-line">{selectedEntry.answer}</div>
+                </div>
+
+                <div className="bg-[#F7F5EE] p-4 rounded-xl border border-[#E7E3D8] space-y-2 text-xs">
+                  <div className="font-semibold text-[#1E241E]">Farmer Satisfaction Metrics</div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#6E6A5E]">Helpfulness Score</span>
+                    <span className={`font-bold ${selectedEntry.helpfulness_percentage < 60 ? 'text-[#C04A35]' : 'text-[#2F6A43]'}`}>
+                      {selectedEntry.helpfulness_percentage}% Positive
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#6E6A5E]">Total Feedback Volume</span>
+                    <span className="font-semibold text-[#1E241E]">{selectedEntry.total_responses} farmers</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#6E6A5E]">Vote Split</span>
+                    <span className="text-[#524E44]">{selectedEntry.positive_responses} Yes / {selectedEntry.negative_responses} No</span>
+                  </div>
+                </div>
+
+                {selectedEntry.flagged_reason && (
+                  <div className="bg-[#FCF1EE] border border-[#F3DCD5] text-[#9F3D2B] p-3.5 rounded-xl text-xs space-y-1">
+                    <span className="font-semibold block">Flagged For Re-Review</span>
+                    <div>{selectedEntry.flagged_reason}</div>
+                  </div>
+                )}
+
+                {selectedEntry.review_notes && (
+                  <div className="bg-[#EDF4EE] border border-[#CFE2D2] text-[#2F6A43] p-3.5 rounded-xl text-xs space-y-1">
+                    <span className="font-semibold block">Revision History</span>
+                    <div>{selectedEntry.review_notes}</div>
+                  </div>
+                )}
+
+                <div className="pt-4 border-t border-[#EFECE2]">
+                  {(() => {
+                    const matchedQueue = queueItems.find(q => q.gdb_entry_id === selectedEntry.entry_id);
+                    if (matchedQueue) {
+                      return (
+                        <button
+                          onClick={() => {
+                            setReviewModalItem(matchedQueue);
+                            setRevisedAnswer(selectedEntry.answer);
+                            setSelectedEntry(null);
+                          }}
+                          className="w-full py-3 text-xs font-semibold text-white bg-[#1D4B30] hover:bg-[#153924] rounded-xl transition-colors"
+                        >
+                          Revise in Reviewer Workspace &rarr;
+                        </button>
+                      );
+                    }
+                    return (
+                      <button
+                        onClick={() => {
+                          setSelectedEntry(null);
+                          setActiveTab('reviewer');
+                        }}
+                        className="w-full py-3 text-xs font-semibold text-[#1E241E] bg-[#F7F5EE] hover:bg-[#EFE2CB] border border-[#E3DAC8] rounded-xl transition-colors"
+                      >
+                        Go to Reviewer Queue &rarr;
+                      </button>
+                    );
+                  })()}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
