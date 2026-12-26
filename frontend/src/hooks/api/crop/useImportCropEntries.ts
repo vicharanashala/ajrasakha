@@ -46,6 +46,7 @@ export const useImportCropEntries = () => {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["crops"] });
+      queryClient.invalidateQueries({ queryKey: ["normalisedCropsList"] });
       queryClient.invalidateQueries({ queryKey: ["crop-entry-types"] });
     },
   });
