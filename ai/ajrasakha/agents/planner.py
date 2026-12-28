@@ -75,7 +75,12 @@ from ajrasakha.agents.planner_rules import (
     is_crop_output_question,
 )
 from ajrasakha.agents.prompts import PLANNER_SYSTEM_PROMPT
-from ajrasakha.agents.state import AjraSakhaState, PlannerEntities, PlannerPlan
+from ajrasakha.agents.state import (
+    TRANSLATE_PATH_EMPTY_GDB,
+    AjraSakhaState,
+    PlannerEntities,
+    PlannerPlan,
+)
 from ajrasakha.agents.user_location import (
     load_user_location,
     DEFAULT_LOCATION,
@@ -399,6 +404,29 @@ def _default_plan_for_agriculture(user_query: Optional[str] = None) -> PlannerPl
         "follow_up_type": None,
         "main_question": None,
     }
+
+
+def _repeat_unanswered_question(prev_plan: PlannerPlan, plan: PlannerPlan) -> PlannerPlan:
+    """The previous turn's plan, in the language and location of the latest message."""
+    repeated: PlannerPlan = {**prev_plan}
+    for key in (
+        "vocal_language",
+        "script_language",
+        "profile_location_prefix",
+        "profile_coordinates",
+        "location_from_profile",
+    ):
+        if key in plan:
+            repeated[key] = plan[key]
+        else:
+            repeated.pop(key, None)
+    location = {k: (plan.get("entities") or {}).get(k) for k in ("state", "district")}
+    repeated["entities"] = {**(prev_plan.get("entities") or {}), **location}
+    repeated["translate_path"] = None
+    repeated["is_follow_up"] = False
+    repeated["follow_up_type"] = None
+    repeated["reasoning"] = "follow-up to an unanswered question; searching it again"
+    return repeated
 
 
 def _planner_invoke_config(config: RunnableConfig) -> RunnableConfig:
@@ -827,6 +855,13 @@ async def planner_node(
             PlannerOutput, method="function_calling"
         )
         output = await llm.ainvoke(llm_messages, config=_planner_invoke_config(config))
+        if output is None:
+            # The model sometimes replies without the structured plan.
+            logger.warning("Planner returned no plan — retrying once")
+            output = await llm.ainvoke(llm_messages, config=_planner_invoke_config(config))
+        if output is None:
+            logger.warning("Planner returned no plan twice — using default knowledge_base plan")
+            return {"plan": _default_plan_for_agriculture(user_text)}
         trace_llm_response(
             "planner",
             output=output,
@@ -984,6 +1019,11 @@ async def planner_node(
                 plan["follow_up_question"] = await _translate_profile_location_message(
                     plan, config
                 )
+            elif prev_plan.get("translate_path") == TRANSLATE_PATH_EMPTY_GDB:
+                # The previous reply was only the expert-queue message, so there is no
+                # answer to transform. Search the previous question again: the farmer gets
+                # the answer if experts have added it, else the expert-queue message.
+                plan = _repeat_unanswered_question(prev_plan, plan)
             trace_event(
                 "planner_follow_up_finalized",
                 follow_up_type=plan.get("follow_up_type"),

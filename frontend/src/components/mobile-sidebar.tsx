@@ -73,7 +73,7 @@ export const MobileSidebar = ({
 }: {
   user: IUser;
   setTab: (value: string) => void;
-  setChatbotSource: (value: "whatsapp" | "annam" | "acc") => void;
+  setChatbotSource: (value: "whatsapp" | "annam") => void;
 }) => {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);

@@ -13,6 +13,7 @@ export const useCreateCrop = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["crops"] });
+      queryClient.invalidateQueries({ queryKey: ["normalisedCropsList"] });
       // A new custom type may have appeared — refresh the tab list.
       queryClient.invalidateQueries({ queryKey: ["crop-entry-types"] });
     },

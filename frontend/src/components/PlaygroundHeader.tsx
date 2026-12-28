@@ -25,7 +25,7 @@ export function PlaygroundHeader({
   activeTab: string;
   onTabChange: (value: string) => void;
   setTab: (value: string) => void;
-  setChatbotSource: (value: "whatsapp" | "annam" | "acc") => void;
+  setChatbotSource: (value: "whatsapp" | "annam") => void;
 }) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
