@@ -3,6 +3,7 @@ import {
   ChangePasswordBody,
   GoogleSignUpBody,
   AdminCreateReviewUserBody,
+  ResetPasswordBody,
 } from '#auth/classes/index.js';
 import {IUser} from '#shared/interfaces/models.js';
 
@@ -13,6 +14,21 @@ import {IUser} from '#shared/interfaces/models.js';
  *
  * @category Auth/Interfaces
  */
+/** Token claims the app relies on, independent of the login provider. */
+export interface DecodedAuthToken {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  name: string;
+  issuedAt: number;
+}
+
+export interface LocalLoginResult {
+  idToken: string;
+  expiresIn: number;
+  user: IUser;
+}
+
 export interface IAuthService {
   /**
    * Signs up a new user in the system.
@@ -45,7 +61,9 @@ export interface IAuthService {
   changePassword(
     body: ChangePasswordBody,
     requestUser: IUser,
-  ): Promise<{success: boolean; message: string}>;
+  ): Promise<{success: boolean; message: string; idToken?: string; expiresIn?: number}>;
+  decodeToken(token: string): Promise<DecodedAuthToken>;
+  loginWithPassword(email: string, password: string): Promise<LocalLoginResult>;
 
   /**
    * Retrieves the currently authenticated user based on the provided token.
@@ -60,6 +78,7 @@ export interface IAuthService {
   syncUserWithDb(firebaseUID: string, email: string, displayName: string): Promise<IUser>;
   sendVerificationEmail(email: string): Promise<void>;
   sendPasswordResetEmail(email: string): Promise<void>;
+  resetPasswordWithOtp(body: ResetPasswordBody): Promise<void>;
 }
 
 /**

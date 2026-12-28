@@ -23,6 +23,7 @@ import {
   Flag,
   FlagTriangleRight,
   Info,
+  Loader2,
   MessageSquareText,
   PencilLine,
   Plus,
@@ -80,6 +81,8 @@ interface AddOrEditQuestionDialogProps {
     formData?: FormData
   ) => void;
   question?: IDetailedQuestion | null;
+  /** True while the question being edited is still loading from the server. */
+  isLoadingQuestion?: boolean;
   userRole: UserRole;
   isLoadingAction: boolean;
   mode: "add" | "edit";
@@ -178,6 +181,7 @@ export const AddOrEditQuestionDialog = ({
   setUpdatedData,
   onSave,
   question,
+  isLoadingQuestion = false,
   userRole,
   isLoadingAction,
   mode,
@@ -206,8 +210,9 @@ export const AddOrEditQuestionDialog = ({
   const districtNames = districts.map((district) => district.districtNameEnglish);
 
   useEffect(() => {
-    if (mode === "edit" && question) {
-      setUpdatedData(question);
+    if (mode === "edit") {
+      // Clear the previous question's data while the next one is still loading.
+      setUpdatedData(question ?? null);
     } else if (mode === "add") {
       setUpdatedData({
         question: "",
@@ -316,7 +321,33 @@ export const AddOrEditQuestionDialog = ({
             </div>
           )}
 
-          {uploadMode === "bulk" && mode === "add" ? (
+          {mode === "edit" && !question ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground"
+            >
+              {isLoadingQuestion ? (
+                <>
+                  <Loader2
+                    className="h-6 w-6 animate-spin text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>Loading question details...</span>
+                </>
+              ) : (
+                <>
+                  <AlertCircle
+                    className="h-6 w-6 text-destructive"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Could not load this question. Close the dialog and try again.
+                  </span>
+                </>
+              )}
+            </div>
+          ) : uploadMode === "bulk" && mode === "add" ? (
             // Bulk Upload Mode
             <div className="flex-1 overflow-y-auto p-4">
 
@@ -1268,7 +1299,7 @@ export const AddOrEditQuestionDialog = ({
           ) : userRole === "expert" ? (
             <Button
               variant="destructive"
-              disabled={isLoadingAction || !flagReason.trim()}
+              disabled={isLoadingAction || !question || !flagReason.trim()}
               onClick={() => {
                 onSave?.("edit", question?._id!, flagReason);
               }}

@@ -576,10 +576,12 @@ export interface IQuestionService {
     questionIds: string[],
   ): Promise<{ jobId: string; message: string }>;
 
-  /** Fetch question with answers, history & permissions */
+  /** Fetch question with answers, history & permissions. Answer text, sources and
+   *  reviews are included only when includeAnswerDetails is true (the default). */
   getQuestionFullData(
     questionId: string,
     userId: string,
+    includeAnswerDetails?: boolean,
   ): Promise<{
     question: IQuestion | null;
     approved_moderator: {name: string; email: string};
@@ -661,13 +663,14 @@ export interface IQuestionService {
     endDate: string,
     emails: string | string[],
   ): Promise<{ success: boolean; message: string }>;
-  generateQuestionReport(
-    consecutiveApprovals?: number,
-    startDate?: Date,
-    endDate?: Date,
-    isTrainingUser?: boolean,
-    isAdmin?: boolean
-  ): Promise<ArrayBuffer | null>;
+  streamQuestionReport(
+    consecutiveApprovals: number | undefined,
+    startDate: Date | undefined,
+    endDate: Date | undefined,
+    isTrainingUser: boolean | undefined,
+    isAdmin: boolean | undefined,
+    outputStream: any
+  ): Promise<boolean>;
   generateOverallQuestionReport(
     startDate?: Date,
     endDate?: Date,
@@ -693,7 +696,8 @@ export interface IQuestionService {
       maxReviewers?: number;
     }
   ): Promise<boolean>;
-  generateStateCropQuestionReport(filters: {
+  streamStateCropQuestionReport(
+    filters: {
     state?: string;
     crop?: string;
     normalised_crop?: string;
@@ -708,7 +712,9 @@ export interface IQuestionService {
     endDate?: string;
     allUsers?: string;
     totalCount?: string;
-  }): Promise<ArrayBuffer | null>;
+    },
+    outputStream: any
+  ): Promise<boolean>;
   generateDuplicateQuestionReport(
     startDate?: Date,
     endDate?: Date,

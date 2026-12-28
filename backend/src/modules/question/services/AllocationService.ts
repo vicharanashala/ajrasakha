@@ -549,8 +549,25 @@ export class AllocationService extends BaseService {
             (lastSubmission.answer || lastSubmission.status === 'reviewed'),
         );
 
-        // If manual allocation is for author (no answer submitted yet) and queue is currently empty
-        if (!isReviewStage && questionSubmission.queue.length === 0) {
+        const expertIds = experts.map(e => new ObjectId(e));
+
+        // Atomically push experts to queue only if queue length hasn't changed concurrently
+        // (prevents two gatekeepers/moderators from both seeing isReviewStage=true and
+        // pushing competing 'in-review' entries into history).
+        const updated = await this.questionSubmissionRepo.allocateExperts(
+          questionId,
+          expertIds,
+          session,
+          totalAllocatedExperts,
+        );
+        if (!updated) {
+          throw new BadRequestError(
+            'Allocation queue was modified concurrently by another user. Please refresh and try again.',
+          );
+        }
+
+        // If manual allocation is for author (no answer submitted yet) and queue was empty
+        if (!isReviewStage && totalAllocatedExperts === 0) {
           const firstPerson = experts[0];
           const IS_INCREMENT = true;
           await this.userRepo.updateReputationScore(
@@ -596,8 +613,6 @@ export class AllocationService extends BaseService {
           await this.questionRepo.updateQuestion(questionId, updateData, session);
         }
 
-        const expertIds = experts.map(e => new ObjectId(e));
-
         // if at review stage (last submission has an answer or is reviewed)
         if (isReviewStage) {
           const expertId = expertIds[0];
@@ -633,12 +648,6 @@ export class AllocationService extends BaseService {
             false,
           );
         }
-        //7. Update question submission with new experts
-        const updated = await this.questionSubmissionRepo.allocateExperts(
-          questionId,
-          expertIds,
-          session,
-        );
 
         //8. For time-bound questions: start the 45-min clock.
         // NOTE: do NOT force isAutoAllocate back on here — a moderator who
@@ -2898,12 +2907,15 @@ export class AllocationService extends BaseService {
             skipped++;
             continue;
           }
-          // openedIdle → reassign but don't penalise the idle expert (skipPenalty).
+          // openedIdle or missing/deleted current expert → reassign without penalising.
+          const isMissingExpert =
+            !currentExpertId ||
+            !allExperts.some((e: any) => e._id.toString() === currentExpertId);
           flatAssignments.push({
             submissionId: submission._id.toString(),
             expertId: assignedExpert,
             appendExpert: false,
-            skipPenalty: type === 'openedIdle',
+            skipPenalty: type === 'openedIdle' || isMissingExpert,
           });
           reallocationInfo.push({
             questionId,

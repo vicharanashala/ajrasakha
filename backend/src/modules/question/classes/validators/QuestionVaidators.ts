@@ -1109,6 +1109,28 @@ class GetDetailedQuestionsQuery {
 
   @IsOptional()
   auditorId?: string;
+
+  @JSONSchema({
+    description:
+      'Return only this question with its full row data (fields the paginated list leaves out). All list filters are ignored.',
+    example: '64f1a2b3c4d5e6f7a8b9c0d1',
+    type: 'string',
+  })
+  @IsOptional()
+  @IsMongoId()
+  questionId?: string;
+}
+
+export class QuestionFullDataQuery {
+  @JSONSchema({
+    description:
+      "Pass 'answers' to also return the answer text, sources and reviews of the submission history. Without it, history answers carry only ids and flags.",
+    example: 'answers',
+    type: 'string',
+  })
+  @IsOptional()
+  @IsIn(['answers'])
+  include?: 'answers';
 }
 
 export interface IQuestionWithAnswerTexts {
@@ -1190,6 +1212,7 @@ export const QUESTION_VALIDATORS = [
   QuestionIdParam,
   GenerateQuestionsBody,
   GetDetailedQuestionsQuery,
+  QuestionFullDataQuery,
   AddQuestionBodyDto,
   AllocateExpertsRequest,
   BulkPaeAllocateRequest,

@@ -21,7 +21,7 @@ import {
   ISimilarQuestion,
   ICheckStatusResponse
 } from '#root/shared/interfaces/models.js';
-import {ClientSession, ObjectId} from 'mongodb';
+import {ClientSession, Document, FindCursor, ObjectId} from 'mongodb';
 import {RawQueueQuestionRow} from '#root/modules/question/interfaces/IQuestionService.js';
 
 /**
@@ -108,6 +108,12 @@ export interface IQuestionRepository {
   findByIds(ids: ObjectId[]): Promise<IQuestion[]>;
 
   /**
+   * Retrieves questions by their IDs with only the fields the questions table renders.
+   * @param ids - Array of question ObjectIds to fetch.
+   */
+  findQuestionListRowsByIds(ids: ObjectId[]): Promise<IQuestion[]>;
+
+  /**
    * Retrieves all questions for a specific context.
    * @param contextId - The ID of the context.
    * @param session - Optional MongoDB client session for transactions.
@@ -192,6 +198,8 @@ export interface IQuestionRepository {
     questionId: string,
     userId: string,
     isExpert: boolean,
+    /** When false, history answers carry only ids/flags (no text, sources or reviews). */
+    includeAnswerDetails?: boolean,
   ): Promise<any>;
   /**
    * Retrieves all questions for a specific context.
@@ -543,6 +551,26 @@ export interface IQuestionRepository {
     useDuplicateCollection?: boolean,
     limit?: number,
   ): Promise<IQuestion[]>;
+
+  /** Batched cursor over matching questions (newest first) — for streamed reports. */
+  streamQuestionsByFilters(
+    filters: any,
+    projection?: Document,
+    batchSize?: number,
+  ): Promise<FindCursor<IQuestion>>;
+
+  countQuestionsByFilters(filters: any): Promise<number>;
+
+  /** Server-side random sample of matching question ids. */
+  sampleQuestionIdsByFilters(filters: any, size: number): Promise<ObjectId[]>;
+
+  /** Count / max submission-history length / any-closedAt for matching questions,
+   *  computed in Mongo so a streamed report can write its header first. */
+  getFilteredReportShape(filters: any): Promise<{
+    count: number;
+    maxHistoryLength: number;
+    hasClosedAt: boolean;
+  }>;
 
   getAllQuestionEmbeddings(
     session?: ClientSession,

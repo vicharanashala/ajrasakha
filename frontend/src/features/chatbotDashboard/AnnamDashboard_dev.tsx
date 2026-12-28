@@ -92,7 +92,6 @@ import { Button } from "@/components/atoms/button";
 import { SourceTabsHeader } from "./components/SourceTabs";
 import { QueryInsightsSection } from "./components/QueryInsightsSection";
 import { useDashboardHandlers } from "./hooks/useDashboardHandlers";
-import { ACCAnalyticsDashboard } from "@/components/ACCAnalyticsDashboard";
 import { ScrollToTopButton } from "./components/ScrollToTopButton";
 
 // ─── Lazy Loaded Components ──────────────────────────────────────────────────
@@ -135,8 +134,8 @@ export function AnnamDashboard_dev({
   onUserTypeChange,
 }: {
   className?: string;
-  source?: "annam" | "whatsapp" | "acc";
-  onSourceChange?: (source: "annam" | "whatsapp" | "acc") => void;
+  source?: "annam" | "whatsapp";
+  onSourceChange?: (source: "annam" | "whatsapp") => void;
   mapView?: boolean;
   onMapViewChange?: (mapView: boolean) => void;
   userType?: DashboardFilterValues["userType"];
@@ -146,7 +145,7 @@ export function AnnamDashboard_dev({
   const mainScrollContainerRef = useRef<HTMLDivElement>(null);
 
   // ─── Core State ────────────────────────────────────────────────────────────
-  const [source, setSource] = useState<"annam" | "whatsapp" | "acc">(
+  const [source, setSource] = useState<"annam" | "whatsapp">(
     initialSource,
   );
   const [activeView, setActiveView] = useState<DashboardView>("overview");
@@ -451,7 +450,7 @@ export function AnnamDashboard_dev({
 
   // ─── Source Change Handler ─────────────────────────────────────────────────
   const handleSourceChange = useCallback(
-    (newSource: "annam" | "whatsapp" | "acc") => {
+    (newSource: "annam" | "whatsapp") => {
       setSource(newSource);
 
       if (newSource === "whatsapp") {
@@ -593,7 +592,7 @@ export function AnnamDashboard_dev({
               ref={mainScrollContainerRef}
               className="flex-1 overflow-y-auto px-5 pb-5"
             >
-              {!mapView && source !== "acc" && (
+              {!mapView && (
                 <StatsCarousel className="mb-6">
                   <ClosedQuestionsCard
                     closedQuestions={
@@ -716,15 +715,7 @@ export function AnnamDashboard_dev({
               />
 
               {/* <DashboardFilters filters={filters} onFilterChange={setFilters} /> */}
-              {source === "acc" ? (
-                <div
-                  ref={(el) => {
-                    sectionRefs.current["overview"] = el;
-                  }}
-                >
-                  <ACCAnalyticsDashboard />
-                </div>
-              ) : mapView ? (
+              {mapView ? (
                 <AnalyticsMap
                   source={source}
                   userType={filters.userType}

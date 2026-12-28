@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 
 import { useGetReRoutedQuestionFullData } from "@/hooks/api/question/useGetReRoutedQuestionFullData";
+import { useGetQuestionAnswerDetails } from "@/hooks/api/question/useGetQuestionAnswerDetails";
 
 import { AnswerTimeline } from "@/features/question_details/components/AnswerTimeline";
 import { RerouteTimeline } from "@/features/question_details/components/RerouteTimeline";
@@ -77,8 +78,24 @@ export const QuestionDetails = ({
 }: QuestionDetailProps) => {
   const ANSWER_VISIBLE_COUNT = 5;
 
+  // The first response carries history answers as ids/flags only. Their text, sources
+  // and reviews load on demand when the submission history is opened.
+  const [showAnswerHistory, setShowAnswerHistory] = useState(false);
+  const {
+    data: answerDetails,
+    isFetching: isFetchingAnswerDetails,
+    isError: hasAnswerDetailsError,
+    refetch: refetchAnswerDetails,
+  } = useGetQuestionAnswerDetails(question?._id, showAnswerHistory);
+  const questionWithAnswers = answerDetails?.data ?? null;
+
   const answers = useMemo(
-    () => flattenAnswers(question?.submission),
+    () =>
+      questionWithAnswers ? flattenAnswers(questionWithAnswers.submission) : [],
+    [questionWithAnswers],
+  );
+  const answerCount = useMemo(
+    () => question.submission.history.filter((h) => h.answer).length,
     [question.submission],
   );
   // console.log("Answers", answers);
@@ -348,6 +365,9 @@ export const QuestionDetails = ({
                   setIsRefreshing(true);
                   setTimeout(() => {
                     refetchAnswers();
+                    if (showAnswerHistory) {
+                      refetchAnswerDetails();
+                    }
                     if (commentRef.current) {
                       commentRef.current.refetchComments();
                     }
@@ -402,7 +422,7 @@ export const QuestionDetails = ({
                 open={open}
                 onClose={() => setOpen(false)}
                 answers={answers}
-                question={question}
+                question={questionWithAnswers ?? question}
                 rerouteQuestion={reroutequestionDetails ?? undefined}
                 currentUser={currentUserId || currentUser._id?.toString()}
                 userRole={currentUser.role}
@@ -410,10 +430,54 @@ export const QuestionDetails = ({
             </>
           )}
 
-          {answers.length === 0 ? (
+          {answerCount === 0 ? (
             <p className="text-sm text-muted-foreground  hidden md:block">
               No answers yet.
             </p>
+          ) : !showAnswerHistory ? (
+            <div className="hidden md:flex justify-center">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setShowAnswerHistory(true)}
+              >
+                <FileText className="w-4 h-4 mr-2" aria-hidden="true" />
+                View submission history ({answerCount}{" "}
+                {answerCount === 1 ? "answer" : "answers"})
+              </Button>
+            </div>
+          ) : !questionWithAnswers ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="hidden md:flex flex-col items-center gap-3 py-8 text-sm text-muted-foreground"
+            >
+              {hasAnswerDetailsError && !isFetchingAnswerDetails ? (
+                <>
+                  <AlertTriangle
+                    className="w-5 h-5 text-destructive"
+                    aria-hidden="true"
+                  />
+                  <span>Could not load the submission history.</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => refetchAnswerDetails()}
+                  >
+                    <RefreshCw className="w-4 h-4 mr-1" aria-hidden="true" />
+                    Try again
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Loader2
+                    className="w-5 h-5 animate-spin text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>Loading submission history...</span>
+                </>
+              )}
+            </div>
           ) : (
             <div className="hidden md:block">
               {/* <SubmissionTimeline /> */}
@@ -422,9 +486,9 @@ export const QuestionDetails = ({
                 answers={answers}
                 commentRef={commentRef}
                 currentUserId={currentUserId || currentUser._id?.toString()}
-                question={question}
+                question={questionWithAnswers}
                 userRole={currentUser.role}
-                queue={question.submission.queue}
+                queue={questionWithAnswers.submission.queue}
                 rerouteQuestion={reroutequestionDetails ?? undefined}
                 isDedicatedView={isDedicatedView}
               />
