@@ -52,6 +52,7 @@ import {
   GetDetailedQuestionsQuery,
   QuestionResponse,
 } from '#root/modules/question/classes/validators/QuestionVaidators.js';
+import { questionListIndexHint } from '#root/utils/questionListIndexHint.js';
 import { buildReviewTimeline } from '#root/utils/buildReviewTat.js';
 import { getShiftFilter } from '#root/utils/date.utils.js';
 import {
@@ -2153,7 +2154,10 @@ export class QuestionRepository implements IQuestionRepository {
           ? searchMatchCount
           : questionsCollection.countDocuments(filter),
         questionsCollection
-          .aggregate([...aggregationPipeline, ...buildQuestionListRowStages()])
+          .aggregate(
+            [...aggregationPipeline, ...buildQuestionListRowStages()],
+            questionListIndexHint(filter, sortStage),
+          )
           .toArray(),
       ]);
       totalCount = matchingCount;
