@@ -13,7 +13,9 @@ MINIMAX_BASE_URL = os.getenv("MINIMAX_BASE_URL", "https://api.minimax.io/v1")
 MINIMAX_API_KEY = os.getenv("MINIMAX_API_KEY", "")
 MINIMAX_MODEL = os.getenv("MINIMAX_MODEL", "MiniMax-M4")
 
-# Bodhan AI translates English answers into Indian languages. Without a key, MiniMax does.
+# MiniMax translates English answers into Indian languages. Set BODHAN_TRANSLATE_ENABLED=true
+# (with a key) to try Bodhan AI first; its rate limit is too low for many users at once.
+BODHAN_TRANSLATE_ENABLED = os.getenv("BODHAN_TRANSLATE_ENABLED", "false").strip().lower() == "true"
 BODHAN_TRANSLATE_API_KEY = os.getenv("BODHAN_TRANSLATE_API_KEY", "")
 BODHAN_TRANSLATE_URL = os.getenv(
     "BODHAN_TRANSLATE_URL", "https://api.bodhan.ai/v1/chat/completions"
@@ -33,6 +35,10 @@ DAILY_PRICE_MODEL = MINIMAX_MODEL  # Intent & synthesis use MiniMax
 
 MINIMAX_MAX_TOKENS = int(os.getenv("MINIMAX_MAX_TOKENS", "4096"))
 MINIMAX_TIMEOUT = float(os.getenv("MINIMAX_TIMEOUT", "60.0"))
+# Limits for one piece of a translation. MiniMax-M4 always thinks, and its thinking uses
+# the same token limit; 10,000 tokens take about 90 seconds, so the timeout is longer too.
+MINIMAX_TRANSLATE_MAX_TOKENS = int(os.getenv("MINIMAX_TRANSLATE_MAX_TOKENS", "10000"))
+MINIMAX_TRANSLATE_TIMEOUT = float(os.getenv("MINIMAX_TRANSLATE_TIMEOUT", "100.0"))
 
 
 

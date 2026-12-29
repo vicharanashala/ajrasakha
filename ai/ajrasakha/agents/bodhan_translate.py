@@ -7,11 +7,16 @@ the planner LLM: Bodhan mistranslates farm terms there (yellow rust became "yell
 from __future__ import annotations
 
 import logging
+import time
 from typing import Optional
 
 import httpx
 
-from ajrasakha.agents.config import BODHAN_TRANSLATE_API_KEY, BODHAN_TRANSLATE_URL
+from ajrasakha.agents.config import (
+    BODHAN_TRANSLATE_API_KEY,
+    BODHAN_TRANSLATE_ENABLED,
+    BODHAN_TRANSLATE_URL,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +24,10 @@ _MODEL = "indic-translate"
 _TIMEOUT_SECONDS = 30.0
 # Long inputs can come back with lines missing, so the text is sent in small pieces.
 _CHUNK_CHARS = 1000
+# How long to leave Bodhan alone after a 429 that does not say.
+_DEFAULT_RETRY_AFTER_SECONDS = 60.0
+# time.monotonic() until which Bodhan is rate limited. Shared by all requests in the process.
+_blocked_until = 0.0
 
 _LANGUAGE_CODES = {
     "assamese": "as",
@@ -64,7 +73,7 @@ def bodhan_target(vocal_language: str, script_language: str) -> Optional[tuple[s
     return _SCRIPT_CODES.get((code, script), code), "native"
 
 
-def _split_into_chunks(text: str) -> list[str]:
+def split_into_chunks(text: str) -> list[str]:
     """Group whole lines into pieces of about _CHUNK_CHARS characters."""
     chunks: list[str] = []
     current = ""
@@ -78,6 +87,17 @@ def _split_into_chunks(text: str) -> list[str]:
     return chunks
 
 
+def _block_after_rate_limit(response: httpx.Response) -> None:
+    """Stop calling Bodhan for as long as its 429 response asks."""
+    global _blocked_until
+    try:
+        seconds = float(response.headers.get("retry-after", ""))
+    except ValueError:
+        seconds = _DEFAULT_RETRY_AFTER_SECONDS
+    _blocked_until = time.monotonic() + seconds
+    logger.warning("Bodhan rate limit reached; not calling it for %.0f seconds", seconds)
+
+
 def _line_count(text: str) -> int:
     return sum(1 for line in text.splitlines() if line.strip())
 
@@ -86,14 +106,18 @@ async def translate_with_bodhan(
     text: str, vocal_language: str, script_language: str
 ) -> Optional[str]:
     """Translate English text. None means the caller should use another translator."""
+    if not BODHAN_TRANSLATE_ENABLED:
+        return None
     target = bodhan_target(vocal_language, script_language)
     if not BODHAN_TRANSLATE_API_KEY or target is None:
+        return None
+    if time.monotonic() < _blocked_until:
         return None
     language, script = target
     translated: list[str] = []
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS) as client:
-            for chunk in _split_into_chunks(text):
+            for chunk in split_into_chunks(text):
                 source = chunk.strip()
                 if not source:
                     translated.append(chunk)
@@ -108,6 +132,9 @@ async def translate_with_bodhan(
                         "script": script,
                     },
                 )
+                if response.status_code == 429:
+                    _block_after_rate_limit(response)
+                    return None
                 response.raise_for_status()
                 choice = response.json()["choices"][0]
                 result = (choice["message"]["content"] or "").strip()
