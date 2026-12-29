@@ -46,6 +46,7 @@ import {
   ReviewLevelTimeValue,
 } from '#root/modules/question/classes/transformers/QuestionLevel.js';
 import { buildQuestionFilter } from '#root/utils/buildQuestionFilter.js';
+import { delayedStatusClause, displayStatusExpr } from '#root/utils/delayedQuestion.js';
 import {
   AllocatedQuestionsBodyDto,
   DetailedQuestionsBodyDto,
@@ -1364,6 +1365,10 @@ export class QuestionRepository implements IQuestionRepository {
         // When status is 'static_dynamic', filter by tag field instead of status field
         if (status && status.toLowerCase() === 'static_dynamic') {
           filter.tag = { $regex: '^static_dynamic$', $options: 'i' };
+        } else if (status && status.toLowerCase() === 'delayed') {
+          // Same rule as the list marker and the status summary (see utils/delayedQuestion.ts).
+          if (!filter.$and) filter.$and = [];
+          filter.$and.push(delayedStatusClause());
         } else {
           caseInsensitiveStringFilter('status', status);
         }
@@ -7816,11 +7821,13 @@ export class QuestionRepository implements IQuestionRepository {
       }
     }
 
+    // Count overdue open questions as delayed, matching the list view (see utils/delayedQuestion.ts).
     const [statusResults, sourceResults] = await Promise.all([
       this.QuestionCollection.aggregate(
         [
           { $match: filter },
-          { $group: { _id: '$status', count: { $sum: 1 } } },
+          { $addFields: { displayStatus: displayStatusExpr() } },
+          { $group: { _id: '$displayStatus', count: { $sum: 1 } } },
           { $project: { _id: 0, status: '$_id', count: 1 } },
         ],
         { session },
