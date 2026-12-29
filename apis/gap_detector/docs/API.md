@@ -8,6 +8,7 @@ Interactive docs: `/docs` (Swagger) and `/redoc`.
 | `/health` | liveness; `?db=true` also pings MongoDB | `db` |
 | `/gaps/summary` | KPI block for the dashboard header (totals, coverage counts, top gap, critical count) | — |
 | `/gaps/report/latest` | the most recent gap report document (see shape below) | — |
+| `/gaps/report/latest/export` | download the ranked top gaps as CSV or Markdown (aggregates only) | `format` (`csv` default, `md`) |
 | `/gaps/reports` | list of past reports (id, dates, totals) | `limit` (≤ 100) |
 | `/gaps/clusters` | scored clusters for a run, best first | `run_id` (default latest), `limit`, `domain`, `state`, `crop` |
 | `/gaps/heatmap` | coverage cells for a run; `by_crop=true` returns the domain × state × crop view | `run_id`, `by_crop` |

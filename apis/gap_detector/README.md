@@ -38,7 +38,7 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 copy .env.example .env                       :: fill MONGODB_URI
 
-pytest                                       :: 21 tests, no network, no model download
+pytest                                       :: 22 tests, no network, no model download
 python -m pipeline.run_gap_report --dry-run  :: compute only (downloads the model once)
 python -m pipeline.run_gap_report            :: write clusters, heatmap, report to ace_insights
 

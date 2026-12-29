@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from collections import Counter
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from pymongo import DESCENDING
 
 from backend.app.db import (
@@ -39,6 +41,72 @@ def _latest_report() -> dict[str, Any]:
 @router.get("/report/latest")
 def latest_report() -> dict[str, Any]:
     return _latest_report()
+
+
+EXPORT_COLUMNS = [
+    "rank", "priority_level", "question_type", "queries", "farmers", "growth_rate",
+    "domains", "states", "crops", "recommended_action",
+]  # fmt: skip
+
+
+def _export_rows(report: dict[str, Any]) -> list[list[str]]:
+    return [
+        [
+            str(rank),
+            g["priority_level"],
+            g["cluster_name"],
+            str(g["size"]),
+            str(g["farmer_demand"]),
+            f"{g['growth_rate']:.2f}",
+            "; ".join(g["domains"]),
+            "; ".join(g["states"]),
+            "; ".join(g.get("crops") or []),
+            g["recommended_action"],
+        ]
+        for rank, g in enumerate(report["top_gaps"], start=1)
+    ]
+
+
+def _csv_safe(value: str) -> str:
+    """Stop spreadsheets from running text that came from farmer questions as a formula."""
+    is_number = value.lstrip("-").replace(".", "", 1).isdigit()
+    risky = value.startswith(("=", "+", "-", "@", "\t", "\r")) and not is_number
+    return f"'{value}" if risky else value
+
+
+def _md_safe(value: str) -> str:
+    return value.replace("|", "\\|").replace("\n", " ")
+
+
+@router.get("/report/latest/export")
+def export_latest_report(
+    format: Literal["csv", "md"] = Query("csv", description="csv or md (Markdown)"),
+) -> Response:
+    """Download the ranked top gaps of the latest report. Contains aggregates only."""
+    report = _latest_report()
+    rows = _export_rows(report)
+    if format == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(EXPORT_COLUMNS)
+        writer.writerows([_csv_safe(v) for v in row] for row in rows)
+        # The BOM makes Excel read Indian-language text as UTF-8.
+        body, media = "\ufeff" + buf.getvalue(), "text/csv; charset=utf-8"
+    else:
+        lines = [
+            f"# GDB Gap Report {report['run_id']}",
+            "",
+            "| " + " | ".join(EXPORT_COLUMNS) + " |",
+            "|" + "---|" * len(EXPORT_COLUMNS),
+            *("| " + " | ".join(_md_safe(v) for v in row) + " |" for row in rows),
+        ]
+        body, media = "\n".join(lines) + "\n", "text/markdown; charset=utf-8"
+    filename = f"gdb-gap-report-{report['run_id']}.{format}"
+    return Response(
+        body,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/reports")

@@ -1,3 +1,5 @@
+import csv
+import io
 from datetime import datetime, timedelta
 
 import torch
@@ -6,6 +8,7 @@ from fastapi.testclient import TestClient
 from backend.app.config import Settings
 from backend.app.ingest import load_disclaimer_queries, load_gdb_entries
 from backend.app.models import DisclaimerQuery
+from backend.app.routers.gaps import _csv_safe, _md_safe
 from backend.app.services import embeddings as emb
 from backend.app.services.clustering import (
     agglomerative_labels,
@@ -222,6 +225,15 @@ def test_gaps_api_serves_latest_report(mongo, monkeypatch):
     rep = client.get("/gaps/report/latest").json()
     assert rep["report_type"] == "weekly_gap_report" and rep["top_gaps"]
     assert client.get("/gaps/summary").json()["clusters_found"] == rep["clusters_found"]
+
+    export = client.get("/gaps/report/latest/export")
+    assert export.headers["content-type"].startswith("text/csv")
+    exported = list(csv.DictReader(io.StringIO(export.content.decode("utf-8-sig"))))
+    assert [r["question_type"] for r in exported] == [g["cluster_name"] for g in rep["top_gaps"]]
+    md = client.get("/gaps/report/latest/export", params={"format": "md"})
+    assert md.text.count("\n| ") == len(rep["top_gaps"]) + 1  # header row + one per gap
+    assert client.get("/gaps/report/latest/export", params={"format": "pdf"}).status_code == 422
+
     assert len(client.get("/gaps/clusters").json()) == rep["clusters_found"]
     assert client.get("/gaps/heatmap").json()["total_combinations"] > 0
     assert client.get("/gaps/reports").status_code == 200
@@ -239,3 +251,11 @@ def test_gaps_api_serves_latest_report(mongo, monkeypatch):
     assert all(wk in tr["weeks"] for series in tr["by_domain"].values() for wk in series)
     assert sum(n for series in tr["by_domain"].values() for n in series.values()) == 9
     assert client.get("/gaps/trends", params={"weeks": 1}).json()["weeks"] != tr["weeks"]
+
+
+def test_export_neutralises_formulas_and_table_breaks():
+    assert _csv_safe("=HYPERLINK(1)") == "'=HYPERLINK(1)"
+    assert _csv_safe("-2+3") == "'-2+3"
+    assert _csv_safe("-1.00") == "-1.00"  # growth rates stay numeric
+    assert _csv_safe("Wheat rust") == "Wheat rust"
+    assert _md_safe("a|b\nc") == "a\\|b c"
