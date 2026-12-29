@@ -28,8 +28,12 @@ Thumbs.db
 # Logs
 *.log
 node_modules/
+playwright-report/
+test-results/
 # Symlink to backend/node_modules (see backend/scripts/link-testers-dashboard-deps.js)
 testers-dashboard/backend/node_modules
+# Symlink to frontend/node_modules (see frontend/scripts/link-testers-dashboard-deps.js)
+testers-dashboard/frontend/node_modules
 
 # App Docker secrets and env
 .env
