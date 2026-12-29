@@ -15,6 +15,7 @@ from ajrasakha.evaluation.plan import evaluate_plan
 from ajrasakha.evaluation.answer_eval import evaluate_response_quality
 from ajrasakha.evaluation.validators.source_check import evaluate_source_attribution
 from ajrasakha.evaluation.validators.disclaimer_language import evaluate_disclaimer_language
+from ajrasakha.evaluation.score_store import save_scores, write_baseline
 from ajrasakha.evaluation.langsmith_trace import build_langsmith_trace_url
 
 
@@ -38,6 +39,7 @@ def run_case(case: dict, mode: str) -> dict:
 
     quality_result = evaluate_response_quality(
         result,
+        case,
         enabled=(mode == "live"),
     )
 
@@ -103,6 +105,9 @@ def main():
 
     output_file = f"evaluation_report_{args.mode}.csv"
     write_csv_report(results, output_file=output_file)
+    if args.mode == "live":
+        save_scores(results)
+        write_baseline(results)
     summary = build_summary(results)
     print("Summary:", summary)
 

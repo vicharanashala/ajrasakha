@@ -29,6 +29,8 @@ dependencies = [
     "motor>=3.7.1",
     "rapidfuzz>=3.0.0",
     "unicodedataplus>=16.0.0",
+    "deepeval>=4.3.7",
+    "psycopg[binary]>=3.3.11",
 ]
 
 [build-system]

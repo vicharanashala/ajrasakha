@@ -268,6 +268,7 @@ def run_live_case(case: dict) -> dict:
         "graph_status": graph_status,
         "latency_seconds": round(time.time() - start_time, 2),
         "response_text": extraction_source[:500],
+        "_values_payload": last_values_payload,
         "error": error[:500],
         "trace": {
             "nodes": observed_nodes,
