@@ -14,11 +14,17 @@ services:
       - JENKINS_URL=${JENKINS_URL:-http://localhost:8080/}
       - GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER:-vicharanashala}
       - GITHUB_REPO_NAME=${GITHUB_REPO_NAME:-ajrasakha}
+      - ACC_GITHUB_REPO_OWNER=${ACC_GITHUB_REPO_OWNER:-vicharanashala}
+      - ACC_GITHUB_REPO_NAME=${ACC_GITHUB_REPO_NAME:-acc-ajrasakha}
       - GITHUB_USERNAME=${GITHUB_USERNAME:-x-access-token}
       - GITHUB_TOKEN=${GITHUB_TOKEN:-}
       - GITHUB_SCAN_INTERVAL=${GITHUB_SCAN_INTERVAL:-15m}
+      - ACC_GITHUB_SCAN_INTERVAL=${ACC_GITHUB_SCAN_INTERVAL:-15m}
       - LAYER3_CRON=${LAYER3_CRON:-H 2 * * *}
+      - LAYER3_BRANCH=${LAYER3_BRANCH:-*/main}
+      - ACC_LAYER3_BRANCH=${ACC_LAYER3_BRANCH:-*/main}
       - LOCAL_DEV_BRANCH=${LOCAL_DEV_BRANCH:-*/feat/jenkins-testing-integration}
+      - ACC_LOCAL_DEV_BRANCH=${ACC_LOCAL_DEV_BRANCH:-*/feat/jenkins-testing-pipeline}
       - JAVA_OPTS=-Djenkins.install.runSetupWizard=false -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true
       - PYTHON_BIN=/opt/ajrasakha-venv/bin/python
       - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
@@ -27,6 +33,8 @@ services:
       - pnpm_store:/var/jenkins_home/.local/share/pnpm/store
       # Optional local mount for offline testing via ajrasakha-local-dev (remove in pure remote prod)
       - ../../:/repo-origin:ro
+      # Optional local mount for offline ACC testing via acc-ajrasakha-local-dev
+      # - ../../../annam.ai/ACC/acc-ajrasakha:/acc-repo-origin:ro
     restart: unless-stopped
 
 volumes:

@@ -439,7 +439,7 @@ test('classifyChangedFile covers shared backend repos, frontend components/hooks
 
   const acc = classifyChangedFile('acc/acc-backend/src/modules/auth/services/JwtAuthService.ts');
   assert.equal(acc.supported, false);
-  assert.match(acc.reason, /acc\/ has no Vitest test runner/);
+  assert.match(acc.reason, /standalone repository vicharanashala\/acc-ajrasakha/);
 });
 
 test('detectLlmProvider defaults Gemini to gemini-3.1-flash-lite and dry-run skips LLM unless --llm is set', async () => {

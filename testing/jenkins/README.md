@@ -4,7 +4,7 @@ This directory packages a self-hosted Jenkins controller and build agent with No
 
 ## Automated 3-Layer Execution Model
 
-`casc.yaml` automatically provisions two production jobs (plus a local-only helper when `/repo-origin` is mounted):
+`casc.yaml` automatically provisions three production jobs (plus optional local-only helpers when host repos are mounted):
 
 1. **`Ajrasakha PR & Branch CI (Layers 1 & 2)`** (`ajrasakha-pr-pipeline`, Multibranch Pipeline)
    - Automatically discovers GitHub Pull Requests (`originPullRequests` + trusted fork PRs) and branches for `vicharanashala/ajrasakha`.
@@ -16,9 +16,18 @@ This directory packages a self-hosted Jenkins controller and build agent with No
    - Runs on a cron schedule (`LAYER3_CRON`, default `H 2 * * *` / `02:00 UTC` nightly) against `main`.
    - Executes **Layer 3 (`npm run test:layer3:synthetic`)** independently so full E2E synthetic verification is never blocked by Layer 1.
 
-3. **`Ajrasakha Local Dev Suite (/repo-origin)`** (`ajrasakha-local-dev`, optional)
-   - Provisioned automatically when `/repo-origin/.git` is mounted (local Docker Compose demo).
-   - Defaults to `LOCAL_DEV_BRANCH=*/feat/jenkins-testing-integration`; in this local mode, `ajrasakha-layer3-nightly` also reads `/repo-origin` so both Layer 1/2 (`ajrasakha-local-dev`) and Layer 3 (`ajrasakha-layer3-nightly`) can be demonstrated immediately without GitHub credentials.
+3. **`ACC Ajrasakha PR & Branch CI (Layers 1 & 2)`** (`acc-ajrasakha-pr-pipeline`, Multibranch Pipeline)
+   - Automatically discovers GitHub Pull Requests and branches for the standalone `vicharanashala/acc-ajrasakha` repository (configurable via `ACC_GITHUB_REPO_OWNER` / `ACC_GITHUB_REPO_NAME`).
+   - Runs `acc-ajrasakha`'s root `Jenkinsfile` with path-filtered **Layer 1** (`acc-backend/` & `acc-frontend/` build + Vitest + HTML/MD reports) and **Layer 2** cross-boundary contract gate.
+   - Changes in `ajrasakha` trigger only `ajrasakha-pr-pipeline`; changes in `acc-ajrasakha` trigger only `acc-ajrasakha-pr-pipeline`.
+
+4. **`ACC Ajrasakha Layer 3 Scheduled E2E`** (`acc-ajrasakha-layer3-nightly`, Pipeline)
+   - Runs on the same cron schedule (`LAYER3_CRON`, default `H 2 * * *` / `02:00 UTC` nightly) against `acc-ajrasakha` `main`.
+   - Executes **Layer 3** (`node testing/e2e-synthetic/synthetic-acc-journey.js`) independently so E2E verification is never blocked by Layer 1.
+
+5. **`Ajrasakha Local Dev Suite (/repo-origin)` & `ACC Ajrasakha Local Dev Suite (/acc-repo-origin)`** (optional)
+   - Provisioned automatically when `/repo-origin/.git` or `/acc-repo-origin/.git` is mounted (local Docker Compose demo).
+   - Defaults to `LOCAL_DEV_BRANCH=*/feat/jenkins-testing-integration` and `ACC_LOCAL_DEV_BRANCH=*/feat/jenkins-testing-pipeline`; in local mode, `ajrasakha-layer3-nightly` also reads `/repo-origin` so pipelines can be demonstrated immediately without GitHub credentials.
 
 ---
 
@@ -48,6 +57,8 @@ This directory packages a self-hosted Jenkins controller and build agent with No
    JENKINS_URL=https://ci.your-domain.example/
    GITHUB_REPO_OWNER=vicharanashala
    GITHUB_REPO_NAME=ajrasakha
+   ACC_GITHUB_REPO_OWNER=vicharanashala
+   ACC_GITHUB_REPO_NAME=acc-ajrasakha
    GITHUB_USERNAME=x-access-token
    GITHUB_TOKEN=<github-pat-with-repo-and-commit-status-scopes>
    ```
@@ -58,13 +69,13 @@ This directory packages a self-hosted Jenkins controller and build agent with No
    docker compose -f testing/jenkins/docker-compose.yml up -d --build
    ```
 
-3. **Connect GitHub Webhooks for instant PR triggers**:
+3. **Connect GitHub Webhooks for instant PR triggers (on BOTH repositories)**:
    - Ensure Jenkins is reachable over HTTPS (`JENKINS_URL`).
-   - In GitHub repository **Settings -> Webhooks -> Add webhook**:
+   - Configure the same webhook in **both** `vicharanashala/ajrasakha` **and** `vicharanashala/acc-ajrasakha` under **Settings -> Webhooks -> Add webhook**:
      - **Payload URL:** `https://ci.your-domain.example/github-webhook/`
      - **Content type:** `application/json`
      - **Events:** Select **Let me select individual events** -> check **Pull requests** and **Pushes**.
-   - As a safety net, `ajrasakha-pr-pipeline` also performs a periodic folder scan every `GITHUB_SCAN_INTERVAL` (default `15m`).
+   - As a safety net, both `ajrasakha-pr-pipeline` and `acc-ajrasakha-pr-pipeline` also perform a periodic folder scan every `GITHUB_SCAN_INTERVAL` / `ACC_GITHUB_SCAN_INTERVAL` (default `15m`).
 
 4. **Require the Jenkins check in GitHub Branch Protection**:
    - In GitHub **Settings -> Branches -> Branch protection rules (`main`)**, enable **Require status checks to pass before merging** and select the Jenkins PR check (`continuous-integration/jenkins/pr-merge`).

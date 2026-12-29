@@ -182,11 +182,11 @@ export function classifyChangedFile(filePath) {
     return { supported: false, reason: 'non-source or existing test file', filePath: norm };
   }
 
-  // 0. ACC apps currently lack a Vitest runner / node_modules setup
+  // 0. ACC app codebase moved to the standalone vicharanashala/acc-ajrasakha repo
   if (norm.startsWith('acc/')) {
     return {
       supported: false,
-      reason: 'acc/ has no Vitest test runner configured yet (acc-backend and acc-frontend lack vitest)',
+      reason: 'acc/ moved to standalone repository vicharanashala/acc-ajrasakha (with its own Jenkinsfile and Vitest suites)',
       filePath: norm,
     };
   }

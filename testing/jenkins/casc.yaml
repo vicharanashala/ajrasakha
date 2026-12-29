@@ -44,12 +44,20 @@ jobs:
   - script: |
       def repoOwnerName = System.getenv('GITHUB_REPO_OWNER') ?: 'vicharanashala'
       def repoName = System.getenv('GITHUB_REPO_NAME') ?: 'ajrasakha'
+      def accRepoOwnerName = System.getenv('ACC_GITHUB_REPO_OWNER') ?: repoOwnerName
+      def accRepoName = System.getenv('ACC_GITHUB_REPO_NAME') ?: 'acc-ajrasakha'
       def hasGithubToken = (System.getenv('GITHUB_TOKEN') ?: '').trim().length() > 0
       def scanInterval = System.getenv('GITHUB_SCAN_INTERVAL') ?: '15m'
+      def accScanInterval = System.getenv('ACC_GITHUB_SCAN_INTERVAL') ?: scanInterval
       def layer3Cron = System.getenv('LAYER3_CRON') ?: 'H 2 * * *'
+      def layer3BranchEnv = System.getenv('LAYER3_BRANCH') ?: '*/main'
+      def accLayer3BranchEnv = System.getenv('ACC_LAYER3_BRANCH') ?: '*/main'
       def hasLocalOrigin = new File('/repo-origin/.git').exists()
+      def hasAccLocalOrigin = new File('/acc-repo-origin/.git').exists()
       def localBranch = System.getenv('LOCAL_DEV_BRANCH') ?: '*/feat/jenkins-testing-integration'
+      def accLocalBranch = System.getenv('ACC_LOCAL_DEV_BRANCH') ?: '*/feat/jenkins-testing-pipeline'
       def githubRepoUrl = 'https://github.com/' + repoOwnerName + '/' + repoName + '.git'
+      def accGithubRepoUrl = 'https://github.com/' + accRepoOwnerName + '/' + accRepoName + '.git'
 
       multibranchPipelineJob('ajrasakha-pr-pipeline') {
         displayName('Ajrasakha PR & Branch CI (Layers 1 & 2)')
@@ -103,7 +111,7 @@ jobs:
       }
 
       def layer3RepoUrl = hasLocalOrigin ? 'file:///repo-origin' : githubRepoUrl
-      def layer3Branch = hasLocalOrigin ? localBranch : '*/main'
+      def layer3Branch = hasLocalOrigin ? localBranch : layer3BranchEnv
 
       pipelineJob('ajrasakha-layer3-nightly') {
         displayName('Ajrasakha Layer 3 Scheduled E2E')
@@ -142,6 +150,106 @@ jobs:
                     url('file:///repo-origin')
                   }
                   branch(localBranch)
+                }
+              }
+              scriptPath('Jenkinsfile')
+              lightweight(false)
+            }
+          }
+        }
+      }
+
+      multibranchPipelineJob('acc-ajrasakha-pr-pipeline') {
+        displayName('ACC Ajrasakha PR & Branch CI (Layers 1 & 2)')
+        description('Triggers automatically on PRs and pushes to the standalone acc-ajrasakha repository: runs path-filtered Layer 1 (acc-backend & acc-frontend Vitest) + Layer 2 cross-boundary contract gate.')
+        branchSources {
+          branchSource {
+            source {
+              github {
+                id('acc-ajrasakha-github-pr')
+                repoOwner(accRepoOwnerName)
+                repository(accRepoName)
+                repositoryUrl(accGithubRepoUrl)
+                configuredByUrl(false)
+                if (hasGithubToken) {
+                  credentialsId('github-pat')
+                }
+                traits {
+                  gitHubBranchDiscovery {
+                    strategyId(1)
+                  }
+                  gitHubPullRequestDiscovery {
+                    strategyId(1)
+                  }
+                }
+              }
+            }
+          }
+        }
+        configure { node ->
+          def traits = node / 'sources' / 'data' / 'jenkins.branch.BranchSource' / 'source' / 'traits'
+          traits << 'org.jenkinsci.plugins.github_branch_source.ForkPullRequestDiscoveryTrait' {
+            strategyId(1)
+            trust(class: 'org.jenkinsci.plugins.github_branch_source.ForkPullRequestDiscoveryTrait$TrustPermission')
+          }
+        }
+        triggers {
+          periodicFolderTrigger {
+            interval(accScanInterval)
+          }
+        }
+        factory {
+          workflowBranchProjectFactory {
+            scriptPath('Jenkinsfile')
+          }
+        }
+        orphanedItemStrategy {
+          discardOldItems {
+            numToKeep(20)
+          }
+        }
+      }
+
+      def accLayer3RepoUrl = hasAccLocalOrigin ? 'file:///acc-repo-origin' : accGithubRepoUrl
+      def accLayer3Branch = hasAccLocalOrigin ? accLocalBranch : accLayer3BranchEnv
+
+      pipelineJob('acc-ajrasakha-layer3-nightly') {
+        displayName('ACC Ajrasakha Layer 3 Scheduled E2E')
+        description('Scheduled end-to-end synthetic call-centre journey verification for the standalone acc-ajrasakha repository.')
+        triggers {
+          cron(layer3Cron)
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote {
+                  url(accLayer3RepoUrl)
+                  if (!hasAccLocalOrigin && hasGithubToken) {
+                    credentials('github-pat')
+                  }
+                }
+                branch(accLayer3Branch)
+              }
+            }
+            scriptPath('Jenkinsfile')
+            lightweight(!hasAccLocalOrigin)
+          }
+        }
+      }
+
+      if (hasAccLocalOrigin) {
+        pipelineJob('acc-ajrasakha-local-dev') {
+          displayName('ACC Ajrasakha Local Dev Suite (/acc-repo-origin)')
+          description('Local-only pipeline reading the host-mounted /acc-repo-origin directory for offline testing.')
+          definition {
+            cpsScm {
+              scm {
+                git {
+                  remote {
+                    url('file:///acc-repo-origin')
+                  }
+                  branch(accLocalBranch)
                 }
               }
               scriptPath('Jenkinsfile')
