@@ -8,6 +8,15 @@ on:
     branches:
       - main
       - staging
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'ai/**'
+      - 'mcp/**'
+      - 'gdb-draft/**'
+      - 'apis/**'
+      - 'testing/e2e-synthetic/**'
+      - '.github/workflows/e2e-synthetic-flow.yml'
   workflow_dispatch:
     inputs:
       verbose:
@@ -50,7 +59,7 @@ jobs:
 
       - name: Install Python E2E Pipeline Dependencies
         run: |
-          uv pip install --system fastapi pydantic httpx python-dotenv pymongo fastmcp uvicorn langchain-core requests
+          uv pip install --system fastapi pydantic httpx httpx2 aiohttp pypdf wordfreq python-dotenv pymongo fastmcp uvicorn langchain-core requests
 
       - name: Execute Layer 3 Agentic Synthetic Flow
         run: node testing/e2e-synthetic/synthetic-farmer-journey.js

@@ -1,4 +1,4 @@
-FROM jenkins/jenkins:lts-jdk17
+FROM jenkins/jenkins:lts-jdk21
 
 USER root
 
@@ -60,8 +60,8 @@ RUN uv python install 3.12 \
        google-cloud-storage \
        yagmail
 
-# Isolated venv for gdb-draft: anara_client.py requires mcp>=2.0 (AuthorizationCodeResult),
-# whereas ai/ requires mcp<2.0 for langchain-mcp-adapters compatibility.
+# gdb-draft needs mcp 2.x, which conflicts with the mcp<2.0 pin above, so it gets its own venv.
+# Keep in sync with gdb-draft/requirements.txt (outside this build context).
 RUN uv venv --python 3.12 /opt/gdb-draft-venv \
     && uv pip install --python /opt/gdb-draft-venv/bin/python \
        pytest \
@@ -75,8 +75,8 @@ RUN uv venv --python 3.12 /opt/gdb-draft-venv \
        python-dotenv \
        pydantic \
        pypdf \
-       pymongo \
-       "mcp>=2.0"
+       "mcp>=2.0" \
+       pymongo
 
 # Pre-install Playwright Chromium + system deps for Layer 1 APIs UI tests
 RUN npx --yes playwright@1.65.0 install --with-deps chromium \

@@ -12,6 +12,7 @@ services:
       - JENKINS_ADMIN_USER=${JENKINS_ADMIN_USER:-admin}
       - JENKINS_ADMIN_PASSWORD=${JENKINS_ADMIN_PASSWORD:-ajrasakha-admin}
       - JENKINS_URL=${JENKINS_URL:-http://localhost:8080/}
+      - JENKINS_NUM_EXECUTORS=${JENKINS_NUM_EXECUTORS:-4}
       - GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER:-vicharanashala}
       - GITHUB_REPO_NAME=${GITHUB_REPO_NAME:-ajrasakha}
       - ACC_GITHUB_REPO_OWNER=${ACC_GITHUB_REPO_OWNER:-vicharanashala}
@@ -27,6 +28,7 @@ services:
       - ACC_LOCAL_DEV_BRANCH=${ACC_LOCAL_DEV_BRANCH:-*/feat/jenkins-testing-pipeline}
       - JAVA_OPTS=-Djenkins.install.runSetupWizard=false -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true
       - PYTHON_BIN=/opt/ajrasakha-venv/bin/python
+      - GDB_DRAFT_PYTHON_BIN=/opt/gdb-draft-venv/bin/python
       - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
     volumes:
       - jenkins_home:/var/jenkins_home

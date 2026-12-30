@@ -371,7 +371,7 @@ export function runEdgeCasesSuite(rootDir, record) {
       'Live-Service:Python-Runtime',
       'FastAPI TestClient JSON Output',
       'FAIL',
-      `Invalid output from python_edge_runner.py (exit=${execRes.status}): ${(execRes.stderr || execRes.stdout || '').slice(0, 300)}`
+      `Invalid output from python_edge_runner.py (exit=${execRes.status}): ${(execRes.stderr || execRes.stdout || '').slice(-600)}`
     );
     return;
   }
