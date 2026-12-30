@@ -16,6 +16,8 @@ jenkins:
         env:
           - key: "PYTHON_BIN"
             value: "/opt/ajrasakha-venv/bin/python"
+          - key: "GDB_DRAFT_PYTHON_BIN"
+            value: "/opt/gdb-draft-venv/bin/python"
           - key: "PLAYWRIGHT_BROWSERS_PATH"
             value: "/ms-playwright"
           - key: "CI"

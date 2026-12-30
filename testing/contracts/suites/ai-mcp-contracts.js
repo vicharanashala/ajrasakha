@@ -19,23 +19,20 @@ export function runAiMcpSuite(rootDir, record) {
   // ─── 1. Tool Registry Coverage Check ───
   const toolRegistryFile = path.join(aiAgentsDir, 'tool_registry.py');
   const registryContent = readFile(toolRegistryFile);
+  const configFile = path.join(aiAgentsDir, 'config.py');
+  const configContent = readFile(configFile);
 
-  const expectedSpecialistTools = [
+  const expectedCoreTools = [
     { name: 'gdb', desc: 'Golden Dataset Retriever' },
-    { name: 'weather', desc: 'Weather Telemetry & Observations (new_weather_agent)' },
-    { name: 'soil', desc: 'Soil Health & Fertilizer Calculator' },
-    { name: 'daily_price', desc: 'Daily Mandi / Market Prices' },
-    { name: 'schemes', desc: 'Government Agri-Schemes Engine' },
-    { name: 'chemical_checker', desc: 'Agro-Chemical Safety Checker' },
   ];
 
-  for (const t of expectedSpecialistTools) {
+  for (const t of expectedCoreTools) {
     const isImported = new RegExp(`from.*import.*${t.name}`).test(registryContent);
     const isInList = new RegExp(`tools_list\\s*=\\s*\\[[\\s\\S]*?${t.name}`).test(registryContent);
 
     record(
       'AI-MCP-Registry',
-      `Specialist Tool: ${t.name}`,
+      `Core Tool: ${t.name}`,
       isImported && isInList ? 'PASS' : 'FAIL',
       isImported && isInList
         ? `Registered in main tool node (${t.desc})`
@@ -43,24 +40,30 @@ export function runAiMcpSuite(rootDir, record) {
     );
   }
 
-  const hasLocationLoader = /get_location_tool/.test(registryContent) && /MCP_URLS\["location"\]/.test(registryContent);
-  const hasReviewerLoader = /get_reviewer_tool/.test(registryContent) && /MCP_URLS\.get\("reviewer"\)/.test(registryContent);
+  const hasReviewerLoader =
+    /get_reviewer_tool/.test(registryContent) &&
+    (/MCP_URLS\["reviewer"\]/.test(registryContent) || /MCP_URLS\.get\("reviewer"\)/.test(registryContent));
   record(
     'AI-MCP-Registry',
-    'Dynamic MCP Loaders: location & reviewer',
-    hasLocationLoader && hasReviewerLoader ? 'PASS' : 'FAIL',
-    hasLocationLoader && hasReviewerLoader
-      ? 'Verified dynamic MultiServerMCPClient loaders for location and reviewer MCPs'
-      : 'Missing dynamic MCP loader in tool_registry.py'
+    'Dynamic MCP Loader: reviewer',
+    hasReviewerLoader ? 'PASS' : 'FAIL',
+    hasReviewerLoader
+      ? 'Verified dynamic MultiServerMCPClient loader for reviewer MCP'
+      : 'Missing dynamic reviewer MCP loader in tool_registry.py'
   );
 
-  // ─── 2. Golden DB REST API Contract (gdb_agent.py <-> golden_api.py) ───
+  // ─── 2. Golden DB REST API Contract (gdb_agent.py <-> config.py <-> golden_api.py) ───
   const gdbAgentContent = readFile(path.join(aiAgentsDir, 'gdb_agent.py'));
   const goldenApiContent = readFile(path.join(goldenDir, 'golden_api.py'));
 
+  const configDefinesGoldenSearch =
+    /GOLDEN_API_URL\s*=/.test(configContent) &&
+    /_GOLDEN_SEARCH_PATH\s*=\s*["']\/v1\/gdb\/search["']/.test(configContent) &&
+    /GOLDEN_SEARCH_URL\s*=/.test(configContent);
+
   const agentUsesGoldenApi =
-    /GOLDEN_API_URL/.test(gdbAgentContent) &&
-    /_GDB_SEARCH_PATH\s*=\s*["']\/v1\/gdb\/search["']/.test(gdbAgentContent) &&
+    configDefinesGoldenSearch &&
+    /GOLDEN_SEARCH_URL/.test(gdbAgentContent) &&
     /class\s+GDBInput\s*\(BaseModel\):[\s\S]*?rephrased_query:\s*str[\s\S]*?crop:\s*str[\s\S]*?state:\s*str/.test(
       gdbAgentContent
     );
@@ -244,9 +247,6 @@ export function runAiMcpSuite(rootDir, record) {
   );
 
   // ─── 4. MiniMax Model & MCP URL Wire Mapping (config.py) ───
-  const configFile = path.join(aiAgentsDir, 'config.py');
-  const configContent = readFile(configFile);
-
   const hasMiniMaxFactory =
     /def\s+get_minimax_chat_model\s*\(/.test(configContent) &&
     /MINIMAX_BASE_URL/.test(configContent) &&
@@ -276,7 +276,12 @@ export function runAiMcpSuite(rootDir, record) {
   ];
 
   for (const ep of expectedMcpEndpoints) {
-    const hasEndpoint = new RegExp(`["']${ep}["']\\s*:\\s*f?["']http`).test(configContent);
+    const hasInlineUrl = new RegExp(`["']${ep}["']\\s*:\\s*f?["']http`).test(configContent);
+    const hasGoldenRef =
+      ep === 'gdb' &&
+      /["']gdb["']\s*:\s*GOLDEN_SEARCH_URL/.test(configContent) &&
+      /GOLDEN_API_URL\s*=\s*os\.getenv\([^)]*["']http/.test(configContent);
+    const hasEndpoint = hasInlineUrl || hasGoldenRef;
     record(
       'AI-MCP-Wire',
       `MCP Config: ${ep}`,

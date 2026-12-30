@@ -191,7 +191,7 @@ export function runBackendFrontendSuite(rootDir, record) {
     { method: 'GET', path: '/users/all', desc: 'All active users directory' },
     { method: 'GET', path: '/users/moderators', desc: 'Active moderators list' },
     { method: 'GET', path: '/users/by-role', desc: 'Filter system users by role' },
-    { method: 'GET', path: '/users/call-agents', desc: 'ACC telephony call agents status' },
+    // Note: GET /users/call-agents moved to standalone acc-ajrasakha repo (verified in acc-ajrasakha/testing/contracts/validate-contracts.js).
   ];
 
   for (const ep of userEndpoints) {

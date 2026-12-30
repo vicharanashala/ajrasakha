@@ -66,14 +66,16 @@ RUN uv venv --python 3.12 /opt/gdb-draft-venv \
     && uv pip install --python /opt/gdb-draft-venv/bin/python \
        pytest \
        pytest-asyncio \
+       pytest-mock \
        fastapi \
        uvicorn \
        requests \
+       httpx \
+       httpx2 \
        python-dotenv \
        pydantic \
        pypdf \
        "mcp>=2.0" \
-       httpx2 \
        pymongo
 
 # Pre-install Playwright Chromium + system deps for Layer 1 APIs UI tests
