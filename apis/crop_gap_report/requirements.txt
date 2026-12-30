@@ -1,0 +1,4 @@
+scikit-learn>=1.4
+pymongo>=4.6
+fastapi>=0.110
+uvicorn>=0.29
