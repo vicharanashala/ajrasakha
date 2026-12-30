@@ -19,7 +19,7 @@ import json
 import os
 import sys
 import types
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -439,24 +439,25 @@ def test_answer_check_and_golden_api(results: list[dict], TestClient) -> None:
                     stub.SentenceTransformer = MagicMock()
                     sys.modules[optional_mod] = stub
 
-        if "ajrasakha.tools.golden.golden_embeddings" not in sys.modules:
-            try:
-                __import__("ajrasakha.tools.golden.golden_embeddings")
-            except ImportError:
-                emb_stub = types.ModuleType("ajrasakha.tools.golden.golden_embeddings")
-                emb_stub.embed_text = AsyncMock(return_value=[0.0] * 1024)
-                sys.modules["ajrasakha.tools.golden.golden_embeddings"] = emb_stub
+        prev_env = {
+            k: os.environ.get(k)
+            for k in ("GOLDEN_MONGODB_URI", "GOLDEN_MONGODB_INDEX")
+        }
+        if not prev_env["GOLDEN_MONGODB_URI"]:
+            os.environ["GOLDEN_MONGODB_URI"] = "mongodb://localhost:27017/test"
+        if not prev_env["GOLDEN_MONGODB_INDEX"]:
+            os.environ["GOLDEN_MONGODB_INDEX"] = "test_vector_index"
 
-        def check_golden_api_contracts():
-            prev_env = {
-                k: os.environ.get(k)
-                for k in ("GOLDEN_MONGODB_URI", "GOLDEN_MONGODB_INDEX")
-            }
-            if not prev_env["GOLDEN_MONGODB_URI"]:
-                os.environ["GOLDEN_MONGODB_URI"] = "mongodb://localhost:27017/test"
-            if not prev_env["GOLDEN_MONGODB_INDEX"]:
-                os.environ["GOLDEN_MONGODB_INDEX"] = "test_vector_index"
-            try:
+        try:
+            if "ajrasakha.tools.golden.golden_embeddings" not in sys.modules:
+                try:
+                    __import__("ajrasakha.tools.golden.golden_embeddings")
+                except ImportError:
+                    emb_stub = types.ModuleType("ajrasakha.tools.golden.golden_embeddings")
+                    emb_stub.embed_text = AsyncMock(return_value=[0.0] * 1024)
+                    sys.modules["ajrasakha.tools.golden.golden_embeddings"] = emb_stub
+
+            def check_golden_api_contracts():
                 from ajrasakha.tools.golden import golden_api
 
                 client = TestClient(golden_api.app)
@@ -478,14 +479,14 @@ def test_answer_check_and_golden_api(results: list[dict], TestClient) -> None:
                     )
                     assert r400.status_code == 400, f"expected 400, got {r400.status_code}"
                 return "Verified Golden API /health 200, /v1/gdb/search 422, and duplicate-check 422/400"
-            finally:
-                for k, v in prev_env.items():
-                    if v is None:
-                        os.environ.pop(k, None)
-                    else:
-                        os.environ[k] = v
 
-        run_check(results, "Live-Service:golden_api", "Search 422 & Duplicate Check 400 Gates", check_golden_api_contracts)
+            run_check(results, "Live-Service:golden_api", "Search 422 & Duplicate Check 400 Gates", check_golden_api_contracts)
+        finally:
+            for k, v in prev_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 def main() -> int:
@@ -504,11 +505,14 @@ def main() -> int:
         return 0
 
     results: list[dict] = []
-    test_weather_apis(results, TestClient)
-    test_mandi_apis(results, TestClient)
-    test_writing_assistant(results, TestClient)
-    test_gdb_draft(results, TestClient)
-    test_answer_check_and_golden_api(results, TestClient)
+    # Redirect stdout from imported microservices (e.g., logging/print) to stderr
+    # so the final JSON payload printed below is never corrupted.
+    with redirect_stdout(sys.stderr):
+        test_weather_apis(results, TestClient)
+        test_mandi_apis(results, TestClient)
+        test_writing_assistant(results, TestClient)
+        test_gdb_draft(results, TestClient)
+        test_answer_check_and_golden_api(results, TestClient)
 
     print(json.dumps({"available": True, "python": sys.executable, "results": results}))
     return 1 if any(r["status"] == "FAIL" for r in results) else 0

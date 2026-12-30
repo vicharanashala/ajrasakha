@@ -266,82 +266,40 @@ pipeline {
 
   post {
     always {
-      junit allowEmptyResults: true,
-            testResults: 'ai/reports/pytest-report.xml,mcp/reports/pytest-report.xml,gdb-draft/reports/pytest-report.xml'
+      script {
+        try {
+          junit allowEmptyResults: true,
+                testResults: 'ai/reports/pytest-report.xml,mcp/reports/pytest-report.xml,gdb-draft/reports/pytest-report.xml'
 
-      publishHTML(target: [
-        allowMissing: true,
-        alwaysLinkToLastBuild: true,
-        keepAll: true,
-        reportDir: 'backend/reports',
-        reportFiles: 'backend-verification-report.html',
-        reportName: 'L1 Backend Report'
-      ])
+          def htmlReports = [
+            [dir: 'backend/reports', file: 'backend-verification-report.html', name: 'L1 Backend Report'],
+            [dir: 'frontend/reports', file: 'frontend-verification-report.html', name: 'L1 Frontend Report'],
+            [dir: 'ai/reports', file: 'ai-agents-verification-report.html', name: 'L1 AI Agents Report'],
+            [dir: 'mcp/reports', file: 'mcp-validation-report.html', name: 'L1 MCP Validation Report'],
+            [dir: 'gdb-draft/reports', file: 'gdb-draft-verification-report.html', name: 'L1 GDB Draft Report'],
+            [dir: 'apis/testing/reports', file: 'qa-verification-report.html', name: 'L1 APIs QA Report'],
+            [dir: 'testing/contracts/reports', file: 'contracts-verification-report.html', name: 'L2 Cross-Boundary Contracts Report'],
+            [dir: 'testing/e2e-synthetic/reports', file: 'synthetic-journey-report.html', name: 'L3 E2E Synthetic Journey Report']
+          ]
 
-      publishHTML(target: [
-        allowMissing: true,
-        alwaysLinkToLastBuild: true,
-        keepAll: true,
-        reportDir: 'frontend/reports',
-        reportFiles: 'frontend-verification-report.html',
-        reportName: 'L1 Frontend Report'
-      ])
+          htmlReports.each { report ->
+            if (fileExists("${report.dir}/${report.file}")) {
+              publishHTML(target: [
+                allowMissing: false,
+                alwaysLinkToLastBuild: true,
+                keepAll: true,
+                reportDir: report.dir,
+                reportFiles: report.file,
+                reportName: report.name
+              ])
+            }
+          }
 
-      publishHTML(target: [
-        allowMissing: true,
-        alwaysLinkToLastBuild: true,
-        keepAll: true,
-        reportDir: 'ai/reports',
-        reportFiles: 'ai-agents-verification-report.html',
-        reportName: 'L1 AI Agents Report'
-      ])
-
-      publishHTML(target: [
-        allowMissing: true,
-        alwaysLinkToLastBuild: true,
-        keepAll: true,
-        reportDir: 'mcp/reports',
-        reportFiles: 'mcp-validation-report.html',
-        reportName: 'L1 MCP Validation Report'
-      ])
-
-      publishHTML(target: [
-        allowMissing: true,
-        alwaysLinkToLastBuild: true,
-        keepAll: true,
-        reportDir: 'gdb-draft/reports',
-        reportFiles: 'gdb-draft-verification-report.html',
-        reportName: 'L1 GDB Draft Report'
-      ])
-
-      publishHTML(target: [
-        allowMissing: true,
-        alwaysLinkToLastBuild: true,
-        keepAll: true,
-        reportDir: 'apis/testing/reports',
-        reportFiles: 'qa-verification-report.html',
-        reportName: 'L1 APIs QA Report'
-      ])
-
-      publishHTML(target: [
-        allowMissing: true,
-        alwaysLinkToLastBuild: true,
-        keepAll: true,
-        reportDir: 'testing/contracts/reports',
-        reportFiles: 'contracts-verification-report.html',
-        reportName: 'L2 Cross-Boundary Contracts Report'
-      ])
-
-      publishHTML(target: [
-        allowMissing: true,
-        alwaysLinkToLastBuild: true,
-        keepAll: true,
-        reportDir: 'testing/e2e-synthetic/reports',
-        reportFiles: 'synthetic-journey-report.html',
-        reportName: 'L3 E2E Synthetic Journey Report'
-      ])
-
-      archiveArtifacts allowEmptyArchive: true, artifacts: 'backend/reports/*.md,backend/reports/*.json,frontend/reports/*.md,frontend/reports/*.json,frontend/reports/*.log,ai/reports/*.md,ai/reports/*.json,mcp/reports/*.md,mcp/reports/*.json,gdb-draft/reports/*.md,gdb-draft/reports/*.json,apis/testing/reports/*.md,apis/testing/reports/*.html,apis/testing/reports/*.json,testing/contracts/reports/*.md,testing/contracts/reports/*.html,testing/e2e-synthetic/reports/*.md,testing/e2e-synthetic/reports/*.html'
+          archiveArtifacts allowEmptyArchive: true, artifacts: 'backend/reports/*.md,backend/reports/*.json,frontend/reports/*.md,frontend/reports/*.json,frontend/reports/*.log,ai/reports/*.md,ai/reports/*.json,mcp/reports/*.md,mcp/reports/*.json,gdb-draft/reports/*.md,gdb-draft/reports/*.json,apis/testing/reports/*.md,apis/testing/reports/*.html,apis/testing/reports/*.json,testing/contracts/reports/*.md,testing/contracts/reports/*.html,testing/e2e-synthetic/reports/*.md,testing/e2e-synthetic/reports/*.html'
+        } catch (err) {
+          echo "Post-build report publishing skipped (agent/workspace unavailable): ${err.message}"
+        }
+      }
     }
   }
 }

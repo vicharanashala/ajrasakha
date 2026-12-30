@@ -21,6 +21,7 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python \
     PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     PYTHON_BIN=/opt/ajrasakha-venv/bin/python \
+    GDB_DRAFT_PYTHON_BIN=/opt/gdb-draft-venv/bin/python \
     CASC_JENKINS_CONFIG=/usr/share/jenkins/ref/casc.yaml \
     JAVA_OPTS="-Djenkins.install.runSetupWizard=false -Dhudson.plugins.git.GitSCM.ALLOW_LOCAL_CHECKOUT=true"
 
@@ -59,9 +60,27 @@ RUN uv python install 3.12 \
        google-cloud-storage \
        yagmail
 
+# Isolated venv for gdb-draft: anara_client.py requires mcp>=2.0 (AuthorizationCodeResult),
+# whereas ai/ requires mcp<2.0 for langchain-mcp-adapters compatibility.
+RUN uv venv --python 3.12 /opt/gdb-draft-venv \
+    && uv pip install --python /opt/gdb-draft-venv/bin/python \
+       pytest \
+       pytest-asyncio \
+       pytest-mock \
+       fastapi \
+       uvicorn \
+       requests \
+       httpx \
+       httpx2 \
+       python-dotenv \
+       pydantic \
+       pypdf \
+       pymongo \
+       "mcp>=2.0"
+
 # Pre-install Playwright Chromium + system deps for Layer 1 APIs UI tests
 RUN npx --yes playwright@1.65.0 install --with-deps chromium \
-    && chown -R jenkins:jenkins /opt/ajrasakha-venv /opt/uv-python /ms-playwright
+    && chown -R jenkins:jenkins /opt/ajrasakha-venv /opt/gdb-draft-venv /opt/uv-python /ms-playwright
 
 # Pre-install Jenkins plugins + JCasC config + HTML Publisher CSP policy
 COPY plugins.txt /usr/share/jenkins/ref/plugins.txt
