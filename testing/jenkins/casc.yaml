@@ -11,10 +11,6 @@ jenkins:
   authorizationStrategy:
     loggedInUsersCanDoAnything:
       allowAnonymousRead: false
-  # Users whose public IP changes mid-session otherwise get random 403s (invalid crumb).
-  crumbIssuer:
-    standard:
-      excludeClientIPFromCrumb: true
   globalNodeProperties:
     - envVars:
         env:
