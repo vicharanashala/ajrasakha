@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import re
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -20,7 +22,8 @@ except ImportError:
 
 # ================= CONFIG =================
 
-API_KEY = "579b464db66ec23bdd000001d7142eeff5b24f194f92d9870b3571fd"
+# Secret: from the environment only, never from the source.
+API_KEY = os.getenv("DATA_GOV_IN_API_KEY", "").strip()
 RESOURCE_ID = "35985678-0d79-46b4-9ed6-6f13308a1d24"
 
 BASE_URL = f"https://api.data.gov.in/resource/{RESOURCE_ID}"
@@ -123,7 +126,14 @@ def _parse_dd_mm_yyyy(value: str) -> datetime | None:
 
 # ================= CORE REQUEST =================
 
+def _redact(text: Any) -> str:
+    """Hide the API key: request errors quote the full URL."""
+    return re.sub(r"(api-key=)[^&\s'\")]+", r"\1***", str(text))
+
+
 async def _request(params: dict[str, Any]) -> dict[str, Any]:
+    if not API_KEY:
+        return {"success": False, "error_type": "missing_api_key", "error": "DATA_GOV_IN_API_KEY is not set"}
     query = {
         "api-key": API_KEY,
         "format": "json",
@@ -181,7 +191,7 @@ async def _request(params: dict[str, Any]) -> dict[str, Any]:
                 return {
                     "success": False,
                     "error_type": "request_failed",
-                    "error": str(e),
+                    "error": _redact(e),
                 }
 
             await asyncio.sleep(0.5 * (2 ** i))

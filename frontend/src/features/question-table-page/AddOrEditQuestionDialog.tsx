@@ -7,6 +7,7 @@ import type {
 import {
   useEffect,
   useState,
+  useRef,
 } from "react";
 import {
   Dialog,
@@ -19,10 +20,12 @@ import {
   AlertCircle,
   Check,
   CheckCircle,
+  ChevronsUpDown,
   File,
   Flag,
   FlagTriangleRight,
   Info,
+  Loader2,
   MessageSquareText,
   PencilLine,
   Plus,
@@ -47,21 +50,33 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../../components/atoms/select";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "../../components/atoms/command";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../components/atoms/popover";
 import { Separator } from "../../components/atoms/separator";
 import { Input } from "../../components/atoms/input";
-import { CROPS, DOMAINS, SEASONS} from "../../components/MetaData";
-import { useGetAllCrops } from "@/hooks/api/crop/useGetAllCrops";
+import { CROPS, pae_domains, SEASONS} from "../../components/MetaData";
+import { useGetNormalisedCrops } from "@/hooks/api/crop/useGetNormalisedCrops";
 import { Label } from "@/components/atoms/label";
 import { Switch } from "@/components/atoms/switch";
 import { Checkbox } from "@/components/atoms/checkbox";
-import { TopLeftBadge, TopRightBadge } from "@/components/NewBadge";
 import { BulkUploadAllocationModal } from "./BulkUploadAllocationModal";
 import { toast } from "@/shared/components/toast";
 import { 
   useGetStates, 
   useGetDistricts
 } from "@/hooks/api/location/useLocations";
-
+const DOMAINS=pae_domains
 
 
 
@@ -81,6 +96,8 @@ interface AddOrEditQuestionDialogProps {
     formData?: FormData
   ) => void;
   question?: IDetailedQuestion | null;
+  /** True while the question being edited is still loading from the server. */
+  isLoadingQuestion?: boolean;
   userRole: UserRole;
   isLoadingAction: boolean;
   mode: "add" | "edit";
@@ -125,11 +142,11 @@ const CropSelect = ({
   placeholder?: string;
   onNormalisedCropResolved?: (canonicalName: string) => void;
 }) => {
-  const { data: cropsData, isLoading } = useGetAllCrops({ type: "crop", limit: 500 });
+  const { data: cropsData, isLoading } = useGetNormalisedCrops();
   const dbCrops = cropsData?.crops || [];
   const useDbCrops = dbCrops.length > 0;
 
-  const cropNames = dbCrops.map((c) => c.name);
+  const cropNames = dbCrops.map((c) => c.name).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
   const normalizedVal = value?.trim().toLowerCase();
   const isKnown = normalizedVal ? cropNames.some((n) => n.toLowerCase() === normalizedVal) : false;
 
@@ -140,35 +157,62 @@ const CropSelect = ({
     }
   };
 
-  
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const selected = value?.trim() || "";
+  // Current value first if it isn't a known crop (legacy data), then the full list.
+  const options = [
+    ...(!isKnown && selected ? [selected] : []),
+    ...(useDbCrops ? cropNames : CROPS),
+  ];
+
   return (
-    <Select
-      value={value?.trim() || undefined}
-      onValueChange={handleChange}
-    >
-      <SelectTrigger
-        className={`w-full ${hasError ? invalidFieldClass : ""}`}
+    <Popover open={pickerOpen} onOpenChange={setPickerOpen} modal>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          role="combobox"
+          aria-expanded={pickerOpen}
+          className={`w-full justify-between font-normal ${hasError ? invalidFieldClass : ""}`}
+        >
+          <span className={`truncate capitalize ${selected ? "" : "text-muted-foreground"}`}>
+            {selected || (isLoading ? "Loading crops..." : (placeholder ?? "Select crop"))}
+          </span>
+          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      {/* modal: inside the parent Dialog, a non-modal popover can't be wheel-scrolled (scroll lock) */}
+      <PopoverContent
+        className="p-0 w-[var(--radix-popover-trigger-width)]"
+        align="start"
       >
-        <SelectValue placeholder={isLoading ? "Loading crops..." : (placeholder ?? "Select crop")} />
-      </SelectTrigger>
-      <SelectContent>
-        {/* Show current value if it doesn't match any known crop (legacy data) */}
-        {!isKnown && value?.trim() && (
-          <SelectItem key={value.trim()} value={value.trim()}>{value.trim()}</SelectItem>
-        )}
-        {useDbCrops
-          ? cropNames.map((name) => (
-            <SelectItem key={name} value={name}>
-              <span className="capitalize">{name}</span>
-            </SelectItem>
-          ))
-          : CROPS.map((crop) => (
-            <SelectItem key={crop} value={crop}>
-              {crop}
-            </SelectItem>
-          ))}
-      </SelectContent>
-    </Select>
+        <Command>
+          <CommandInput
+            placeholder="Search crop..."
+            onValueChange={() => listRef.current?.scrollTo({ top: 0 })}
+          />
+          <CommandList ref={listRef}>
+            <CommandEmpty>No crop found.</CommandEmpty>
+            <CommandGroup>
+              {options.map((name) => (
+                <CommandItem
+                  key={name}
+                  value={name}
+                  onSelect={() => {
+                    handleChange(name);
+                    setPickerOpen(false);
+                  }}
+                >
+                  <Check className={`mr-2 h-4 w-4 ${selected.toLowerCase() === name.toLowerCase() ? "opacity-100" : "opacity-0"}`} />
+                  <span className="capitalize">{name}</span>
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+      </PopoverContent>
+    </Popover>
   );
 };
 
@@ -179,6 +223,7 @@ export const AddOrEditQuestionDialog = ({
   setUpdatedData,
   onSave,
   question,
+  isLoadingQuestion = false,
   userRole,
   isLoadingAction,
   mode,
@@ -207,8 +252,9 @@ export const AddOrEditQuestionDialog = ({
   const districtNames = districts.map((district) => district.districtNameEnglish);
 
   useEffect(() => {
-    if (mode === "edit" && question) {
-      setUpdatedData(question);
+    if (mode === "edit") {
+      // Clear the previous question's data while the next one is still loading.
+      setUpdatedData(question ?? null);
     } else if (mode === "add") {
       setUpdatedData({
         question: "",
@@ -310,7 +356,6 @@ export const AddOrEditQuestionDialog = ({
                     }`}
                 >
                   <Upload className="h-4 w-4" />
-                  <TopLeftBadge label="new" left={5} />
 
                   Bulk Upload
                 </button>
@@ -318,7 +363,33 @@ export const AddOrEditQuestionDialog = ({
             </div>
           )}
 
-          {uploadMode === "bulk" && mode === "add" ? (
+          {mode === "edit" && !question ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground"
+            >
+              {isLoadingQuestion ? (
+                <>
+                  <Loader2
+                    className="h-6 w-6 animate-spin text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>Loading question details...</span>
+                </>
+              ) : (
+                <>
+                  <AlertCircle
+                    className="h-6 w-6 text-destructive"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Could not load this question. Close the dialog and try again.
+                  </span>
+                </>
+              )}
+            </div>
+          ) : uploadMode === "bulk" && mode === "add" ? (
             // Bulk Upload Mode
             <div className="flex-1 overflow-y-auto p-4">
 
@@ -465,7 +536,6 @@ export const AddOrEditQuestionDialog = ({
                     <TooltipProvider>
                       <div className="w-full space-y-4 border rounded-lg p-4 bg-muted/30 relative">
                         <p className="text-sm font-medium text-foreground">Upload Options</p>
-                        <TopRightBadge label="new" right={0} />
 
                         {/* AI Initial Answer */}
                         <div className="flex items-center justify-between">
@@ -1271,7 +1341,7 @@ export const AddOrEditQuestionDialog = ({
           ) : userRole === "expert" ? (
             <Button
               variant="destructive"
-              disabled={isLoadingAction || !flagReason.trim()}
+              disabled={isLoadingAction || !question || !flagReason.trim()}
               onClick={() => {
                 onSave?.("edit", question?._id!, flagReason);
               }}

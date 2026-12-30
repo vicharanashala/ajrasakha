@@ -1,4 +1,4 @@
-import { aiConfig } from '#root/config/ai.js';
+import { aiConfig, shouldSkipExternalAiCall } from '#root/config/ai.js';
 import { QuestionSearchResponse, IQuestionAnalysis, IQuestionWithAnswerTexts } from '#root/modules/question/classes/validators/QuestionVaidators.js';
 import { IQuestion } from '#root/shared/index.js';
 import { injectable } from 'inversify';
@@ -21,9 +21,17 @@ export class AiService {
   private _gdbServerUrl =
     'http://' + aiConfig.gdbServerIP + ':' + aiConfig.gdbServerPort;
 
+  private _minimaxServerUrl = 
+    'http://' + aiConfig.minimaxServerIP + ':' + aiConfig.minimaxServerPort;
+
+  private _chemicalCheckServerUrl =
+    'http://' + aiConfig.serverIP + ':' + aiConfig.chemicalCheckPort;
+
   async getQuestionByContext(
     context: string,
   ): Promise<QuestionSearchResponse> {
+    // Skipped when ENABLE_EXTERNAL_AI_SERVICES=false. Set it to true to enable this call.
+    if (shouldSkipExternalAiCall('AiService.getQuestionByContext (agent server)')) return { reviewer: [], golden: [], pop: [] };
     // const response = await fetch(`${this._aiServerUrl}/questions`, {
     const response = await fetch(`${this._agentServerUrl}/search`, {
       method: 'POST',
@@ -50,6 +58,8 @@ export class AiService {
     season?: string,
     domain?: string,
   ): Promise<QuestionSearchResponse> {
+    // Skipped when ENABLE_EXTERNAL_AI_SERVICES=false. Set it to true to enable this call.
+    if (shouldSkipExternalAiCall('AiService.getQuestionByContextAndMetaData (agent server)')) return { reviewer: [], golden: [], pop: [] };
 
     const response = await fetch(`${this._agentServerUrl}/search`, {
       method: 'POST',
@@ -82,6 +92,8 @@ export class AiService {
     text1: string;
     text2: string;
   }): Promise<{ similarity_score: number }> {
+    // Skipped when ENABLE_EXTERNAL_AI_SERVICES=false. Set it to true to enable this call.
+    if (shouldSkipExternalAiCall('AiService.getFinalAnswerByThreshold (AI server)')) return { similarity_score: 0 };
     const response = await fetch(`${this._aiServerUrl}/score`, {
       method: 'POST',
       headers: {
@@ -102,6 +114,10 @@ export class AiService {
   async evaluateAnswers(
     payload: IQuestionWithAnswerTexts,
   ): Promise<IQuestionAnalysis> {
+    // Skipped when ENABLE_EXTERNAL_AI_SERVICES=false. Set it to true to enable this call.
+    if (shouldSkipExternalAiCall('AiService.evaluateAnswers (AI server)')) {
+      throw new InternalServerError('AI answer evaluation is disabled.');
+    }
     const response = await fetch(`${this._aiServerUrl}/evaluate`, {
       method: 'POST',
       headers: {
@@ -121,6 +137,8 @@ export class AiService {
   }
 
   async getEmbedding(text: string): Promise<{ embedding: number[] }> {
+    // Skipped when ENABLE_EXTERNAL_AI_SERVICES=false. Set it to true to enable this call.
+    if (shouldSkipExternalAiCall('AiService.getEmbedding (AI server)')) return { embedding: [] };
     try {
       const fullUrl = `${this._aiServerUrl}/embed`;
       const response = await fetch(fullUrl, {
@@ -150,9 +168,14 @@ export class AiService {
   async getAnswerByQuestionDetails(
     questionDoc: IQuestion
   ): Promise<{ question: string; answer: string }> {
+    // Skipped when ENABLE_EXTERNAL_AI_SERVICES=false. Set it to true to enable this call.
+    if (shouldSkipExternalAiCall('AiService.getAnswerByQuestionDetails (MiniMax server)')) {
+      throw new InternalServerError('AI answer generation is disabled.');
+    }
     try {
-      const fullUrl = `${this._openAIServerUrl}/v1/chat/completions`;
-
+      // const fullUrl = `${this._openAIServerUrl}/v1/chat/completions`;
+      const fullUrl = `${this._minimaxServerUrl}/v1/chat/completions`
+      console.log("full url ",fullUrl)
       const systemPrompt = `
         You are an expert agricultural advisor helping farmers.
 
@@ -196,9 +219,11 @@ export class AiService {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "Authorization": `Bearer ${aiConfig.minimaxApiKey}`,
         },
         body: JSON.stringify({
-          model: "Qwen/Qwen3-30B-A3B",
+          // model: "Qwen/Qwen3-30B-A3B",
+          model: "MiniMaxAI/MiniMax-M2.7",
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: userPrompt },
@@ -207,7 +232,7 @@ export class AiService {
           max_tokens: 700,
         }),
       });
-
+      console.log("res[pmse ",response)
       if (!response.ok) {
         const errorText = await response.text();
         throw new InternalServerError(
@@ -290,6 +315,8 @@ export class AiService {
       toolResponse?: any;
     }[];
   } | null> {
+    // Skipped when ENABLE_EXTERNAL_AI_SERVICES=false. Set it to true to enable this call.
+    if (shouldSkipExternalAiCall('AiService.fetchWhatsAppMessage (WhatsApp server)')) return null;
     try {
       interface AgriFlowResponse {
         values: {
@@ -521,6 +548,8 @@ export class AiService {
     state: string;
     rephrased_query: string;
   }): Promise<GdbSearchResponse | null> {
+    // Skipped when ENABLE_EXTERNAL_AI_SERVICES=false. Set it to true to enable this call.
+    if (shouldSkipExternalAiCall('AiService.searchGdb (GDB server)')) return null;
     try {
       const response = await fetch(`${this._gdbServerUrl}/v1/gdb/search`, {
         method: 'POST',
@@ -551,6 +580,8 @@ export class AiService {
     state: string;
     createdAt?: Date | string | null;
   }): Promise<GdbPendingDuplicateResponse | null> {
+    // Skipped when ENABLE_EXTERNAL_AI_SERVICES=false. Set it to true to enable this call.
+    if (shouldSkipExternalAiCall('AiService.checkPendingDuplicate (GDB server)')) return null;
     try {
       const response = await fetch(
         `${this._gdbServerUrl}/v1/gdb/check-pending-duplicate`,
@@ -582,6 +613,51 @@ export class AiService {
     }
   }
 
+  /**
+   * Detects chemicals in the given text by calling the chemical check service.
+   * Returns the list of matched chemicals (with name and status).
+   * Returns null if the service call fails.
+   */
+  async detectChemicals(text: string): Promise<ChemicalDetectionResponse | null> {
+    if (!text || !text.trim()) {
+      return { matches: [] };
+    }
+    // Skipped when ENABLE_EXTERNAL_AI_SERVICES=false. Set it to true to enable this call.
+    if (shouldSkipExternalAiCall('AiService.detectChemicals (AI server)')) return { matches: [] };
+    try {
+      console.log(`${this._chemicalCheckServerUrl}/detect-chemicals`);
+      const response = await fetch(`${this._chemicalCheckServerUrl}/detect-chemicals`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+
+      if (!response.ok) {
+        console.error(`[detectChemicals] Failed: ${response.status} ${response.statusText}`);
+        return null;
+      }
+
+      const data = (await response.json()) as ChemicalDetectionResponse;
+      if (!data || !Array.isArray(data.matches)) {
+        console.error(`[detectChemicals] Unexpected response format:`, data);
+        return null;
+      }
+      return data;
+    } catch (error) {
+      console.error('[detectChemicals] Error:', error);
+      return null;
+    }
+  }
+
+}
+
+export interface ChemicalMatch {
+  name: string;
+  status: string;
+}
+
+export interface ChemicalDetectionResponse {
+  matches: ChemicalMatch[];
 }
 
 export interface GdbPendingDuplicateCandidate {

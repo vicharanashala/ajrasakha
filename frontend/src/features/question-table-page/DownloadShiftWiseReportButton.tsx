@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button } from "../../components/atoms/button";
 import { Download, Loader2 } from "lucide-react";
 import { formatDateLocal } from "@/utils/formatDate";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
 import {
   Dialog,
   DialogContent,
@@ -52,7 +52,6 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/atoms/tooltip";
-import { TopRightBadge } from "@/components/NewBadge";
 
 type Source = 'annam' | 'whatsapp' | 'agri_expert';
 
@@ -162,7 +161,7 @@ const DownloadShiftWiseReportButton = ({
       shift: selectedShift,
       source,
       timeRange: timeRange
-    });
+    }, isDateDialogOpen);
 
   const { data: shiftWiseTrends, isFetching: isShiftWiseTrendsLoading } =
     useShiftBasedTrends({
@@ -171,7 +170,7 @@ const DownloadShiftWiseReportButton = ({
       shift: selectedShift,
       source,
       timeRange: timeRange
-    });
+    }, isDateDialogOpen);
 
   const {
     data: questionStatusDistribution,
@@ -182,7 +181,7 @@ const DownloadShiftWiseReportButton = ({
     shift: selectedShift,
     source,
     timeRange: timeRange
-  });
+  }, isDateDialogOpen);
 
   const {
     data: questionLevelDistribution,
@@ -193,7 +192,7 @@ const DownloadShiftWiseReportButton = ({
     shift: selectedShift,
     source,
     timeRange: timeRange
-  });
+  }, isDateDialogOpen);
 
   const { data: topExperts, isFetching: isTopExpertsLoading } =
     useShiftBasedTopExperts({
@@ -202,7 +201,7 @@ const DownloadShiftWiseReportButton = ({
       shift: selectedShift,
       source,
       timeRange: timeRange
-    });
+    }, isDateDialogOpen);
 
   const { data: topApprovingExperts, isFetching: isTopApproversLoading } =
     useShiftBasedTopApprovingExperts({
@@ -211,7 +210,7 @@ const DownloadShiftWiseReportButton = ({
       shift: selectedShift,
       source,
       timeRange: timeRange
-    });
+    }, isDateDialogOpen);
 
   const { data: auditActionCounts, isFetching: isAuditActionCountsLoading } =
     useShiftBasedAuditActionCounts({
@@ -219,7 +218,7 @@ const DownloadShiftWiseReportButton = ({
       // toDate: endDate,
       shift: selectedShift,
       timeRange: timeRange
-    });
+    }, isDateDialogOpen);
 
   const formattedAuditActionCounts = (auditActionCounts?.data ?? []).map(
     (item) => {
@@ -276,8 +275,10 @@ const DownloadShiftWiseReportButton = ({
   ];
 
   async function handleShiftWiseReportDownload() {
+    let toastId;
     try {
       setIsDownloading(true);
+      toastId = toast.loading("Preparing shift-wise report...");
 
       const rows: string[] = [];
 
@@ -405,10 +406,12 @@ const DownloadShiftWiseReportButton = ({
 
       window.URL.revokeObjectURL(url);
 
+      if (toastId) toast.dismiss(toastId);
       toast.success("Shift-wise report downloaded successfully!");
 
       // setIsDateDialogOpen(false);
     } catch (err) {
+      if (toastId) toast.dismiss(toastId);
       console.error(err);
 
       toast.error("Failed to generate report");
@@ -425,7 +428,6 @@ const DownloadShiftWiseReportButton = ({
           disabled={isDownloading}
           onClick={() => closeSideBar()}
         >
-          <TopRightBadge label="new" left={0} />
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg bg-cyan-100 dark:bg-cyan-500/10 flex items-center justify-center text-amber-600 dark:text-amber-400">
               {isDownloading ? (

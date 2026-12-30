@@ -9,6 +9,8 @@ const userService = new UserService();
 interface BasicUser {
   _id: string;
   userName: string;
+  firstName?: string;
+  lastName?: string;
   email: string;
   role: IUser["role"];
   preference: IMyPreference;

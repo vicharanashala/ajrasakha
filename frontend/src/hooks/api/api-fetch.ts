@@ -1,28 +1,35 @@
 import { auth } from "@/config/firebase";
+import { getLocalAuthToken } from "@/lib/localAuthToken";
 import { useAuthStore } from "@/stores/auth-store";
 import { getIdToken, type User } from "firebase/auth";
 
 export const getCurrentUser = (): Promise<User | null> => {
+  const firebaseAuth = auth;
+  if (!firebaseAuth) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const unsubscribe = auth.onAuthStateChanged((user) => {
+    const unsubscribe = firebaseAuth.onAuthStateChanged((user) => {
       unsubscribe();
       resolve(user);
     });
   });
 };
+
+// Returns the bearer token for the active login provider, or null when logged out.
+export const getAuthToken = async (): Promise<string | null> => {
+  if (!auth) return getLocalAuthToken();
+  const firebaseUser = await getCurrentUser();
+  return firebaseUser ? getIdToken(firebaseUser) : null;
+};
 export const apiFetch = async <T>(
   url: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  timeoutMs = 120_000
 ): Promise<T | null> => {
-  const firebaseUser = await getCurrentUser();
-
   let token: string | null = null;
-  if (firebaseUser) {
-    try {
-      token = await getIdToken(firebaseUser);
-    } catch (err) {
-      console.error("Failed to get token:", err);
-    }
+  try {
+    token = await getAuthToken();
+  } catch (err) {
+    console.error("Failed to get token:", err);
   }
 
   const isFormData = options.body instanceof FormData;
@@ -40,12 +47,10 @@ export const apiFetch = async <T>(
 
   // Add timeout to prevent hanging requests
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 60000); // 60 second timeout
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const res = await fetch(url, { ...options, headers, signal: controller.signal });
-    clearTimeout(timeoutId);
-
     if (res.status === 204) {
       return undefined as T;
     }
@@ -86,10 +91,11 @@ export const apiFetch = async <T>(
 
     return data as T;
   } catch (error: any) {
-    clearTimeout(timeoutId);
     if (error.name === "AbortError") {
       throw new Error("Request timed out. Please try again.");
     }
     throw error;
+  } finally {
+    clearTimeout(timeoutId);
   }
 };

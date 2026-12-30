@@ -20,8 +20,26 @@ import {IQuestionReportService} from '../interfaces/IQuestionReportService.js';
 import {
   formatAnswerSources,
   resolveExpertNames,
-  resolveExpertMeta,
 } from './helpers/reportHelpers.js';
+
+/** Streamed reports: resolve once the output can take more data again (or is gone),
+ *  so a slow client throttles the Mongo reads instead of growing an in-memory buffer. */
+const waitForDrain = (stream: any): Promise<void> => {
+  if (!stream?.writableNeedDrain || stream.destroyed) return Promise.resolve();
+  return new Promise(resolve => {
+    const done = () => {
+      stream.off?.('drain', done);
+      stream.off?.('close', done);
+      resolve();
+    };
+    stream.once('drain', done);
+    stream.once('close', done);
+  });
+};
+
+/** True when the client went away mid-download — stop reading from Mongo. */
+const isStreamClosed = (stream: any): boolean =>
+  !!(stream?.destroyed || stream?.writableEnded);
 
 /**
  * Excel/report generation extracted from QuestionService. QuestionService keeps
@@ -302,64 +320,73 @@ export class QuestionReportService
     return `"${String(value).replace(/"/g, '""')}"`;
   }
 
-  async generateQuestionReport(
-    consecutiveApprovals?: number,
-    startDate?: Date,
-    endDate?: Date,
-    isTrainingUser?: boolean,
-    isAdmin?: boolean,
-  ) {
-    const result = await this.answerRepo.groupbyquestion(
-      consecutiveApprovals,
+  /**
+   * Modification/rejection-reasons report, streamed end to end: rows are read from a
+   * Mongo aggregation cursor and each one is committed straight into an .xlsx zip
+   * that is piped to `outputStream`. No row cap and no full result set in memory.
+   * Returns false (having written nothing) when there are no rows.
+   */
+  async streamQuestionReport(
+    _consecutiveApprovals: number | undefined,
+    startDate: Date | undefined,
+    endDate: Date | undefined,
+    isTrainingUser: boolean | undefined,
+    isAdmin: boolean | undefined,
+    outputStream: any,
+  ): Promise<boolean> {
+    const cursor = await this.answerRepo.streamQuestionReasons(
       startDate,
       endDate,
       isTrainingUser,
       isAdmin,
     );
 
-    // Check if there's any data with reasons
-    const hasData = result.reasons.some(item => {
-      const modList = (item.reasonForModification || []).filter(Boolean);
-      const rejList = (item.reasonForRejection || []).filter(Boolean);
-      return modList.length > 0 || rejList.length > 0;
-    });
+    try {
+      // Peek before writing a byte, so the caller can still reply "no data" as JSON.
+      if (!(await cursor.hasNext())) return false;
 
-    // Return null if no data found
-    if (!hasData) {
-      return null;
-    }
-
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet('Question Reasons');
-
-    sheet.columns = [
-      {header: 'Created At', key: 'createdAt', width: 22},
-      {header: 'Question', key: 'question', width: 50},
-      {header: 'Reason For Modification', key: 'mod', width: 50},
-      {header: 'Reason For Rejection', key: 'rej', width: 50},
-    ];
-
-    let rowCount = 0;
-    result.reasons.forEach(item => {
-      const modList = (item.reasonForModification || []).filter(Boolean);
-      const rejList = (item.reasonForRejection || []).filter(Boolean);
-
-      if (!modList.length && !rejList.length) return;
-
-      const row = sheet.addRow({
-        createdAt: item.createdAt,
-        question: item.question,
-        mod: modList.map((r, i) => `${i + 1}) ${r}`).join('\n'),
-        rej: rejList.map((r, i) => `${i + 1}) ${r}`).join('\n'),
+      const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
+        stream: outputStream,
+        useStyles: true,
+        useSharedStrings: false,
       });
+      const sheet = workbook.addWorksheet('Question Reasons');
 
-      row.getCell('mod').alignment = {wrapText: true};
-      row.getCell('rej').alignment = {wrapText: true};
-      rowCount++;
-    });
+      sheet.columns = [
+        {header: 'Created At', key: 'createdAt', width: 22},
+        {header: 'Question', key: 'question', width: 50},
+        {header: 'Reason For Modification', key: 'mod', width: 50},
+        {header: 'Reason For Rejection', key: 'rej', width: 50},
+      ];
+      sheet.getRow(1).commit();
 
-    const data = await workbook.xlsx.writeBuffer();
-    return data;
+      let rowCount = 0;
+      for await (const item of cursor) {
+        if (isStreamClosed(outputStream)) return true; // client disconnected
+
+        const modList = (item.reasonForModification || []).filter(Boolean);
+        const rejList = (item.reasonForRejection || []).filter(Boolean);
+        if (!modList.length && !rejList.length) continue;
+
+        const row = sheet.addRow({
+          createdAt: item.createdAt,
+          question: item.question,
+          mod: modList.map((r, i) => `${i + 1}) ${r}`).join('\n'),
+          rej: rejList.map((r, i) => `${i + 1}) ${r}`).join('\n'),
+        });
+        row.getCell('mod').alignment = {wrapText: true};
+        row.getCell('rej').alignment = {wrapText: true};
+        row.commit();
+
+        if (++rowCount % 500 === 0) await waitForDrain(outputStream);
+      }
+
+      sheet.commit();
+      await workbook.commit();
+      return true;
+    } finally {
+      await cursor.close().catch(() => undefined);
+    }
   }
 
   /**
@@ -370,22 +397,21 @@ export class QuestionReportService
    * Ports scripts/timebound-question-cycle-report.js. Timings come from the submission
    * history work-log; timestamps are written in IST. Returns null when nothing matched.
    */
-  async generateTatReport(
+  async streamTatReport(
     startDate: Date,
     endDate: Date,
+    outputStream: any,
     opts: {
       sources?: string[];
       statuses?: string[];
       maxReviewers?: number;
     } = {},
-  ): Promise<ArrayBuffer | null> {
+  ): Promise<boolean> {
     const {sources, statuses, maxReviewers: maxReviewersArg = 0} = opts;
 
-    const CLOSED_STATUSES = ['closed', 'dynamic_closed', 'duplicate_closed'];
     const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
     const asDate = (v: any): Date | null => (v ? new Date(v) : null);
-    // Excel cells carry no timezone, so shift the instant by +5:30 and the cell reads IST.
     const asIST = (v: any): Date | null => {
       const d = asDate(v);
       return d && !Number.isNaN(d.getTime())
@@ -432,15 +458,23 @@ export class QuestionReportService
       sources,
       statuses,
     );
-    if (!docs.length) return null;
+    if (!docs.length) return false;
 
     const qIds = docs
       .map(q => idStr(q._id))
       .filter((id): id is string => Boolean(id));
-    const subs = await this.questionSubmissionRepo.getByQuestionIds(qIds);
+    const subs = await this.questionSubmissionRepo.getByQuestionIds(
+      qIds,
+      undefined,
+      {
+        questionId: 1,
+        lastRespondedBy: 1,
+        queue: 1,
+        history: 1,
+      } as any,
+    );
     const subByQ = new Map(subs.map(s => [idStr(s.questionId), s]));
 
-    // Resolve every referenced user (author/reviewers from history, plus moderatorId).
     const userIds = new Set<string>();
     const collect = (v: any) => {
       const s = idStr(v);
@@ -459,7 +493,11 @@ export class QuestionReportService
       }
     }
     const users = userIds.size
-      ? await this.userRepo.getUsersByIds([...userIds])
+      ? await this.userRepo.getUsersByIds([...userIds], undefined, {
+          firstName: 1,
+          lastName: 1,
+          email: 1,
+        } as any)
       : [];
     const userById = new Map(users.map(u => [idStr(u._id), u]));
     const nameOf = (v: any): string => {
@@ -468,13 +506,16 @@ export class QuestionReportService
       return `${u.firstName ?? ''} ${u.lastName ?? ''}`.trim() || u.email || '';
     };
 
-    // The submission history IS the work log: entry [0] is the author, [1..] the reviewers.
-    const perQuestion = docs.map(q => {
+    let observedMax = 3;
+    for (let i = 0; i < docs.length; i++) {
+      const q = docs[i];
       const history = ((subByQ.get(idStr(q._id)) as any)?.history ?? []) as any[];
-      return {authorEntry: history[0] ?? null, chain: history.slice(1)};
-    });
+      const chainLen = Math.max(0, history.length - 1);
+      if (chainLen > observedMax) {
+        observedMax = chainLen;
+      }
+    }
 
-    const observedMax = Math.max(3, ...perQuestion.map(p => p.chain.length));
     const maxReviewers =
       maxReviewersArg > 0 ? Math.min(maxReviewersArg, observedMax) : observedMax;
 
@@ -484,28 +525,16 @@ export class QuestionReportService
     const moderatorTimes: number[] = [];
     const handlingTimes: number[] = [];
 
-    const rows = perQuestion.map(({authorEntry, chain}, i) => {
+    for (let i = 0; i < docs.length; i++) {
       const q = docs[i] as any;
+      const history = ((subByQ.get(idStr(q._id)) as any)?.history ?? []) as any[];
+      const authorEntry = history[0] ?? null;
+      const chain = history.slice(1);
 
-      // Author: firstAllocationAt → author's history entry createdAt (submit time).
       const authorStart = q.firstAllocationAt ?? null;
       const authorEnd = authorEntry?.createdAt ?? null;
       const authorHours = hoursBetween(authorStart, authorEnd);
 
-      // Reviewers: each reviewer's own history entry createdAt → updatedAt.
-      const reviewerBlock: Record<string, any> = {};
-      for (let n = 0; n < maxReviewers; n++) {
-        const r = chain[n];
-        const h = r ? hoursBetween(r.createdAt, r.updatedAt) : null;
-        const label = `Reviewer ${n + 1}`;
-        reviewerBlock[label] = r ? nameOf(r.updatedBy) : '';
-        reviewerBlock[`${label} Action`] = r ? reviewAction(r) : '';
-        reviewerBlock[`${label} Assigned At (IST)`] = asIST(r?.createdAt);
-        reviewerBlock[`${label} Completed At (IST)`] = asIST(r?.updatedAt);
-        reviewerBlock[`${label} Time`] = humanDuration(h);
-      }
-
-      // Moderator: assigned → question closed.
       const modStart = q.moderatorAssignedAt ?? null;
       const closedAt = q.closedAt ?? null;
       const modHours = hoursBetween(modStart, closedAt);
@@ -513,10 +542,9 @@ export class QuestionReportService
       const totalHours = hoursBetween(q.createdAt, closedAt);
       totals.push(totalHours as any);
 
-      // Hands-on time: author + every reviewer + moderator (minus idle gaps).
       const handledParts = [
         authorHours,
-        ...chain.map(r => hoursBetween(r.createdAt, r.updatedAt)),
+        ...chain.map((r: any) => hoursBetween(r.createdAt, r.updatedAt)),
         modHours,
       ].filter((h): h is number => h !== null);
       const handledHours = handledParts.length
@@ -526,43 +554,52 @@ export class QuestionReportService
       if (authorHours !== null) authorTimes.push(authorHours);
       if (modHours !== null) moderatorTimes.push(modHours);
       if (handledHours !== null) handlingTimes.push(handledHours);
-      chain.forEach(r => {
+      chain.forEach((r: any) => {
         const h = hoursBetween(r.createdAt, r.updatedAt);
         if (h !== null) reviewerTimes.push(h);
       });
+    }
 
-      return {
-        'Question ID': idStr(q._id),
-        Question: q.question ?? '',
-        Source: q.source ?? '',
-        'Initial Status': initialStatus(q),
-        Status: q.status ?? '',
-        'Created At (IST)': asIST(q.createdAt),
-        'Closed At (IST)': asIST(closedAt),
-
-        'Answer Author': nameOf(authorEntry?.updatedBy),
-        'Author Assigned At (IST)': asIST(authorStart),
-        'Author Completed At (IST)': asIST(authorEnd),
-        'Author Time': humanDuration(authorHours),
-
-        ...reviewerBlock,
-
-        Moderator: nameOf(q.moderatorId),
-        'Moderator Assigned At (IST)': asIST(modStart),
-        'Moderator Completed At (IST)': asIST(closedAt),
-        'Moderator Time': humanDuration(modHours),
-
-        'Total Time Taken': humanDuration(totalHours),
-        'Author + Reviewers + Moderator Time': humanDuration(handledHours),
-      } as Record<string, any>;
+    const workbook = new (ExcelJS as any).stream.xlsx.WorkbookWriter({
+      stream: outputStream,
+      useSharedStrings: false,
     });
-
-    /* ─── workbook ─── */
-    const workbook = new ExcelJS.Workbook();
-    workbook.created = new Date();
     const ws = workbook.addWorksheet('Question Lifecycle');
 
-    const headers = Object.keys(rows[0]);
+    const headers: string[] = [
+      'Question ID',
+      'Question',
+      'Source',
+      'Initial Status',
+      'Status',
+      'Created At (IST)',
+      'Closed At (IST)',
+      'Answer Author',
+      'Author Assigned At (IST)',
+      'Author Completed At (IST)',
+      'Author Time',
+    ];
+
+    for (let n = 0; n < maxReviewers; n++) {
+      const label = `Reviewer ${n + 1}`;
+      headers.push(
+        label,
+        `${label} Action`,
+        `${label} Assigned At (IST)`,
+        `${label} Completed At (IST)`,
+        `${label} Time`,
+      );
+    }
+
+    headers.push(
+      'Moderator',
+      'Moderator Assigned At (IST)',
+      'Moderator Completed At (IST)',
+      'Moderator Time',
+      'Total Time Taken',
+      'Author + Reviewers + Moderator Time',
+    );
+
     ws.columns = headers.map(h => ({
       key: h,
       width: /Question$/.test(h)
@@ -575,14 +612,14 @@ export class QuestionReportService
     const mean = (xs: number[]): number | null =>
       xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
 
-    // Averages block above the table.
     const titleRow = ws.addRow([
-      `AVERAGE TIME TAKEN — ${rows.length} question(s), ${istLabel(startDate).slice(
+      `AVERAGE TIME TAKEN — ${docs.length} question(s), ${istLabel(startDate).slice(
         0,
         10,
       )} → ${istLabel(endDate).slice(0, 10)} IST`,
     ]);
     titleRow.font = {bold: true, size: 12};
+    titleRow.commit();
 
     const avgLabelRow = ws.addRow([
       'Author',
@@ -595,6 +632,8 @@ export class QuestionReportService
     avgLabelRow.eachCell(c => {
       c.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFF3E7D3'}};
     });
+    avgLabelRow.commit();
+
     const avgValueRow = ws.addRow([
       humanDuration(mean(authorTimes)),
       humanDuration(mean(reviewerTimes)),
@@ -606,33 +645,166 @@ export class QuestionReportService
       c.alignment = {horizontal: 'left'};
       c.numFmt = '@';
     });
+    avgValueRow.commit();
 
-    ws.addRow([]); // spacer
+    ws.addRow([]).commit();
 
     const headerRow = ws.addRow(headers);
     headerRow.font = {bold: true};
     headerRow.eachCell(c => {
       c.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FFE4F6EA'}};
     });
-    const HEADER_ROW = headerRow.number;
+    headerRow.commit();
 
-    rows.forEach(r => ws.addRow(r));
-
-    ws.views = [{state: 'frozen', ySplit: HEADER_ROW}];
-    ws.autoFilter = {
-      from: {row: HEADER_ROW, column: 1},
-      to: {row: HEADER_ROW, column: headers.length},
-    };
-
-    // Scope date formats to the data rows only (not the averages text block above).
     headers.forEach((h, i) => {
       if (!/At \(IST\)$/.test(h)) return;
-      for (let r = HEADER_ROW + 1; r <= ws.rowCount; r++) {
-        ws.getRow(r).getCell(i + 1).numFmt = 'yyyy-mm-dd hh:mm';
-      }
+      ws.getColumn(i + 1).numFmt = 'yyyy-mm-dd hh:mm';
     });
 
-    return workbook.xlsx.writeBuffer();
+    const ROW_BATCH_SIZE = 1000;
+    for (let batchStart = 0; batchStart < docs.length; batchStart += ROW_BATCH_SIZE) {
+      const batchDocs = docs.slice(batchStart, batchStart + ROW_BATCH_SIZE);
+      const batchQIds = batchDocs
+        .map(q => idStr(q._id))
+        .filter((id): id is string => Boolean(id));
+
+      const batchSubs = await this.questionSubmissionRepo.getByQuestionIds(
+        batchQIds,
+        undefined,
+        {
+          questionId: 1,
+          lastRespondedBy: 1,
+          queue: 1,
+          history: 1,
+        } as any,
+      );
+      const batchSubByQ = new Map(batchSubs.map(s => [idStr(s.questionId), s]));
+
+      const batchUserIds = new Set<string>();
+      const batchCollect = (v: any) => {
+        const s = idStr(v);
+        if (s) batchUserIds.add(s);
+      };
+      for (const q of batchDocs) {
+        batchCollect(q.userId);
+        batchCollect((q as any).moderatorId);
+        batchCollect((q as any).gateKeeperId);
+        batchCollect((q as any).auditorId);
+        const s = batchSubByQ.get(idStr(q._id)) as any;
+        if (s) {
+          batchCollect(s.lastRespondedBy);
+          (s.queue ?? []).forEach(batchCollect);
+          (s.history ?? []).forEach((h: any) => batchCollect(h.updatedBy));
+        }
+      }
+
+      const batchUsers = batchUserIds.size
+        ? await this.userRepo.getUsersByIds([...batchUserIds], undefined, {
+            firstName: 1,
+            lastName: 1,
+            email: 1,
+          } as any)
+        : [];
+      const batchUserById = new Map(batchUsers.map(u => [idStr(u._id), u]));
+      const batchNameOf = (v: any): string => {
+        const u = batchUserById.get(idStr(v)) as any;
+        if (!u) return '';
+        return `${u.firstName ?? ''} ${u.lastName ?? ''}`.trim() || u.email || '';
+      };
+
+      for (let i = 0; i < batchDocs.length; i++) {
+        const q = batchDocs[i] as any;
+        const history = ((batchSubByQ.get(idStr(q._id)) as any)?.history ?? []) as any[];
+        const authorEntry = history[0] ?? null;
+        const chain = history.slice(1);
+
+        const authorStart = q.firstAllocationAt ?? null;
+        const authorEnd = authorEntry?.createdAt ?? null;
+        const authorHours = hoursBetween(authorStart, authorEnd);
+
+        const reviewerBlock: Record<string, any> = {};
+        for (let n = 0; n < maxReviewers; n++) {
+          const r = chain[n];
+          const h = r ? hoursBetween(r.createdAt, r.updatedAt) : null;
+          const label = `Reviewer ${n + 1}`;
+          reviewerBlock[label] = r ? batchNameOf(r.updatedBy) : '';
+          reviewerBlock[`${label} Action`] = r ? reviewAction(r) : '';
+          reviewerBlock[`${label} Assigned At (IST)`] = asIST(r?.createdAt);
+          reviewerBlock[`${label} Completed At (IST)`] = asIST(r?.updatedAt);
+          reviewerBlock[`${label} Time`] = humanDuration(h);
+        }
+
+        const modStart = q.moderatorAssignedAt ?? null;
+        const closedAt = q.closedAt ?? null;
+        const modHours = hoursBetween(modStart, closedAt);
+
+        const totalHours = hoursBetween(q.createdAt, closedAt);
+
+        const handledParts = [
+          authorHours,
+          ...chain.map((r: any) => hoursBetween(r.createdAt, r.updatedAt)),
+          modHours,
+        ].filter((h): h is number => h !== null);
+        const handledHours = handledParts.length
+          ? handledParts.reduce((a, b) => a + b, 0)
+          : null;
+
+        const row = ws.addRow({
+          'Question ID': idStr(q._id),
+          Question: q.question ?? '',
+          Source: q.source ?? '',
+          'Initial Status': initialStatus(q),
+          Status: q.status ?? '',
+          'Created At (IST)': asIST(q.createdAt),
+          'Closed At (IST)': asIST(closedAt),
+
+          'Answer Author': batchNameOf(authorEntry?.updatedBy),
+          'Author Assigned At (IST)': asIST(authorStart),
+          'Author Completed At (IST)': asIST(authorEnd),
+          'Author Time': humanDuration(authorHours),
+
+          ...reviewerBlock,
+
+          Moderator: batchNameOf(q.moderatorId),
+          'Moderator Assigned At (IST)': asIST(modStart),
+          'Moderator Completed At (IST)': asIST(closedAt),
+          'Moderator Time': humanDuration(modHours),
+
+          'Total Time Taken': humanDuration(totalHours),
+          'Author + Reviewers + Moderator Time': humanDuration(handledHours),
+        });
+        row.commit();
+      }
+    }
+
+    await ws.commit();
+    await workbook.commit();
+    return true;
+  }
+
+  async generateTatReport(
+    startDate: Date,
+    endDate: Date,
+    opts: {
+      sources?: string[];
+      statuses?: string[];
+      maxReviewers?: number;
+    } = {},
+  ): Promise<ArrayBuffer | null> {
+    const {PassThrough} = await import('stream');
+    const stream = new PassThrough();
+    const chunks: Buffer[] = [];
+    stream.on('data', chunk => chunks.push(Buffer.from(chunk)));
+
+    const streamPromise = this.streamTatReport(startDate, endDate, stream, opts);
+    const hasData = await streamPromise;
+    if (!hasData) return null;
+
+    const buf = Buffer.concat(chunks);
+    return buf.buffer.slice(
+      buf.byteOffset,
+      buf.byteOffset + buf.byteLength,
+    ) as ArrayBuffer;
   }
 
   async generateOverallQuestionReport(
@@ -693,313 +865,471 @@ export class QuestionReportService
     });
   }
 
-  async generateStateCropQuestionReport(filters: {
-    state?: string;
-    crop?: string;
-    normalised_crop?: string;
-    season?: string;
-    domain?: string;
-    status?: string;
-    source?: string;
-    hiddenQuestions?: string;
-    duplicateQuestions?: string;
-    startDate?: string;
-    endDate?: string;
-    /** All Users to filter questions by. */
-    allUsers?: string;
-  }): Promise<ArrayBuffer | null> {
-    return this._withTransaction(async session => {
-      // Build filter query
-      const query: any = {};
-      if (filters.state && filters.state !== 'all') {
-        query['details.state'] = filters.state;
+  /**
+   * Custom (filtered) question report, streamed end to end. Matching questions are
+   * read from Mongo cursors in batches of 500; each batch's submissions, final
+   * answers and user names are fetched, its rows are committed into an .xlsx zip
+   * piped to `outputStream`, and the batch is dropped. There is no row cap: every
+   * matching question is exported unless an explicit total / per-approver count is
+   * given. Returns false (having written nothing) when nothing matches.
+   *
+   * Deliberately not run inside a transaction: a long-lived cursor would outlive
+   * Mongo's 60s transaction limit on large exports.
+   */
+  async streamStateCropQuestionReport(
+    filters: {
+      state?: string;
+      crop?: string;
+      normalised_crop?: string;
+      season?: string;
+      domain?: string;
+      status?: string;
+      source?: string;
+      hiddenQuestions?: string;
+      duplicateQuestions?: string;
+      startDate?: string;
+      endDate?: string;
+      /** Approvers to filter/sample by. Each entry is "userId" or "userId:count"
+       *  (an explicit per-user question count). */
+      allUsers?: string;
+      /** Optional total questions to sample (no upper limit; omitted = all). Approvers
+       *  without an explicit count share it equally; shortfalls redistribute. */
+      totalCount?: string;
+    },
+    outputStream: any,
+  ): Promise<boolean> {
+    // Build filter query
+    const query: any = {};
+    if (filters.state && filters.state !== 'all') {
+      // Handle comma-separated multiple states (single = exact match, many = $in).
+      const states = filters.state
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s);
+      if (states.length === 1) {
+        query['details.state'] = states[0];
+      } else if (states.length > 1) {
+        query['details.state'] = {$in: states};
       }
-      if (filters.crop && filters.crop !== 'all') {
-        query['details.crop'] = filters.crop;
-      }
-      if (filters.normalised_crop && filters.normalised_crop !== 'all') {
-        // Handle comma-separated multiple crops
-        const crops = filters.normalised_crop
-          .split(',')
-          .map(c => c.trim())
-          .filter(c => c);
-        if (crops.length === 0) {
-          // No valid crops, skip filter
-        } else if (crops.length === 1) {
-          // Single crop - use regex match
-          if (crops[0] === '__NOT_SET__') {
-            query.$or = [
-              {'details.normalised_crop': {$exists: false}},
-              {'details.normalised_crop': null},
-              {'details.normalised_crop': ''},
-            ];
-          } else {
-            query['details.normalised_crop'] = {
-              $regex: `^${crops[0]}$`,
-              $options: 'i',
-            };
-          }
+    }
+    if (filters.crop && filters.crop !== 'all') {
+      query['details.crop'] = filters.crop;
+    }
+    if (filters.normalised_crop && filters.normalised_crop !== 'all') {
+      // Handle comma-separated multiple crops
+      const crops = filters.normalised_crop
+        .split(',')
+        .map(c => c.trim())
+        .filter(c => c);
+      if (crops.length === 0) {
+        // No valid crops, skip filter
+      } else if (crops.length === 1) {
+        // Single crop - use regex match
+        if (crops[0] === '__NOT_SET__') {
+          query.$or = [
+            {'details.normalised_crop': {$exists: false}},
+            {'details.normalised_crop': null},
+            {'details.normalised_crop': ''},
+          ];
         } else {
-          // Multiple crops - use $in with regex for each
           query['details.normalised_crop'] = {
-            $in: crops.map(crop => new RegExp(`^${crop}$`, 'i')),
+            $regex: `^${crops[0]}$`,
+            $options: 'i',
           };
         }
-      }
-      if (filters.season && filters.season !== 'all') {
-        query['details.season'] = filters.season;
-      }
-      if (filters.domain && filters.domain !== 'all') {
-        query['details.domain'] = filters.domain;
-      }
-      if (filters.status && filters.status !== 'all') {
-        if (filters.status === 'pae_closed') {
-          query.status = 'closed';
-          query.pae_review = true;
-        } else if (filters.status === 'all-closed') {
-          query.status = {
-            $in: ['closed', 'duplicate_closed', 'dynamic_closed'],
-          };
-        } else {
-          query.status = filters.status;
-        }
-      }
-      if (filters.source && filters.source !== 'all') {
-        query.source = filters.source;
-      }
-      if (filters.hiddenQuestions === 'true') {
-        query.isHidden = {$eq: true};
-      }
-      if (filters.startDate || filters.endDate) {
-        // For closed statuses, filter using closedAt.
-        // Date boundaries are based on IST:
-        // 00:00 IST = previous day 18:30 UTC
-        const isClosedStatus =
-          filters.status === 'closed' ||
-          filters.status === 'pae_closed' ||
-          filters.status === 'dynamic_closed' ||
-          filters.status === 'duplicate_closed' ||
-          filters.status === 'all-closed';
-
-        const dateField = isClosedStatus ? 'closedAt' : 'createdAt';
-
-        query[dateField] = {};
-
-        if (filters.startDate) {
-          const [year, month, day] = filters.startDate.split('-').map(Number);
-
-          const startUTC = new Date(
-            Date.UTC(year, month - 1, day, 0, 0, 0, 0) -
-              (5 * 60 + 30) * 60 * 1000,
-          );
-
-          query[dateField].$gte = startUTC;
-        }
-
-        if (filters.endDate) {
-          const [year, month, day] = filters.endDate.split('-').map(Number);
-
-          const endUTC = new Date(
-            Date.UTC(year, month - 1, day + 1, 0, 0, 0, 0) -
-              (5 * 60 + 30) * 60 * 1000,
-          );
-
-          query[dateField].$lt = endUTC;
-        }
-      }
-
-      // Check if this is a closed status report - if so, limit to 50 questions
-      const isClosedStatus =
-        filters.status === 'closed' ||
-        filters.status === 'pae_closed' ||
-        filters.status === 'dynamic_closed' ||
-        filters.status === 'duplicate_closed' ||
-        filters.status === 'all-closed';
-      // `allUsers` is a comma-separated list of user (approvedBy) ids.
-      const allUserIds =
-        filters.allUsers && filters.allUsers !== 'all'
-          ? filters.allUsers
-              .split(',')
-              .map(s => s.trim())
-              .filter(Boolean)
-          : [];
-      const filterByAllUsers = allUserIds.length > 0;
-      // Answer / Sources / All Users details only exist on a closed question's final
-      // answer, so they are included for closed reports or when filtering by all users.
-      const includeAnswerDetails = isClosedStatus || filterByAllUsers;
-      const questionLimit = includeAnswerDetails ? 50 : undefined;
-
-      // All Users filter (= final answer's approvedBy): restrict to the closed questions
-      // those users approved. Final answers only exist for closed questions, so this
-      // also scopes the report to closed questions.
-      if (filterByAllUsers) {
-        const approvedQuestionIds =
-          await this.answerRepo.getFinalAnswerQuestionIdsByApprover(
-            allUserIds,
-            session,
-          );
-        if (!approvedQuestionIds.length) {
-          console.log('No closed questions approved by the selected user(s)');
-          return null;
-        }
-        query._id = {
-          $in: approvedQuestionIds.map((id: string) => new ObjectId(id)),
+      } else {
+        // Multiple crops - use $in with regex for each
+        query['details.normalised_crop'] = {
+          $in: crops.map(crop => new RegExp(`^${crop}$`, 'i')),
         };
       }
-
-      // Get questions from repository
-      const questions = await this.questionRepo.getQuestionsByFilters(
-        query,
-        session,
-        filters.duplicateQuestions === 'true',
-        questionLimit,
-      );
-
-      if (!questions || questions.length === 0) {
-        console.log('No questions found for given filters');
-        return null;
+    }
+    if (filters.season && filters.season !== 'all') {
+      const seasons = filters.season
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s);
+      if (seasons.length === 1) {
+        query['details.season'] = seasons[0];
+      } else if (seasons.length > 1) {
+        query['details.season'] = {$in: seasons};
       }
+    }
+    if (filters.domain && filters.domain !== 'all') {
+      const domains = filters.domain
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s);
+      if (domains.length === 1) {
+        query['details.domain'] = domains[0];
+      } else if (domains.length > 1) {
+        query['details.domain'] = {$in: domains};
+      }
+    }
+    // Status supports multiple comma-separated values. `all-closed` expands to its
+    // constituent closed statuses; `pae_closed` (closed + pae_review) keeps its special
+    // meaning only when selected on its own.
+    const CLOSED_STATUS_TOKENS = new Set([
+      'closed',
+      'pae_closed',
+      'dynamic_closed',
+      'duplicate_closed',
+      'all-closed',
+    ]);
+    const selectedStatusTokens =
+      filters.status && filters.status !== 'all'
+        ? filters.status
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean)
+        : [];
+    // A closed-type report (dates use closedAt, includes answer details)
+    // only when EVERY selected status is a closed type.
+    const isClosedStatus =
+      selectedStatusTokens.length > 0 &&
+      selectedStatusTokens.every(s => CLOSED_STATUS_TOKENS.has(s));
 
-      // Fetch question submissions to get experts from history
-      const questionIds = questions.map(q => q._id.toString());
-      const submissions = await this.questionSubmissionRepo.getByQuestionIds(questionIds, session);
-
-      // Extract all unique expert IDs from history
-      const allExpertIds = new Set<string>();
-      let maxHistoryLength = 0;
-      for (const sub of submissions) {
-        const historyLength = sub.history?.length || 0;
-        if (historyLength > maxHistoryLength) {
-          maxHistoryLength = historyLength;
-        }
-        for (const historyEntry of sub.history || []) {
-          const expertId = historyEntry.updatedBy?.toString();
-          if (expertId) {
-            allExpertIds.add(expertId);
-          }
+    if (
+      selectedStatusTokens.length === 1 &&
+      selectedStatusTokens[0] === 'pae_closed'
+    ) {
+      query.status = 'closed';
+      query.pae_review = true;
+    } else if (selectedStatusTokens.length > 0) {
+      const expanded = new Set<string>();
+      for (const s of selectedStatusTokens) {
+        if (s === 'all-closed') {
+          expanded.add('closed');
+          expanded.add('duplicate_closed');
+          expanded.add('dynamic_closed');
+        } else if (s === 'pae_closed') {
+          expanded.add('closed');
+        } else {
+          expanded.add(s);
         }
       }
-
-      // Fetch user details for all experts
-      const expertMeta = await resolveExpertMeta(this.userRepo, [...allExpertIds]);
-
-      // Build experts map for each question: questionId -> array of expert names by level
-      const questionExpertsByLevel = new Map<string, (string | null)[]>();
-      for (const sub of submissions) {
-        const qId = sub.questionId.toString();
-        const expertsByLevel: (string | null)[] = [];
-        for (let level = 0; level < maxHistoryLength; level++) {
-          const historyEntry = sub.history?.[level];
-          const expertId = historyEntry?.updatedBy?.toString();
-          if (expertId) {
-            const meta = expertMeta.get(expertId);
-            expertsByLevel.push(meta?.name || expertId);
-          } else {
-            expertsByLevel.push(null);
-          }
-        }
-        questionExpertsByLevel.set(qId, expertsByLevel);
+      const list = [...expanded];
+      query.status = list.length === 1 ? list[0] : {$in: list};
+    }
+    if (filters.source && filters.source !== 'all') {
+      const sources = filters.source
+        .split(',')
+        .map(s => s.trim())
+        .filter(s => s);
+      if (sources.length === 1) {
+        query.source = sources[0];
+      } else if (sources.length > 1) {
+        query.source = {$in: sources};
       }
+    }
+    if (filters.hiddenQuestions === 'true') {
+      query.isHidden = {$eq: true};
+    }
+    if (filters.startDate || filters.endDate) {
+      // For closed statuses, filter using closedAt.
+      // Date boundaries are based on IST:
+      // 00:00 IST = previous day 18:30 UTC
+      const dateField = isClosedStatus ? 'closedAt' : 'createdAt';
 
-      // For closed questions, fetch the final answer (text + sources + approving moderator).
-      const questionAnswers = new Map<string, string>();
-      const questionSources = new Map<string, string>();
-      const questionModerator = new Map<string, string>();
-      if (includeAnswerDetails) {
-        const answers = await this.answerRepo.getFinalAnswersByQuestionIds(
-          questionIds,
-          session,
+      query[dateField] = {};
+
+      if (filters.startDate) {
+        const [year, month, day] = filters.startDate.split('-').map(Number);
+
+        const startUTC = new Date(
+          Date.UTC(year, month - 1, day, 0, 0, 0, 0) -
+            (5 * 60 + 30) * 60 * 1000,
         );
 
-        // Resolve approving-moderator ids → display names in one batch.
-        const approverIds = [
-          ...new Set(
-            answers
-              .map(a => a.approvedBy?.toString())
-              .filter(Boolean) as string[],
-          ),
-        ];
-        const moderatorNames = await resolveExpertNames(this.userRepo, approverIds);
-
-        answers.forEach(answer => {
-          if (!answer.questionId) return;
-          const qId = answer.questionId.toString();
-          questionAnswers.set(qId, answer.answer ?? '');
-          questionSources.set(qId, formatAnswerSources(answer.sources));
-          const approverId = answer.approvedBy?.toString();
-          if (approverId)
-            questionModerator.set(qId, moderatorNames.get(approverId) ?? '');
-        });
+        query[dateField].$gte = startUTC;
       }
 
-      // Mongo stores UTC; the team reads IST (UTC+5:30). Excel date cells carry no
-      // timezone, so shift the instant by +5:30 and the cell reads as IST.
-      const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
-      const asIST = (v: any): Date | null => {
-        const d = v ? new Date(v) : null;
-        return d && !Number.isNaN(d.getTime())
-          ? new Date(d.getTime() + IST_OFFSET_MS)
-          : null;
-      };
-      // Include a Closed At column whenever any question actually has a closedAt
-      // (not only for closed-status reports).
-      const hasClosedAt = questions.some(q => !!q.closedAt);
+      if (filters.endDate) {
+        const [year, month, day] = filters.endDate.split('-').map(Number);
 
-      // Create Excel workbook
-      const workbook = new ExcelJS.Workbook();
-      const sheet = workbook.addWorksheet('Questions');
+        const endUTC = new Date(
+          Date.UTC(year, month - 1, day + 1, 0, 0, 0, 0) -
+            (5 * 60 + 30) * 60 * 1000,
+        );
 
-      // Define columns - add Answer column for closed status
-      const columns: {header: string; key: string; width: number}[] = [
-        {header: 'Question ID', key: 'questionId', width: 26},
-        {header: 'Created At (IST)', key: 'createdAt', width: 22},
-        {header: 'Question', key: 'question', width: 60},
-        {header: 'State', key: 'state', width: 20},
-        {header: 'District', key: 'district', width: 20},
-        {header: 'Crop', key: 'crop', width: 20},
-        {header: 'Season', key: 'season', width: 20},
-        {header: 'Domain', key: 'domain', width: 25},
-        {header: 'Status', key: 'status', width: 15},
-        {header: 'Priority', key: 'priority', width: 15},
-        {header: 'Source', key: 'source', width: 15},
-      ];
-
-      // Add Author and Level columns based on max history length
-      for (let level = 0; level < maxHistoryLength; level++) {
-        const header = level === 0 ? 'Author' : `Level ${level}`;
-        columns.push({header, key: `expert_${level}`, width: 25});
+        query[dateField].$lt = endUTC;
       }
+    }
 
-      if (isClosedStatus || hasClosedAt) {
-        columns.push({
-          header: 'Closed At (IST)',
-          key: 'closedAt',
-          width: 22,
-        });
-      }
+    // `allUsers` entries are "userId" or "userId:count" (an explicit per-user count).
+    const parsedApprovers =
+      filters.allUsers && filters.allUsers !== 'all'
+        ? filters.allUsers
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean)
+            .map(entry => {
+              const [rawId, rawCount] = entry.split(':');
+              const id = (rawId ?? '').trim();
+              const n = Number((rawCount ?? '').trim());
+              return {
+                id,
+                count: Number.isFinite(n) && n > 0 ? Math.floor(n) : undefined,
+              };
+            })
+            .filter(u => u.id)
+        : [];
+    const approverIds = parsedApprovers.map(u => u.id);
+    const explicitCounts = new Map<string, number>(
+      parsedApprovers
+        .filter(u => u.count !== undefined)
+        .map(u => [u.id, u.count as number]),
+    );
+    const filterByAllUsers = approverIds.length > 0;
+    // Answer / Sources / All Users details only exist on a closed question's final
+    // answer, so they are included for closed reports or when filtering by approvers.
+    const includeAnswerDetails = isClosedStatus || filterByAllUsers;
+    // Optional total to sample. No upper cap: when it is not given, every matching
+    // question is exported.
+    const requestedTotal =
+      Number(filters.totalCount) > 0
+        ? Math.floor(Number(filters.totalCount))
+        : undefined;
 
-      // Add Answer / Sources / Moderator columns for closed questions.
-      if (includeAnswerDetails) {
-        columns.push({header: 'Answer', key: 'answer', width: 80});
-        columns.push({header: 'Sources', key: 'sources', width: 50});
-        columns.push({header: 'AllUsers', key: 'allUsers', width: 25});
-      }
+    // The report is the union of these Mongo filters. Only question ids are ever
+    // held in memory; the question rows themselves are streamed per segment.
+    const segments: any[] = [];
 
-      sheet.columns = columns;
-      // IST-formatted date cells (the values are already shifted +5:30 above).
-      sheet.getColumn('createdAt').numFmt = 'yyyy-mm-dd hh:mm';
-      if (isClosedStatus || hasClosedAt) {
-        sheet.getColumn('closedAt').numFmt = 'yyyy-mm-dd hh:mm';
-      }
-      if (includeAnswerDetails) {
-        sheet.getColumn('sources').alignment = {
-          wrapText: true,
-          vertical: 'top',
+    if (filterByAllUsers) {
+      // Each approver's candidate filter (date/status-filtered) and how many match.
+      const userFilter = new Map<string, any>();
+      const availableByUser = new Map<string, number>();
+      for (const uid of approverIds) {
+        const approvedIds =
+          await this.answerRepo.getFinalAnswerQuestionIdsByApprover([uid]);
+        if (!approvedIds.length) {
+          availableByUser.set(uid, 0);
+          continue;
+        }
+        const f = {
+          ...query,
+          _id: {$in: approvedIds.map((id: string) => new ObjectId(id))},
         };
+        userFilter.set(uid, f);
+        availableByUser.set(
+          uid,
+          await this.questionRepo.countQuestionsByFilters(f),
+        );
       }
 
-      // Add data rows
-      questions.forEach(q => {
+      // Decide how many to take from each approver.
+      const alloc = new Map<string, number>(approverIds.map(id => [id, 0]));
+      let used = 0;
+      // 1) Honour explicit per-user counts (capped by what's available).
+      for (const uid of approverIds) {
+        if (explicitCounts.has(uid)) {
+          const take = Math.min(
+            explicitCounts.get(uid) as number,
+            availableByUser.get(uid) ?? 0,
+          );
+          alloc.set(uid, take);
+          used += take;
+        }
+      }
+      if (requestedTotal === undefined) {
+        // 2a) No total requested: approvers without an explicit count contribute
+        //     every question they have.
+        for (const uid of approverIds) {
+          if (!explicitCounts.has(uid)) {
+            alloc.set(uid, availableByUser.get(uid) ?? 0);
+          }
+        }
+      } else {
+        // 2b) Spread the remaining total round-robin, preferring approvers WITHOUT
+        //     an explicit count; overflow spills to anyone with spare questions.
+        let remaining = Math.max(0, requestedTotal - used);
+        while (remaining > 0) {
+          const withoutExplicit = approverIds.filter(
+            id =>
+              !explicitCounts.has(id) &&
+              (alloc.get(id) ?? 0) < (availableByUser.get(id) ?? 0),
+          );
+          const pool =
+            withoutExplicit.length > 0
+              ? withoutExplicit
+              : approverIds.filter(
+                  id => (alloc.get(id) ?? 0) < (availableByUser.get(id) ?? 0),
+                );
+          if (pool.length === 0) break;
+          for (const uid of pool) {
+            if (remaining <= 0) break;
+            alloc.set(uid, (alloc.get(uid) ?? 0) + 1);
+            remaining--;
+          }
+        }
+      }
+
+      // 3) Whole pool → stream the filter as is; partial → random sample of ids.
+      for (const uid of approverIds) {
+        const take = alloc.get(uid) ?? 0;
+        const f = userFilter.get(uid);
+        if (!f || take <= 0) continue;
+        if (take >= (availableByUser.get(uid) ?? 0)) {
+          segments.push(f);
+        } else {
+          const ids = await this.questionRepo.sampleQuestionIdsByFilters(
+            f,
+            take,
+          );
+          segments.push({_id: {$in: ids}});
+        }
+      }
+    } else if (includeAnswerDetails && requestedTotal !== undefined) {
+      // Closed report with an explicit total: random sample of that size.
+      const ids = await this.questionRepo.sampleQuestionIdsByFilters(
+        query,
+        requestedTotal,
+      );
+      segments.push({_id: {$in: ids}});
+    } else {
+      segments.push(query);
+    }
+
+    // Header-defining facts (row count, Author/Level column count, Closed At
+    // column), computed inside Mongo before any byte is written.
+    let totalRows = 0;
+    let maxHistoryLength = 0;
+    let hasClosedAt = false;
+    for (const seg of segments) {
+      const shape = await this.questionRepo.getFilteredReportShape(seg);
+      totalRows += shape.count;
+      maxHistoryLength = Math.max(maxHistoryLength, shape.maxHistoryLength);
+      hasClosedAt = hasClosedAt || shape.hasClosedAt;
+    }
+
+    if (totalRows === 0) {
+      console.log('No questions found for given filters');
+      return false;
+    }
+
+    // Mongo stores UTC; the team reads IST (UTC+5:30). Excel date cells carry no
+    // timezone, so shift the instant by +5:30 and the cell reads as IST.
+    const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+    const asIST = (v: any): Date | null => {
+      const d = v ? new Date(v) : null;
+      return d && !Number.isNaN(d.getTime())
+        ? new Date(d.getTime() + IST_OFFSET_MS)
+        : null;
+    };
+    // Include a Closed At column whenever any question actually has a closedAt
+    // (not only for closed-status reports).
+    const showClosedAt = isClosedStatus || hasClosedAt;
+
+    // Streaming workbook: committed rows are zipped and flushed to the response.
+    const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
+      stream: outputStream,
+      useStyles: true,
+      useSharedStrings: false,
+    });
+    const sheet = workbook.addWorksheet('Questions');
+
+    // Define columns - add Answer column for closed status
+    const columns: {header: string; key: string; width: number}[] = [
+      {header: 'Question ID', key: 'questionId', width: 26},
+      {header: 'Created At (IST)', key: 'createdAt', width: 22},
+      {header: 'Question', key: 'question', width: 60},
+      {header: 'State', key: 'state', width: 20},
+      {header: 'District', key: 'district', width: 20},
+      {header: 'Crop', key: 'crop', width: 20},
+      {header: 'Season', key: 'season', width: 20},
+      {header: 'Domain', key: 'domain', width: 25},
+      {header: 'Status', key: 'status', width: 15},
+      {header: 'Priority', key: 'priority', width: 15},
+      {header: 'Source', key: 'source', width: 15},
+    ];
+
+    // Add Author and Level columns based on max history length
+    for (let level = 0; level < maxHistoryLength; level++) {
+      const header = level === 0 ? 'Author' : `Level ${level}`;
+      columns.push({header, key: `expert_${level}`, width: 25});
+    }
+
+    if (showClosedAt) {
+      columns.push({
+        header: 'Closed At (IST)',
+        key: 'closedAt',
+        width: 22,
+      });
+    }
+
+    // Add Answer / Sources / Moderator columns for closed questions.
+    if (includeAnswerDetails) {
+      columns.push({header: 'Answer', key: 'answer', width: 80});
+      columns.push({header: 'Sources', key: 'sources', width: 50});
+      columns.push({header: 'AllUsers', key: 'allUsers', width: 25});
+    }
+
+    sheet.columns = columns;
+    // IST-formatted date cells (the values are already shifted +5:30 above).
+    sheet.getColumn('createdAt').numFmt = 'yyyy-mm-dd hh:mm';
+    if (showClosedAt) {
+      sheet.getColumn('closedAt').numFmt = 'yyyy-mm-dd hh:mm';
+    }
+    if (includeAnswerDetails) {
+      sheet.getColumn('sources').alignment = {
+        wrapText: true,
+        vertical: 'top',
+      };
+    }
+
+    // Style and flush the header row before any data row.
+    const headerRow = sheet.getRow(1);
+    headerRow.font = {bold: true};
+    headerRow.alignment = {horizontal: 'center', vertical: 'middle'};
+    headerRow.commit();
+
+    // User id → display name, filled lazily per batch (bounded by #users, not #rows).
+    const nameCache = new Map<string, string>();
+    const resolveNames = async (ids: string[]) => {
+      const missing = [...new Set(ids)].filter(id => id && !nameCache.has(id));
+      if (!missing.length) return;
+      const names = await resolveExpertNames(this.userRepo, missing);
+      for (const id of missing) nameCache.set(id, names.get(id) ?? '');
+    };
+
+    const writeBatch = async (batch: IQuestion[]) => {
+      const ids = batch.map(q => q._id.toString());
+
+      // Expert chain per question, from the submission history work-log.
+      const subs = await this.questionSubmissionRepo.getByQuestionIds(
+        ids,
+        undefined,
+        {questionId: 1, 'history.updatedBy': 1} as any,
+      );
+      const expertsByQ = new Map<string, string[]>();
+      const idsToResolve: string[] = [];
+      for (const sub of subs) {
+        const experts = (sub.history ?? []).map(
+          h => h?.updatedBy?.toString() ?? '',
+        );
+        expertsByQ.set(sub.questionId.toString(), experts);
+        idsToResolve.push(...experts);
+      }
+
+      // Final answer (text + sources + approving moderator) for this batch only.
+      const answersByQ = new Map<string, any>();
+      if (includeAnswerDetails) {
+        const answers = await this.answerRepo.getFinalAnswersByQuestionIds(
+          ids,
+          undefined,
+          {questionId: 1, answer: 1, sources: 1, approvedBy: 1},
+        );
+        for (const a of answers) {
+          if (!a.questionId) continue;
+          answersByQ.set(a.questionId.toString(), a);
+          const approver = a.approvedBy?.toString();
+          if (approver) idsToResolve.push(approver);
+        }
+      }
+
+      await resolveNames(idsToResolve);
+
+      for (const q of batch) {
         const qId = q._id.toString();
         const rowData: any = {
           questionId: qId,
@@ -1015,35 +1345,73 @@ export class QuestionReportService
           source: q.source,
         };
 
-        // Add expert columns for each level
-        const expertsByLevel = questionExpertsByLevel.get(qId) || [];
+        // Expert columns for each level (unknown user → raw id, as before).
+        const experts = expertsByQ.get(qId) || [];
         for (let level = 0; level < maxHistoryLength; level++) {
-          rowData[`expert_${level}`] = expertsByLevel[level] || '';
+          const expertId = experts[level];
+          rowData[`expert_${level}`] = expertId
+            ? nameCache.get(expertId) || expertId
+            : '';
         }
 
-        if (isClosedStatus || hasClosedAt) {
+        if (showClosedAt) {
           rowData.closedAt = asIST(q.closedAt);
         }
 
-        // Add answer / sources / moderator for closed questions.
         if (includeAnswerDetails) {
-          rowData.answer = questionAnswers.get(qId) || '';
-          rowData.sources = questionSources.get(qId) || '';
-          rowData.allUsers = questionModerator.get(qId) || '';
+          const answer = answersByQ.get(qId);
+          const approver = answer?.approvedBy?.toString();
+          rowData.answer = answer?.answer || '';
+          rowData.sources = formatAnswerSources(answer?.sources);
+          rowData.allUsers = approver ? (nameCache.get(approver) ?? '') : '';
         }
 
-        sheet.addRow(rowData);
-      });
+        sheet.addRow(rowData).commit();
+      }
 
-      // Style the header row
-      const headerRow = sheet.getRow(1);
-      headerRow.font = {bold: true};
-      headerRow.alignment = {horizontal: 'center', vertical: 'middle'};
+      await waitForDrain(outputStream);
+    };
 
-      // Generate buffer
-      const buffer = await workbook.xlsx.writeBuffer();
-      return buffer as ArrayBuffer;
-    });
+    const projection = {
+      _id: 1,
+      createdAt: 1,
+      question: 1,
+      details: 1,
+      status: 1,
+      priority: 1,
+      source: 1,
+      closedAt: 1,
+    };
+    const BATCH_SIZE = 500;
+
+    for (const seg of segments) {
+      const cursor = await this.questionRepo.streamQuestionsByFilters(
+        seg,
+        projection,
+        BATCH_SIZE,
+      );
+      try {
+        let batch: IQuestion[] = [];
+        for await (const q of cursor) {
+          if (isStreamClosed(outputStream)) return true; // client disconnected
+          batch.push(q);
+          if (batch.length >= BATCH_SIZE) {
+            await writeBatch(batch);
+            batch = [];
+          }
+        }
+        if (batch.length && !isStreamClosed(outputStream)) {
+          await writeBatch(batch);
+        }
+      } finally {
+        await cursor.close().catch(() => undefined);
+      }
+    }
+
+    if (isStreamClosed(outputStream)) return true;
+    sheet.commit();
+    await workbook.commit();
+    return true;
   }
 
   async generateDuplicateQuestionReport(

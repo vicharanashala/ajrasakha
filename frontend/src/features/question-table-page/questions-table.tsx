@@ -14,16 +14,17 @@ import { Pagination } from "../../components/pagination";
 
 import type { IDetailedQuestion, QuestionStatus, UserRole } from "@/types";
 
-import { useCreateRequest } from "@/hooks/api/request/useCreateRequest";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
 import { useDeleteQuestion } from "@/hooks/api/question/useDeleteQuestion";
 import { useUpdateQuestion } from "@/hooks/api/question/useUpdateQuestion";
+import { useGetDetailedQuestionById } from "@/hooks/api/question/useGetDetailedQuestionById";
 import { QuestionRow } from "./QuestionRow";
 import { MobileQuestionCard } from "./MobileQuestionCard";
 import { AddOrEditQuestionDialog } from "./AddOrEditQuestionDialog";
 import { Checkbox } from "@/components/atoms/checkbox";
 import { useQuestionTableStore } from "@/stores/all-questions";
 import QuestionsCard from "./QuestionsCard";
+import { useCreateRequest } from "@/hooks/api/request/useCreateRequest";
 
 type QuestionsTableProps = {
   items?: IDetailedQuestion[] | null;
@@ -79,6 +80,12 @@ export const QuestionsTable = ({
   const [questionIdToDelete, setQuestionIdToDelete] = useState("");
   const [selectedQuestion, setSelectedQuestion] =
     useState<IDetailedQuestion | null>(null);
+
+  // List rows are lean, so the edit dialog loads the question's full data on open.
+  const editQuestionId = editOpen ? (selectedQuestion?._id ?? null) : null;
+  const { data: editQuestionData, isFetching: isLoadingEditQuestion } =
+    useGetDetailedQuestionById(editQuestionId);
+  const editQuestion = isLoadingEditQuestion ? null : (editQuestionData ?? null);
 
   const { mutateAsync: createRequest, isPending: creatingRequest } =
     useCreateRequest();
@@ -175,7 +182,7 @@ export const QuestionsTable = ({
         // they are on the server. Sending the whole question object back would
         // overwrite server-owned fields (e.g. isAutoAllocate, which is toggled
         // through its own endpoint) with stale values from when the dialog opened.
-        const original = selectedQuestion;
+        const original = editQuestion;
         const changed: Partial<IDetailedQuestion> = { _id: entityId };
 
         if (original) {
@@ -301,14 +308,19 @@ export const QuestionsTable = ({
         setUpdatedData={setUpdatedData}
         updatedData={updatedData}
         onSave={handleUpdateQuestion}
-        question={selectedQuestion!}
+        question={editQuestion}
+        isLoadingQuestion={isLoadingEditQuestion}
         userRole={userRole!}
         isLoadingAction={creatingRequest || updatingQuestion}
         mode="edit"
       />
 
       <div
-        className={`rounded-lg bg-card min-h-[90vh] ${view === "table" && "border"}`}
+        className={`min-h-[90vh] ${
+          view === "table"
+            ? "rounded-2xl border border-gray-200/60 dark:border-white/[0.06] bg-white dark:bg-[#111] shadow-[0_1px_2px_rgba(16,24,40,0.04),0_8px_24px_-6px_rgba(16,24,40,0.08)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4),0_10px_28px_-8px_rgba(0,0,0,0.6)]"
+            : "rounded-lg bg-card"
+        }`}
       >
         <div className="hidden md:block">
           {view === "table" ? (

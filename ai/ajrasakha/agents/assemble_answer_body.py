@@ -1,4 +1,4 @@
-"""Assemble farmer answer body from GDB or specialist tools (no LLM); then translate_answer."""
+"""Assemble farmer answer body from the knowledge base (no LLM except greetings); then translate_answer."""
 
 from __future__ import annotations
 
@@ -10,19 +10,10 @@ from langchain_core.runnables import RunnableConfig
 from ajrasakha.agents.answer_body import (
     defer_empty_gdb_to_translate,
     extract_gdb_from_messages,
-    format_non_gdb_tool_results,
     gdb_answer_body,
-)
-from ajrasakha.agents.answer_relevance_checker import (
-    check_answer_relevance,
-    should_add_disclaimer,
 )
 from ajrasakha.agents.llm_trace import trace_llm_request, trace_llm_response
 from ajrasakha.agents.thread_trace import trace_event
-from ajrasakha.agents.plan_executor import (
-    _gdb_has_usable_data,
-    _turn_has_specialist_tool_message,
-)
 from ajrasakha.agents.retrieval_sanitizer import gdb_has_usable_answers
 from ajrasakha.agents.state import AjraSakhaState
 from ajrasakha.agents.language import language_directive_for_synthesis
@@ -119,107 +110,26 @@ async def assemble_answer_body_node(
             logger.warning("Greeting synthesizer failed: %s", exc)
             return defer_empty_gdb_to_translate(state, plan=plan)
 
-    has_gdb = _gdb_has_usable_data(messages)
-    has_specialist = _turn_has_specialist_tool_message(messages)
+    gdb_data = extract_gdb_from_messages(messages)
+    body = gdb_answer_body(gdb_data) if gdb_data and gdb_has_usable_answers(gdb_data) else ""
+    if not body:
+        logger.info("assemble_answer_body: no usable GDB — empty_gdb path")
+        return defer_empty_gdb_to_translate(state, plan=plan)
 
-    if has_gdb and has_specialist:
-        logger.info(
-            "assemble_answer_body: GDB + specialist tools — expert-queue (no body)"
-        )
-        return defer_empty_gdb_to_translate(state, plan={**plan, "gdb_has_data": False})
-
-    if has_gdb:
-        gdb_data = extract_gdb_from_messages(messages)
-        if not gdb_data or not gdb_has_usable_answers(gdb_data):
-            logger.info("assemble_answer_body: no usable GDB — empty_gdb path")
-            return defer_empty_gdb_to_translate(state, plan=plan)
-
-        body = gdb_answer_body(gdb_data)
-        if not body:
-            logger.info("assemble_answer_body: empty GDB answer — empty_gdb path")
-            return defer_empty_gdb_to_translate(state, plan=plan)
-
-        trace_event(
-            "assemble_answer_body_gdb",
-            is_exact=gdb_data.get("is_exact"),
-            is_similar=gdb_data.get("is_similar"),
-            body_preview=body[:1500],
-            body_len=len(body),
-        )
-        logger.info(
-            "assemble_answer_body: GDB %s answer (len=%d)",
-            "exact" if gdb_data.get("is_exact") else "similar",
-            len(body),
-        )
-        return {
-            "messages": [AIMessage(content=body)],
-            "location": state.get("location"),
-            "plan": {**plan, "gdb_has_data": True},
-        }
-
-    if has_specialist:
-        tool_block = format_non_gdb_tool_results(messages)
-        if not tool_block.strip():
-            logger.info("assemble_answer_body: specialist tools empty — empty_gdb path")
-            return defer_empty_gdb_to_translate(state, plan=plan)
-
-        # Check if the answer is relevant to the user's question
-        # This handles cases like "What crops are best for weather?" where only weather data is returned
-        rephrased_query = plan.get("rephrased_query", "")
-        
-        # Only check relevance if we have a complex query (not just weather/mandi specific questions)
-        # and if the answer is just weather/mandi data
-        needs_relevance_check = False
-        if rephrased_query:
-            query_lower = rephrased_query.lower()
-            # Check if query asks for more than just weather/mandi data
-            complex_indicators = [
-                "best", "good", "suitable", "recommend", "should", "crop", "plant",
-                "pesticide", "fertilizer", "advice", "tip", "how to", "what to",
-                "is it good", "good for", "suitable for", "which crop"
-            ]
-            weather_only_indicators = [
-                "weather", "temperature", "rain", "forecast", "climate"
-            ]
-            
-            has_complex_intent = any(ind in query_lower for ind in complex_indicators)
-            is_weather_query_only = all(ind in query_lower for ind in weather_only_indicators) and not has_complex_intent
-            
-            # If query has complex intent (recommendations, advice) and we have dynamic tools,
-            # we need to check relevance
-            if has_complex_intent:
-                # Check if any dynamic tool was used (weather, mandi, soil, schemes)
-                # NOT triggered for knowledge_base only
-                has_dynamic_tool = (
-                    plan.get("weather", False) or
-                    plan.get("mandi", False) or
-                    plan.get("soil", False) or
-                    plan.get("schemes", False)
-                )
-                if has_dynamic_tool:
-                    needs_relevance_check = True
-        
-        relevance_result = None
-        if needs_relevance_check:
-            logger.info(
-                f"assemble_answer_body: checking answer relevance for query: {rephrased_query[:100]}"
-            )
-            relevance_result = await check_answer_relevance(rephrased_query, tool_block)
-            
-            if should_add_disclaimer(relevance_result):
-                logger.info(
-                    f"assemble_answer_body: answer insufficient - {relevance_result.reason}. "
-                    f"Missing: {relevance_result.missing_aspects}. Using empty_gdb path."
-                )
-                # Answer is insufficient - use empty_gdb path to show only disclaimers (no partial data)
-                return defer_empty_gdb_to_translate(state, plan=plan)
-        
-        logger.info("assemble_answer_body: specialist tool body (len=%d)", len(tool_block))
-        return {
-            "messages": [AIMessage(content=tool_block)],
-            "location": state.get("location"),
-            "plan": {**plan, "gdb_has_data": False},
-        }
-
-    logger.info("assemble_answer_body: no GDB or specialist content — empty_gdb path")
-    return defer_empty_gdb_to_translate(state, plan=plan)
+    trace_event(
+        "assemble_answer_body_gdb",
+        is_exact=gdb_data.get("is_exact"),
+        is_similar=gdb_data.get("is_similar"),
+        body_preview=body[:1500],
+        body_len=len(body),
+    )
+    logger.info(
+        "assemble_answer_body: GDB %s answer (len=%d)",
+        "exact" if gdb_data.get("is_exact") else "similar",
+        len(body),
+    )
+    return {
+        "messages": [AIMessage(content=body)],
+        "location": state.get("location"),
+        "plan": {**plan, "gdb_has_data": True},
+    }

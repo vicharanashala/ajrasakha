@@ -1,14 +1,15 @@
 import { injectable } from 'inversify';
 import { ExpressMiddlewareInterface } from 'routing-controllers';
-import { getFirebaseAuth } from '#root/config/firebaseAdmin.js';
 import { FirebaseAuthService } from '#root/modules/auth/services/FirebaseAuthService.js';
 import { getFromContainer } from 'routing-controllers';
+import { isUserAccessDenied } from '#root/shared/functions/userAccess.js';
 
 /**
  * Accepts either:
  *   - a valid Firebase JWT  (Authorization: Bearer <token>)  — used by the browser frontend
  *   - a valid internal API key (x-internal-api-key: <key>)   — used by external services
  *       (WhatsApp webhook, LangGraph adapter, etc.)
+ *       Valid keys: INTERNAL_API_KEY, WEB_WEBHOOK_API_KEY, WA_WEBHOOK_API_KEY
  */
 @injectable()
 export class FlexibleAuth implements ExpressMiddlewareInterface {
@@ -17,7 +18,13 @@ export class FlexibleAuth implements ExpressMiddlewareInterface {
       // 1. Try internal API key first (fast, no async)
       const apiKey = req.headers['x-internal-api-key'];
       if (apiKey) {
-        if (apiKey === process.env.INTERNAL_API_KEY) {
+        const validKeys = [
+          process.env.INTERNAL_API_KEY,
+          process.env.WEB_WEBHOOK_API_KEY,
+          process.env.WA_WEBHOOK_API_KEY,
+        ].filter(Boolean);
+
+        if (validKeys.includes(apiKey)) {
           return next();
         }
         return res.status(401).json({ success: false, message: 'Unauthorized' });
@@ -28,19 +35,11 @@ export class FlexibleAuth implements ExpressMiddlewareInterface {
       if (!token) {
         return res.status(401).json({ success: false, message: 'Unauthorized' });
       }
-
-      getFirebaseAuth();
       const firebaseAuthService = getFromContainer(FirebaseAuthService);
       const decoded = await firebaseAuthService.getCurrentUserFromToken(token);
 
-      // Moderators and Experts: access is gated by activity status, NOT isBlocked
-      // (their check-in/checkout availability flag). Every other role is
-      // unchanged: isBlocked denies access as before.
-      const deniedAccess =
-        decoded.role === 'moderator' || decoded.role === 'expert'
-          ? decoded.status === 'in-active'
-          : decoded.isBlocked;
-      if (!decoded?.firebaseUID || deniedAccess) {
+      // Moderators, Experts, GateKeepers and Auditors are gated by activity status; other roles by isBlocked.
+      if (!decoded?.firebaseUID || isUserAccessDenied(decoded)) {
         return res.status(401).json({ success: false, message: 'Unauthorized' });
       }
 

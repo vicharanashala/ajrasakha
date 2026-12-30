@@ -1,8 +1,6 @@
 import { env } from "@/config/env";
-import { auth } from "@/config/firebase";
 import type { GrowthResponse } from "@/types";
-import { getIdToken } from "firebase/auth";
-import { apiFetch } from "../api/api-fetch";
+import { apiFetch, getAuthToken } from "../api/api-fetch";
 
 const API_BASE_URL = env.apiBaseUrl();
 
@@ -16,9 +14,8 @@ export class ChatbotService {
     downloadFormat: string,
     state: string,
   ): Promise<Blob> {
-    const user = auth.currentUser;
-    if (!user) throw new Error("Not authenticated");
-    const token = await getIdToken(user);
+    const token = await getAuthToken();
+    if (!token) throw new Error("Not authenticated");
     const params = new URLSearchParams({
       startDate,
       endDate,
@@ -813,6 +810,16 @@ export class ChatbotService {
     if(startDate) params.append('startDate', startDate);
     if(endDate) params.append('endDate', endDate);
     return apiFetch<any>(`${this._baseUrl}/active-user-by-questions?${params.toString()}`)
+  }
+
+  async logoutUser({userId, username, email}: {userId: string, username: string, email: string}): Promise<{value: boolean, message: string} | null> {
+    const params = new URLSearchParams();
+    params.append('userId', userId);
+    params.append('name', username);
+    params.append('email', email);
+    return apiFetch<{value: boolean, message: string}>(`${this._baseUrl}/logout-user?${params.toString()}`, {
+      method: 'POST',
+    });
   }
 
 }

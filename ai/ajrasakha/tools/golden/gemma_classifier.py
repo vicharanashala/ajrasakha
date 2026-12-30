@@ -1,11 +1,14 @@
-"""Gemma-based relevance filter, classification, and tie-breaker for Golden RAG pairs."""
+"""LLM-based relevance filter, classification, and tie-breaker for Golden RAG pairs."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Literal, Optional
 
 import httpx
@@ -18,11 +21,41 @@ log = logging.getLogger(__name__)
 GEMMA_MODEL = os.getenv("GEMMA_MODEL", "google/gemma-4-26B-A4B-it")
 GEMMA_BASE_URL = os.getenv("GEMMA_BASE_URL", "http://100.100.108.44:8013/v1")
 GOLDEN_GEMMA_TIMEOUT_S = float(os.getenv("GOLDEN_GEMMA_TIMEOUT_S", "30"))
+
+# Extra attempts after the first classifier call fails. Retries use a shorter timeout so
+# the whole search still finishes inside the agent's 120 s Golden API timeout.
+CLASSIFY_MAX_RETRIES = 2
+CLASSIFY_RETRY_DELAY_S = 0.5
+CLASSIFY_RETRY_TIMEOUT_S = min(15.0, GOLDEN_GEMMA_TIMEOUT_S)
+
+V1_MINIMAX_API_KEY = os.getenv("GOLDEN_V1_MINIMAX_API_KEY", "")
+V1_MINIMAX_BASE_URL = os.getenv("GOLDEN_V1_MINIMAX_BASE_URL", "https://api.minimax.io/v1")
+V1_MINIMAX_MODEL = os.getenv("GOLDEN_V1_MINIMAX_MODEL", "MiniMax-M3.1-Flash")
+_use_v1_minimax: ContextVar[bool] = ContextVar("use_v1_minimax", default=False)
+
+
+@contextmanager
+def use_v1_classifier():
+    """Select the configured MiniMax classifier for the current v1 request."""
+    token = _use_v1_minimax.set(bool(V1_MINIMAX_API_KEY))
+    try:
+        yield
+    finally:
+        _use_v1_minimax.reset(token)
+
+
+def classifier_model() -> str:
+    return V1_MINIMAX_MODEL if _use_v1_minimax.get() else GEMMA_MODEL
+
+
 # LLM tie-breaker when this many or more share the winning class (2+)
 GOLDEN_TIE_BREAK_MIN = int(os.getenv("GOLDEN_TIE_BREAK_MIN", "2"))
 
-ANSWER_ELIGIBLE_CLASSES = frozenset({"SAME_INTENT", "COVERED_BY_CONTEXT"})
+# Set by classify_pair when the LLM never gave a usable verdict. Not an intent class: it
+# means "unknown", unlike NOT_COVERED which is a real "this does not answer it".
+CLASSIFIER_ERROR = "CLASSIFIER_ERROR"
 
+ANSWER_ELIGIBLE_CLASSES = frozenset({"SAME_INTENT", "COVERED_BY_CONTEXT"})
 
 
 IntentClass = Literal[
@@ -148,24 +181,47 @@ Reply with JSON only, no markdown:
 """
 
 
-async def _gemma_chat(prompt: str, *, max_tokens: int = 120) -> str:
-    url = f"{GEMMA_BASE_URL.rstrip('/')}/chat/completions"
+async def _gemma_chat(
+    prompt: str, *, max_tokens: int = 120, timeout: float | None = None
+) -> str:
+    use_minimax = _use_v1_minimax.get()
+    base_url = V1_MINIMAX_BASE_URL if use_minimax else GEMMA_BASE_URL
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    headers = {"Content-Type": "application/json"}
     payload = {
-        "model": GEMMA_MODEL,
+        "model": classifier_model(),
         "messages": [{"role": "user", "content": prompt}],
         "temperature": 0.0,
         "max_tokens": max_tokens,
     }
+    if use_minimax:
+        headers["Authorization"] = f"Bearer {V1_MINIMAX_API_KEY}"
+        payload["reasoning_split"] = True
+        payload["max_tokens"] += 1024  # Allow room for MiniMax reasoning tokens.
     async with httpx.AsyncClient() as client:
         response = await client.post(
             url,
             json=payload,
-            headers={"Content-Type": "application/json"},
-            timeout=GOLDEN_GEMMA_TIMEOUT_S,
+            headers=headers,
+            timeout=GOLDEN_GEMMA_TIMEOUT_S if timeout is None else timeout,
         )
+    try:
         response.raise_for_status()
         result = response.json()
-    return result["choices"][0]["message"]["content"]
+        if use_minimax and (code := (result.get("base_resp") or {}).get("status_code")):
+            raise RuntimeError(f"MiniMax API returned status code {code}")
+        content = result["choices"][0]["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("LLM response has no message content")
+        return content
+    except Exception:
+        log.warning(
+            "LLM call returned an unusable response: model=%s http_status=%s body=%r",
+            payload["model"],
+            response.status_code,
+            response.text[:1000],
+        )
+        raise
 
 
 def _strip_json_fence(text: str) -> str:
@@ -377,8 +433,8 @@ def _parse_classification_response(content: str) -> tuple[IntentClass, str]:
         if cls in upper:
             return cls, text[:200]  # type: ignore[return-value]
 
-    log.warning("gemma classify: unparseable response %r — default NOT_COVERED", content[:200])
-    return "NOT_COVERED", "Could not parse classifier response"
+    log.warning("gemma classify: unparseable response %r", content[:1000])
+    raise ValueError("Could not parse classifier response")
 
 
 def _parse_tie_breaker_response(content: str, num_candidates: int) -> tuple[int, str]:
@@ -466,6 +522,76 @@ async def filter_relevance_batch(
         ]
 
 
+# =============================================================================
+# Functions for Question Similarity Detection
+# =============================================================================
+
+def _format_questions_for_filter(questions: list) -> str:
+    """Format questions for the similarity filter prompt."""
+    lines = []
+    for i, q in enumerate(questions, 1):
+        qid = getattr(q, "question_id", f"q{i}")
+        qtext = getattr(q, "question_text", str(q))
+        lines.append(f"{i}. [ID: {qid}] {qtext}")
+    return "\n\n".join(lines)
+
+
+def _parse_question_similarity_filter_response(
+    content: str,
+    num_candidates: int,
+) -> list[dict]:
+    """
+    Parse Gemma response for question similarity filter.
+    Returns one result dict per candidate (1..num_candidates).
+    Missing or unparseable entries default to KEEP (lenient).
+    """
+    defaults = [
+        {
+            "relevance_decision": "KEEP",
+            "relevance_reason": "No filter entry — kept by default (lenient)",
+            "llm_parse_ok": False,
+        }
+        for _ in range(num_candidates)
+    ]
+    text = _strip_json_fence(content)
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        log.warning("gemma question similarity filter: JSON parse failed — keeping all")
+        return defaults
+
+    items = data if isinstance(data, list) else data.get("results") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        log.warning("gemma question similarity filter: no results array — keeping all")
+        return defaults
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            idx = int(item.get("index", 0))
+        except (TypeError, ValueError):
+            continue
+        if not (1 <= idx <= num_candidates):
+            continue
+        decision = str(item.get("decision", "KEEP")).strip().upper()
+        if decision not in ("SAME", "KEEP", "REJECT"):
+            decision = "KEEP"
+        reason = str(item.get("reason", "")).strip()
+        if decision == "SAME":
+            default_reason = "Same or paraphrased question"
+        elif decision == "REJECT":
+            default_reason = "Rejected"
+        else:
+            default_reason = "Kept"
+        defaults[idx - 1] = {
+            "relevance_decision": decision,
+            "relevance_reason": reason or default_reason,
+            "llm_parse_ok": True,
+        }
+    return defaults
+
+
 async def filter_pending_duplicate_batch(
     original_query: str,
     candidates: list,
@@ -535,7 +661,10 @@ async def classify_pair(
     crop: str = "all",
     state: str = "all",
 ) -> dict:
-    """Classify one RAG pair against the farmer's original question."""
+    """Classify one RAG pair against the farmer's original question.
+
+    Failed calls are retried; if every attempt fails the class is CLASSIFIER_ERROR.
+    """
     prompt = CLASSIFICATION_PROMPT.format(
         original_query=original_query.strip(),
         crop=(crop or "all").strip() or "all",
@@ -543,9 +672,27 @@ async def classify_pair(
         retrieved_question=(retrieved_question or "")[:2000],
         retrieved_answer=(retrieved_answer or "")[:4000],
     )
-    try:
-        content = await _gemma_chat(prompt, max_tokens=120)
-        classification, reason = _parse_classification_response(content)
+    error = ""
+    for attempt in range(CLASSIFY_MAX_RETRIES + 1):
+        if attempt:
+            await asyncio.sleep(CLASSIFY_RETRY_DELAY_S * attempt)
+        try:
+            content = await _gemma_chat(
+                prompt,
+                max_tokens=120,
+                timeout=CLASSIFY_RETRY_TIMEOUT_S if attempt else None,
+            )
+            classification, reason = _parse_classification_response(content)
+        except Exception as exc:
+            error = type(exc).__name__
+            log.warning(
+                "gemma classify attempt %d/%d failed: %s: %s",
+                attempt + 1,
+                CLASSIFY_MAX_RETRIES + 1,
+                error,
+                exc,
+            )
+            continue
         log.info(
             "gemma classify: class=%s question=%r reason=%r",
             classification,
@@ -557,13 +704,18 @@ async def classify_pair(
             "reason": reason,
             "llm_parse_ok": True,
         }
-    except Exception as exc:
-        log.warning("gemma classify failed: %s: %s", type(exc).__name__, exc)
-        return {
-            "classification": "NOT_COVERED",
-            "reason": f"Classifier error: {type(exc).__name__}",
-            "llm_parse_ok": False,
-        }
+
+    log.error(
+        "gemma classify gave up after %d attempts: %s question=%r",
+        CLASSIFY_MAX_RETRIES + 1,
+        error,
+        (retrieved_question or "")[:60],
+    )
+    return {
+        "classification": CLASSIFIER_ERROR,
+        "reason": f"Classifier error after {CLASSIFY_MAX_RETRIES + 1} attempts: {error}",
+        "llm_parse_ok": False,
+    }
 
 
 def _format_candidates_block(candidates: list[tuple]) -> str:

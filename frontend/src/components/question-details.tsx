@@ -20,12 +20,14 @@ import {
 } from "lucide-react";
 
 import { useGetReRoutedQuestionFullData } from "@/hooks/api/question/useGetReRoutedQuestionFullData";
+import { useGetQuestionAnswerDetails } from "@/hooks/api/question/useGetQuestionAnswerDetails";
 
 import { AnswerTimeline } from "@/features/question_details/components/AnswerTimeline";
 import { RerouteTimeline } from "@/features/question_details/components/RerouteTimeline";
 import { AllocationTimeline } from "@/features/question_details/components/AllocationTimeline";
 import { ModeratorQueue } from "@/features/question_details/components/ModeratorQueue";
 import { RoleAssigneeQueue } from "@/features/question_details/components/RoleAssigneeQueue";
+import { QueuesSection } from "@/features/question_details/components/QueuesSection";
 import { flattenAnswers } from "@/features/question_details/utils/flattenAnswers";
 import { QuestionHeader } from "@/features/question_details/components/QuestionHeader";
 import { QuestionDetailsCard } from "@/features/question_details/components/QuestionDetailsCard";
@@ -36,7 +38,7 @@ import { FeedbackReviewTimeline } from "./FeedbackReviewTimeline";
 import { AiGeneratedAnswerCard } from "./AiGeneratedAnswerCard";
 import { useGenerateInitialAnswer } from "@/hooks/api/question/useGenerateInitialAnswer";
 import { useApproveAIAnswer } from "@/hooks/api/question/useApproveInitialAnswer";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
 import { motion, AnimatePresence } from "framer-motion";
 import { SubmissionHistoryModal } from "./submission-history-model";
 import PaeValidationReviewTimeline from "./PaeValidationReviewTimeline";
@@ -76,8 +78,24 @@ export const QuestionDetails = ({
 }: QuestionDetailProps) => {
   const ANSWER_VISIBLE_COUNT = 5;
 
+  // The first response carries history answers as ids/flags only. Their text, sources
+  // and reviews load on demand when the submission history is opened.
+  const [showAnswerHistory, setShowAnswerHistory] = useState(false);
+  const {
+    data: answerDetails,
+    isFetching: isFetchingAnswerDetails,
+    isError: hasAnswerDetailsError,
+    refetch: refetchAnswerDetails,
+  } = useGetQuestionAnswerDetails(question?._id, showAnswerHistory);
+  const questionWithAnswers = answerDetails?.data ?? null;
+
   const answers = useMemo(
-    () => flattenAnswers(question?.submission),
+    () =>
+      questionWithAnswers ? flattenAnswers(questionWithAnswers.submission) : [],
+    [questionWithAnswers],
+  );
+  const answerCount = useMemo(
+    () => question.submission.history.filter((h) => h.answer).length,
     [question.submission],
   );
   // console.log("Answers", answers);
@@ -238,7 +256,7 @@ export const QuestionDetails = ({
           animate={{ opacity: 1, x: 0 }}
           exit={{ opacity: 0, x: -20 }}
           transition={{ duration: 0.3, ease: "easeInOut" }}
-          className="mx-auto p-6 pt-0 grid gap-6"
+          className="mx-auto p-3 sm:p-6 pt-0 grid gap-4 sm:gap-6 w-full max-w-full overflow-x-hidden"
         >
           <QuestionHeader
             question={question}
@@ -324,64 +342,12 @@ export const QuestionDetails = ({
             <OpenFeedback questionId={question._id || null} currentUser={currentUser} />
           )}
 
-          {/* Feedback-review timeline: rounds + reviewers, on/off toggle, manual assign. */}
-          
-          {question?._id && currentUser && currentUser.role != "expert" && (
-            <FeedbackReviewTimeline
-              questionId={question._id}
-              canManage={
-                currentUser.role === "admin" || currentUser.role === "moderator"||currentUser.role=="gate_keeper"||currentUser.role=="auditor"
-              }
-            />
-          )}
-
-           {/* pae-validation-review timeline: rounds + reviewers, on/off toggle, manual assign. */}
-          {question?._id && currentUser && currentUser.role != "expert" && closedStatus && (
-            <PaeValidationReviewTimeline
-              questionId={question._id}
-              canManage={
-                question?.paeValidation !== 'completed' && closedStatus &&(currentUser.role === "admin" || currentUser.role === "moderator")
-              }
-            />
-          )}
-
-          {/* Queue order: Gate Keeper → Auditor → Expert → Moderator → Re-route */}
-
-          {/* 1. Gate keeper / auditor role queues — always shown (read-only unless the
-                viewer is a moderator/admin who can manage). */}
-          <RoleAssigneeQueue
-            title="Gate Keeper Queue"
-            noun="gate keeper"
-            role="gate_keeper"
+          {/* Horizontal Queues Bar Section (includes Gate Keeper, Auditor, Allocation, Moderator, Re-route, Feedback Queue & PAE Validation) */}
+          <QueuesSection
             question={question}
             currentUser={currentUser}
+            reroutequestionDetails={reroutequestionDetails}
           />
-          <RoleAssigneeQueue
-            title="Auditor Queue"
-            noun="auditor"
-            role="auditor"
-            question={question}
-            currentUser={currentUser}
-          />
-
-          {/* 2. Expert allocation queue */}
-          <AllocationTimeline
-            history={question.submission.history}
-            queue={question.submission.queue}
-            currentUser={currentUser}
-            question={question}
-          />
-
-          {/* 3. Moderator queue */}
-          <ModeratorQueue question={question} currentUser={currentUser} />
-
-          {/* 4. Re-route queue */}
-          {reroutequestionDetails && reroutequestionDetails.length >= 1 && (
-            <RerouteTimeline
-              currentUser={currentUser}
-              rerouteData={reroutequestionDetails}
-            />
-          )}
 
           {/* )} */}
           <div className="md:flex items-center justify-between md:mt-12 hidden ">
@@ -399,6 +365,9 @@ export const QuestionDetails = ({
                   setIsRefreshing(true);
                   setTimeout(() => {
                     refetchAnswers();
+                    if (showAnswerHistory) {
+                      refetchAnswerDetails();
+                    }
                     if (commentRef.current) {
                       commentRef.current.refetchComments();
                     }
@@ -418,7 +387,7 @@ export const QuestionDetails = ({
                 )}
               </Button>
 
-              {currentUser.role !== "expert" && (
+              {/* {currentUser.role !== "expert" && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -427,7 +396,7 @@ export const QuestionDetails = ({
                 >
                   Manage History
                 </Button>
-              )}
+              )} */}
             </div>
           </div>
           {question.status !== "pass" && (
@@ -453,7 +422,7 @@ export const QuestionDetails = ({
                 open={open}
                 onClose={() => setOpen(false)}
                 answers={answers}
-                question={question}
+                question={questionWithAnswers ?? question}
                 rerouteQuestion={reroutequestionDetails ?? undefined}
                 currentUser={currentUserId || currentUser._id?.toString()}
                 userRole={currentUser.role}
@@ -461,10 +430,54 @@ export const QuestionDetails = ({
             </>
           )}
 
-          {answers.length === 0 ? (
+          {answerCount === 0 ? (
             <p className="text-sm text-muted-foreground  hidden md:block">
               No answers yet.
             </p>
+          ) : !showAnswerHistory ? (
+            <div className="hidden md:flex justify-center">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setShowAnswerHistory(true)}
+              >
+                <FileText className="w-4 h-4 mr-2" aria-hidden="true" />
+                View submission history ({answerCount}{" "}
+                {answerCount === 1 ? "answer" : "answers"})
+              </Button>
+            </div>
+          ) : !questionWithAnswers ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="hidden md:flex flex-col items-center gap-3 py-8 text-sm text-muted-foreground"
+            >
+              {hasAnswerDetailsError && !isFetchingAnswerDetails ? (
+                <>
+                  <AlertTriangle
+                    className="w-5 h-5 text-destructive"
+                    aria-hidden="true"
+                  />
+                  <span>Could not load the submission history.</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => refetchAnswerDetails()}
+                  >
+                    <RefreshCw className="w-4 h-4 mr-1" aria-hidden="true" />
+                    Try again
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Loader2
+                    className="w-5 h-5 animate-spin text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>Loading submission history...</span>
+                </>
+              )}
+            </div>
           ) : (
             <div className="hidden md:block">
               {/* <SubmissionTimeline /> */}
@@ -473,9 +486,9 @@ export const QuestionDetails = ({
                 answers={answers}
                 commentRef={commentRef}
                 currentUserId={currentUserId || currentUser._id?.toString()}
-                question={question}
+                question={questionWithAnswers}
                 userRole={currentUser.role}
-                queue={question.submission.queue}
+                queue={questionWithAnswers.submission.queue}
                 rerouteQuestion={reroutequestionDetails ?? undefined}
                 isDedicatedView={isDedicatedView}
               />

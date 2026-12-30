@@ -1,0 +1,8 @@
+services:
+  hugging-face-sync:
+    build: .
+    image: annam-hugging-face-sync:local
+    env_file: .env
+    # No restart policy / no ports: this is invoked on-demand by cron via
+    # `docker compose run --rm hugging-face-sync`, not left running.
+    restart: "no"

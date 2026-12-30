@@ -10,18 +10,19 @@ import SarvamTranslateDropdown from "@/components/SarvamTranslateDropdown";
 import { useState } from "react";
 import { useHoldQuestion } from "@/hooks/api/question/useHoldQuestion";
 import { useManualCheckDuplicate } from "@/hooks/api/question/useManualCheckDuplicate";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
 import { useUpdateQuestion } from "@/hooks/api/question/useUpdateQuestion";
 import { useConfirmDuplicate } from "@/hooks/api/answer/useConfirmDuplicate";
 import { Textarea } from "@/components/atoms/textarea";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/atoms/alert-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/atoms/dialog";
-import { CircleCheck, GitCompareArrows, History } from "lucide-react";
+import { CircleCheck, GitCompareArrows, History, Loader2 } from "lucide-react";
 import { diffWords } from "@/utils/wordDifference";
 import { AuditTrailModal } from "./AuditTrailModal";
 import { isEnglishCharacters } from "@/features/questions/utils/checkLanguage";
 import { QuestionLifecycleTable } from "@/features/chatbotDashboard/QuestionLifeCycle";
 import { useSelectedQuestion } from "@/hooks/api/question/useSelectedQuestion";
+import { useGetQuestionAnswerDetails } from "@/hooks/api/question/useGetQuestionAnswerDetails";
 
 interface QuestionHeaderProps {
   question: IQuestionFullData;
@@ -155,9 +156,10 @@ export const QuestionHeader = ({ question, goBack, currentUser, isQuestionAlloca
         isAutoAllocate: autoAllocate,
       });
       toast.dismiss(toastId);
-      toast.success("Duplicate cancelled. Question reopened. Please refresh the page to see updated changes.");
+      toast.success("Duplicate cancelled. Question reopened.");
       setCancelDuplicateOpen(false);
       resetCancelDuplicate();
+      goBack();
     } catch (error) {
       console.error(error);
       toast.dismiss(toastId);
@@ -165,18 +167,25 @@ export const QuestionHeader = ({ question, goBack, currentUser, isQuestionAlloca
     }
   };
 
-  // For compare mode: reference answer (from the original/reference question)
-  const referenceAnswerText = (() => {
-    const text = question.referenceQuestionData?.text;
-    if (!text) return null;
-    const match = text.match(/answer:\s*([\s\S]+)/i);
-    return match ? match[1].trim() : null;
-  })();
+  // Reference answer = the reference question's approved final answer (now provided by
+  // the API). Previously this tried to regex it out of `text`, but `text` is the QUESTION
+  // ("Question: …"), so it never matched and the reference answer never showed.
+  const referenceAnswerText =
+    question.referenceQuestionData?.answer?.trim() || null;
 
   const finalAnswer = question.closedFinalAnswer;
 
+  // The first details response has no answer text in the history, so load it on
+  // demand only when the duplicate comparison has to fall back to the history.
+  const needsHistoryAnswerText =
+    duplicateModalOpen && question.status === "closed" && !finalAnswer;
+  const { data: answerDetails, isFetching: isLoadingHistoryAnswerText } =
+    useGetQuestionAnswerDetails(question?._id, needsHistoryAnswerText);
+  const historyWithAnswerText =
+    answerDetails?.data?.submission?.history ?? question?.submission?.history ?? [];
+
   // Fallback: last history entry with an answer (used when closedFinalAnswer is absent)
-  const lastHistoryWithAnswer = [...(question?.submission?.history || [])]
+  const lastHistoryWithAnswer = [...historyWithAnswerText]
     .sort((a, b) => new Date(a.updatedAt ?? 0).getTime() - new Date(b.updatedAt ?? 0).getTime())
     .reverse()
     .find((h) => h.answer !== null);
@@ -271,7 +280,6 @@ export const QuestionHeader = ({ question, goBack, currentUser, isQuestionAlloca
             <div className="flex flex-wrap justify-end gap-2">
               {currentUser.role != "expert" &&
                 currentUser.role !== "tester" &&
-                isQuestionAllocatedToExpert &&
                 question.status !== "closed" && (
                   <Button
                     size="sm"
@@ -661,8 +669,13 @@ export const QuestionHeader = ({ question, goBack, currentUser, isQuestionAlloca
                   variant={compareMode ? "default" : "outline"}
                   onClick={() => setCompareMode((prev) => !prev)}
                   className="gap-1.5 shrink-0"
+                  disabled={isLoadingHistoryAnswerText}
                 >
-                  <GitCompareArrows size={14} />
+                  {isLoadingHistoryAnswerText ? (
+                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <GitCompareArrows size={14} />
+                  )}
                   Compare Answer
                 </Button>
               )}
@@ -717,7 +730,11 @@ export const QuestionHeader = ({ question, goBack, currentUser, isQuestionAlloca
                   <span className="text-muted-foreground font-medium">
                     Domain:{" "}
                   </span>
-                  <span>{question.referenceQuestionData.details?.domain}</span>
+                  <span>
+                    {Array.isArray(question.referenceQuestionData.details?.domain)
+                      ? question.referenceQuestionData.details.domain.join(", ")
+                      : question.referenceQuestionData.details?.domain || "-"}
+                  </span>
                 </div>
                 <div>
                   <span className="text-muted-foreground font-medium">

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
+
 import {
   MessageSquareDiff,
   CheckCircle2,
@@ -33,6 +33,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./atoms/dialog";
+import { toast } from "@/shared/components/toast";
 
 const qs = new QuestionService();
 
@@ -45,9 +46,13 @@ const qs = new QuestionService();
 export const FeedbackReviewTimeline = ({
   questionId,
   canManage = false,
+  canViewStatus = false,
+  initialOpen = false,
 }: {
   questionId: string;
   canManage?: boolean;
+  canViewStatus?: boolean;
+  initialOpen?: boolean;
 }) => {
   const queryClient = useQueryClient();
 
@@ -62,7 +67,7 @@ export const FeedbackReviewTimeline = ({
   const autoOn = timeline?.autoAllocateFeedback === true;
   const hasOpenRound = !!timeline?.reviews.some((r) => !r.finishedAt);
 
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(initialOpen);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -105,12 +110,20 @@ export const FeedbackReviewTimeline = ({
 
   const remove = useMutation({
     mutationFn: (index: number) => qs.removeFeedbackReviewer(questionId, index),
-    onSuccess: () => {
+    onMutate: ()=>{
+      const toastId = toast.loading('Removing reviewer...')
+      return {toastId}
+    },
+    onSuccess: (_,__,context) => {
+      if(context?.toastId)toast.dismiss(context.toastId)
       toast.success("Reviewer removed");
       queryClient.invalidateQueries({ queryKey: ["feedback-timeline", questionId] });
       queryClient.invalidateQueries({ queryKey: ["question_full_data"] });
     },
-    onError: (e: any) => toast.error(e?.message || "Failed to remove reviewer"),
+    onError: (e: any,_,context) =>{
+      if(context?.toastId)toast.dismiss(context.toastId)
+      toast.error(e?.message || "Failed to remove reviewer");
+    } 
   });
 
   const closeModal = () => {
@@ -178,7 +191,8 @@ export const FeedbackReviewTimeline = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {canManage && (
+            {/* Show toggle and controls for users who can manage, show status only for testers */}
+            {canManage ? (
               <>
                 <div className="flex items-center gap-3 bg-card p-3 rounded-lg border border-border shadow-sm w-full sm:w-auto">
                   <Switch
@@ -228,7 +242,19 @@ export const FeedbackReviewTimeline = ({
                     </Button>
                   ))}
               </>
-            )}
+            ) : canViewStatus ? (
+              // Read-only status display for testers
+              <div className="flex items-center gap-2 bg-card p-3 rounded-lg border border-border shadow-sm w-full sm:w-auto">
+                <span
+                  className={`h-2.5 w-2.5 rounded-full ${
+                    autoOn ? "bg-green-500" : "bg-muted-foreground/50"
+                  }`}
+                />
+                <span className="font-medium text-sm text-foreground">
+                  Auto-allocate Feedback: {autoOn ? "On" : "Off"}
+                </span>
+              </div>
+            ) : null}
 
             <Button
               variant="default"

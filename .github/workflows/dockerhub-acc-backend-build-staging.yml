@@ -5,20 +5,35 @@ on:
 permissions:
   contents: read
   packages: write
-  id-token: write
 
 env:
   DOCKER_IMAGE: acc-backend-staging
 
 
 jobs:
-  build:
-    name: Build & Push Image
+  build-and-push:
+    name: Build & Push to Docker Hub
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.meta.outputs.sha }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Resolve commit + image tags
+        id: meta
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          REPO="${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKER_IMAGE }}"
+          {
+            echo "tags<<EOF"
+            echo "$REPO:latest"
+            echo "$REPO:latest-$SHA"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Building '$(git rev-parse --abbrev-ref HEAD)' @ $SHA"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -36,6 +51,4 @@ jobs:
           file: ./acc/acc-backend/Dockerfile
           push: true
           platforms: linux/amd64
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKER_IMAGE }}:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKER_IMAGE }}:${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}

@@ -1,7 +1,5 @@
-import { apiFetch } from "../api/api-fetch";
+import { apiFetch, getAuthToken } from "../api/api-fetch";
 import { env } from "@/config/env";
-import { auth } from "@/config/firebase";
-import { getIdToken } from "firebase/auth";
 
 const API_BASE_URL = env.apiBaseUrl();
 type LocationMetadata = typeof import("@/features/chatbotDashboard/utils/metaData");
@@ -85,6 +83,15 @@ export interface IKvk {
   stateCode?: number;
   latitude?: number;
   longitude?: number;
+}
+
+/** A KVK with its LGD codes already resolved to state and district names. */
+export interface IKvkDirectoryEntry {
+  kvkId: string;
+  kvkName: string;
+  kvkAddress?: string;
+  state: string;
+  district: string;
 }
 
 export interface ILocationAudit {
@@ -206,12 +213,8 @@ export class LocationService {
   async downloadStateOrDistrictReport(
     type: "state" | "district",
   ): Promise<Blob> {
-    const firebaseUser = auth.currentUser;
-    if (!firebaseUser) {
-      throw new Error("User not authenticated");
-    }
-
-    const token = await getIdToken(firebaseUser);
+    const token = await getAuthToken();
+    if (!token) throw new Error("User not authenticated");
     const params = new URLSearchParams({ type });
     const response = await fetch(`${this._baseUrl}/download?${params.toString()}`, {
       method: "GET",
@@ -254,6 +257,10 @@ export class LocationService {
     } catch {
       return fallbackVillages(blockCode);
     }
+  }
+
+  async getKvkDirectory(): Promise<IKvkDirectoryEntry[] | null> {
+    return apiFetch<IKvkDirectoryEntry[]>(`${this._baseUrl}/kvks/directory`);
   }
 
   async getKvks(districtCode: number): Promise<IKvk[] | null> {

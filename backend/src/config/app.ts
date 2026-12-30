@@ -23,6 +23,13 @@ export const appConfig = {
   frontendUrl: env('FRONTEND_URL') || 'http://localhost:5173',
   adminPassword: env('ADMIN_PASSWORD') || 'admin123',
   sarvamAPI: env('SARVAM_API_KEY'),
+  geminiApiKey: env('GEMINI_API_KEY'),
+  // enableFirebaseLogin: env('ENABLE_FIREBASE_LOGIN') !== 'false',
+  enableFirebaseLogin: false,
+  localAuth: {
+    jwtSecret: env('LOCAL_AUTH_JWT_SECRET') || undefined,
+    tokenTtlSeconds: Number(env('LOCAL_AUTH_TOKEN_TTL_SECONDS')) || 7 * 24 * 60 * 60,
+  },
   // Only for development
   firebase: {
     clientEmail: env('FIREBASE_CLIENT_EMAIL') || undefined,
@@ -53,11 +60,20 @@ export const appConfig = {
     authToken: env('PLIVO_AUTH_TOKEN') || 'dummy-plivo-auth-token',
     plivo_number: env('PLIVO_NUMBER') || '+15551234567',
     getAgentCredentials: (agentNumber: string) => {
-      const username = env(`PLIVO_ENDPOINT_USERNAME_${agentNumber.toUpperCase()}`);
-      return { username};
+      // Convert agent_1 to AGENT_1 to match frontend naming convention
+      const formattedAgentNumber = agentNumber.toUpperCase().replace('AGENT_', 'AGENT_');
+      const username = env(`PLIVO_${formattedAgentNumber}_USERNAME`);
+      const password = env(`PLIVO_${formattedAgentNumber}_PASSWORD`);
+      // console.log(`🔍 [APPCONFIG] Getting credentials for ${agentNumber} -> PLIVO_${formattedAgentNumber}_USERNAME`);
+      // console.log(`🔍 [APPCONFIG] Username found:`, username ? 'YES' : 'NO - MISSING ENV VAR');
+      // console.log(`🔍 [APPCONFIG] Password found:`, password ? 'YES' : 'NO - MISSING ENV VAR');
+      return { username, password };
     },
   },
   fast2sms: {
     apiKey: env('FAST2SMS_API_KEY'),
   },
+  individualReportEmails: env('INDIVIDUAL_REPORT_EMAILS') || '',
+  activityReportCc: env('ACTIVITY_REPORT_CC') || env('INDIVIDUAL_REPORT_CC') || '',
+  enableDailyActivityReportCron: env('ENABLE_DAILY_ACTIVITY_REPORT_CRON') === 'true',
 };

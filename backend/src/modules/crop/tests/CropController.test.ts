@@ -7,6 +7,7 @@ import {InversifyAdapter} from '#root/inversify-adapter.js';
 import {describe, it, expect, beforeAll, vi} from 'vitest';
 import {HttpErrorHandler} from '#shared/index.js';
 import {GLOBAL_TYPES} from '#root/types.js';
+import {AUDIT_TRAILS_TYPES} from '#root/modules/auditTrails/types.js';
 import {ICrop} from '#root/shared/interfaces/models.js';
 import {CropController} from '../controllers/CropController.js';
 
@@ -40,6 +41,20 @@ const mockCropService = {
   getCropById: vi.fn().mockResolvedValue(mockCrop),
   createCrop: vi.fn().mockResolvedValue(mockCrop),
   updateCrop: vi.fn().mockResolvedValue(mockCrop),
+  getAffectedQuestions: vi.fn().mockResolvedValue({
+    count: 1,
+    total: 1,
+    page: 1,
+    limit: 20,
+    totalPages: 1,
+    cropName: 'Rice',
+    questions: [{ _id: 'q1', question: 'Paddy care' }],
+  }),
+  deleteOrReassignCrop: vi.fn().mockResolvedValue({
+    message: 'Crop deleted',
+    cropDeleted: true,
+    reassignedCount: 1,
+  }),
 };
 
 // ── App setup ─────────────────────────────────────────────────────────────────
@@ -51,6 +66,9 @@ describe('CropController', () => {
     const container = new Container();
     container.bind(CropController).toSelf().inSingletonScope();
     container.bind(GLOBAL_TYPES.CropService).toConstantValue(mockCropService);
+    container.bind(AUDIT_TRAILS_TYPES.AuditTrailsService).toConstantValue({
+      createAuditTrail: vi.fn().mockResolvedValue({ _id: 'audit_crop_01' }),
+    });
     container.bind(HttpErrorHandler).toSelf().inSingletonScope();
 
     useContainer(new InversifyAdapter(container));
@@ -152,6 +170,35 @@ describe('CropController', () => {
       const res = await request(app)
         .put('/crops/664f1a2b3c4d5e6f7a8b9c0d')
         .send({name: 'Updated'});
+      expect(res.status).toBe(404);
+    });
+  });
+
+  // ── NORMALIZED CROP DELETE & AFFECTED QUESTIONS (#1487) ──────────────────────
+
+  describe('GET /crops/:cropId/affected-questions & DELETE /crops/:cropId', () => {
+    it('lists affected questions for a crop id', async () => {
+      const res = await request(app).get('/crops/664f1a2b3c4d5e6f7a8b9c0d/affected-questions');
+      expect(res.status).toBe(200);
+      expect(res.body.cropName).toBe('Rice');
+      expect(res.body.total).toBe(1);
+    });
+
+    it('deletes or reassigns crop and records audit outcome', async () => {
+      const res = await request(app)
+        .delete('/crops/664f1a2b3c4d5e6f7a8b9c0d')
+        .send({replacementCropId: '664f1a2b3c4d5e6f7a8b9c99'});
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.cropDeleted).toBe(true);
+      expect(res.body.reassignedCount).toBe(1);
+    });
+
+    it('returns 404 on DELETE when crop does not exist', async () => {
+      mockCropService.getCropById.mockResolvedValueOnce(null);
+      const res = await request(app)
+        .delete('/crops/664f1a2b3c4d5e6f7a8b9c0d')
+        .send({});
       expect(res.status).toBe(404);
     });
   });

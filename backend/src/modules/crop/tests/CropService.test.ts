@@ -44,7 +44,12 @@ describe('CropService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    service = new CropService(mockRepo as any, mockQuestionRepo as any, {} as any);
+    service = new CropService(
+      mockRepo as any,
+      mockQuestionRepo as any,
+      { getUsersByIds: vi.fn().mockResolvedValue([]) } as any,
+      {} as any,
+    );
   });
 
   // ── getAllCrops ─────────────────────────────────────────────────────────────
@@ -104,6 +109,10 @@ describe('CropService', () => {
         dto.name,
         userId,
         dto.aliases,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
       );
       expect(result).toEqual(mockCrop);
     });

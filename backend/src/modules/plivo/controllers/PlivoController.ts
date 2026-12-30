@@ -59,7 +59,15 @@ export class PlivoController {
       console.log(`📞 [PLIVO-CONTROLLER] Incoming call: CallUUID=${callUuid}, From=${callerNumber}`);
 
       // Atomically find and mark an available agent as busy (prevents race conditions)
-      availableAgent = await this.userService.findAndMarkAvailableAgent(callUuid);
+      // console.log(`🔍 [PLIVO-CONTROLLER] Looking for available agent for call: ${callUuid}`);
+      const availableAgent = await this.userService.findAndMarkAvailableAgent(callUuid);
+      // console.log(`🔍 [PLIVO-CONTROLLER] Available agent found:`, availableAgent ? {
+      //   _id: availableAgent._id,
+      //   name: `${availableAgent.firstName} ${availableAgent.lastName}`,
+      //   agent: availableAgent.agent,
+      //   isCallAgentActive: availableAgent.isCallAgentActive,
+      //   isBusy: availableAgent.isBusy
+      // } : 'NULL - No available agent');
 
 
       let endpointUser: string;
@@ -69,8 +77,11 @@ export class PlivoController {
       if (availableAgent && availableAgent.agent) {
         // Get the Plivo endpoint credentials for this agent
         const agentNumber = availableAgent.agent; // e.g., "agent_1"
+        // console.log(`🔍 [PLIVO-CONTROLLER] Agent number: ${agentNumber}`);
         const credentials = appConfig.plivo.getAgentCredentials(agentNumber);
+        // console.log(`🔍 [PLIVO-CONTROLLER] Credentials retrieved:`, credentials);
         endpointUser = credentials.username;
+        // console.log(`🔍 [PLIVO-CONTROLLER] Endpoint user: ${endpointUser}`);
 
 
         // Store the agent userid for this call in PlivoService
@@ -129,6 +140,58 @@ export class PlivoController {
     }
   }
 
+
+  @Post('/webhook/call-answered')
+  @HttpCode(200)
+  @UseBefore(urlencoded({ extended: true }))
+  @OpenAPI({ summary: 'Handle Plivo call answered webhook' })
+  async handleCallAnswered(@Req() req: Request, @Res() res: Response): Promise<void> {
+    try {
+      const callUuid = req.body?.CallUUID || req.query?.CallUUID;
+      const fromNumber = req.body?.From || req.query?.From;
+
+      console.log(`📞 [PLIVO-CONTROLLER] Call answered webhook received: CallUUID=${callUuid}, From=${fromNumber}`);
+
+      // The agent is already marked as busy in the answer endpoint
+
+      // This webhook is just for logging and potential future enhancements
+
+      res.status(200).send('OK');
+    } catch (error: any) {
+      console.error('❌ [PLIVO-CONTROLLER] Error in call answered webhook:', error);
+      res.status(500).send('Internal Server Error');
+    }
+  }
+
+  @Post('/webhook/call-ended')
+  @HttpCode(200)
+  @UseBefore(urlencoded({ extended: true }))
+  @OpenAPI({ summary: 'Handle Plivo call ended webhook' })
+  async handleCallEnded(@Req() req: Request, @Res() res: Response): Promise<void> {
+    try {
+      const callUuid = req.body?.CallUUID || req.query?.CallUUID;
+      const fromNumber = req.body?.From || req.query?.From;
+      const callStatus = req.body?.CallStatus || req.query?.CallStatus;
+
+      console.log(`📞 [PLIVO-CONTROLLER] Call ended webhook received: CallUUID=${callUuid}, From=${fromNumber}, Status=${callStatus}`);
+
+      // Find the agent who was handling this call and mark them as available
+      const allCallAgents = await this.userService.getCallAgents();
+      const agentWithCall = allCallAgents.find(agent => agent.currentCallUuid === callUuid);
+
+      if (agentWithCall) {
+        await this.userService.markAgentAsAvailable(agentWithCall._id.toString());
+        console.log(`✅ [PLIVO-CONTROLLER] Marked agent ${agentWithCall.agent} (${agentWithCall.firstName} ${agentWithCall.lastName}) as available`);
+      } else {
+        console.log(`⚠️ [PLIVO-CONTROLLER] No agent found with currentCallUuid=${callUuid}`);
+      }
+
+      res.status(200).send('OK');
+    } catch (error: any) {
+      console.error('❌ [PLIVO-CONTROLLER] Error in call ended webhook:', error);
+      res.status(500).send('Internal Server Error');
+    }
+  }
 
 
 

@@ -6,7 +6,7 @@ import type {
   IUser,
 } from "@/types";
 import { useCallback, useEffect, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
 import { motion, AnimatePresence } from "framer-motion";
 import { AllocationQueueHeader } from "./AllocationQueueHeader";
 import { ClosedFinalAnswerModal } from "./ClosedFinalAnswerModal";
@@ -33,6 +33,7 @@ interface AllocationTimelineProps {
   history: ISubmission["history"];
   currentUser: IUser;
   question: IQuestionFullData;
+  initialOpen?: boolean;
 }
 
 export const AllocationTimeline = ({
@@ -40,8 +41,9 @@ export const AllocationTimeline = ({
   queue,
   history,
   question,
+  initialOpen = false,
 }: AllocationTimelineProps) => {
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(initialOpen);
   const [isExpanded, setIsExpanded] = useState(false);
   const INITIAL_DISPLAY_COUNT = 12;
   const [isFlipped, setIsFlipped] = useState(false);
@@ -371,8 +373,7 @@ export const AllocationTimeline = ({
                             }${submittedUserIds.has(user._id)
                               ? "The selected expert has already submitted an answer. "
                               : ""
-                            }Are you sure you want to remove ${user?.name
-                            }'s allocation? This action cannot be undone. `}
+                            }Are you sure you want to remove ${user?.name || "this expert"}'s allocation? This action cannot be undone. `}
                           confirmText="Remove"
                           cancelText="Cancel"
                           type="delete"
@@ -445,10 +446,10 @@ export const AllocationTimeline = ({
                       <div className="text-center w-full px-2">
                         <p
                           className="text-xs font-semibold text-foreground truncate"
-                          title={user.name}
+                          title={user.name || "Unknown Expert"}
                         >
-                          {user.name?.slice(0, 15)}
-                          {user.name?.length > 15 ? "..." : ""}
+                          {(user.name || "Unknown Expert").slice(0, 15)}
+                          {(user.name || "Unknown Expert").length > 15 ? "..." : ""}
                         </p>
                         <p
                           className="text-[10px] text-muted-foreground truncate mt-0.5"

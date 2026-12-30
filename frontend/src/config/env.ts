@@ -7,6 +7,7 @@ type EnvKey =
   | "VITE_API_BASE_URL"
 
   // Firebase
+  | "VITE_ENABLE_FIREBASE_LOGIN"
   | "VITE_FIREBASE_API_KEY"
   | "VITE_FIREBASE_AUTH_DOMAIN"
   | "VITE_FIREBASE_PROJECT_ID"
@@ -38,7 +39,10 @@ type EnvKey =
   | `VITE_PLIVO_${string}_PASSWORD`
   // FAQ / POP processing servers
   | "VITE_FAQ_API_URL"
-  | "VITE_POP_API_URL";
+  | "VITE_POP_API_URL"
+
+  // Festive theme: "auto" (calendar), "off", or "diwali" (force on)
+  | "VITE_FESTIVE_THEME";
 
 /**
  * Internal getter (single source of truth)
@@ -63,6 +67,9 @@ export const env = {
   apiBaseUrl: () => getEnv("VITE_API_BASE_URL", true, "http://localhost:3000/api"),
 
   enableMocks: () => getEnv("VITE_ENABLE_MOCKS", false, "false") === "true",
+
+  // Defaults to true so Firebase login stays on unless explicitly set to "false".
+  enableFirebaseLogin: () => getEnv("VITE_ENABLE_FIREBASE_LOGIN", false, "true") !== "false",
 
   firebase: {
     apiKey: () => getEnv("VITE_FIREBASE_API_KEY", true, "dummy-firebase-api-key"),
@@ -101,6 +108,8 @@ export const env = {
   // instead of JSON. Only an explicit VITE_FAQ_API_URL / VITE_POP_API_URL overrides this.
   faqApiUrl: () => getEnv("VITE_FAQ_API_URL", false, "") || `${apiBase()}/faq`,
   popApiUrl: () => getEnv("VITE_POP_API_URL", false, "") || `${apiBase()}/pop`,
+
+  festiveTheme: () => getEnv("VITE_FESTIVE_THEME", false, "auto"),
 };
 
 /** API base URL without a trailing slash, e.g. "https://…run.app/api". */

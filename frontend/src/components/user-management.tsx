@@ -1,20 +1,15 @@
 import { useEffect, useState } from "react";
 import type { IUser } from "@/types";
 import { useDebounce } from "@/hooks/ui/useDebounce";
-import { canManageUsers } from "@/lib/roles";
+import { canManageUsers, hasFullUserManagement } from "@/lib/roles";
 import {
   Filter,
   MapPin,
-  Search,
-  X,
   Eye,
   EyeOff,
-  Download,
-  Loader2,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/shared/components/toast";
 import { AdminUserService } from "@/hooks/services/adminService";
-import { Input } from "./atoms/input";
 import { Badge } from "./atoms/badge";
 import { UsersTable } from "./user-table";
 import {
@@ -31,9 +26,12 @@ import {
 } from "./atoms/select";
 import { ExpertDashboard } from "./ExpertDashboard";
 import { GateKeeperAuditorDashboard } from "./GateKeeperAuditorDashboard";
+import { ModeratorDashboard } from "./ModeratorDashboard";
+import { PaeDashboard } from "./PaeDashboard";
 import { Dashboard } from "./dashboard";
 import { Button } from "./atoms/button";
 import { UserFiltersDialog } from "./UserFiltersDialog";
+import { UserSearchAutocomplete } from "./UserSearchAutocomplete";
 
 export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
   const [selectExpertId, setSelectExpertId] = useState<string>("");
@@ -47,24 +45,41 @@ export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [verifiedFilter, setVerifiedFilter] = useState<string>("ALL");
   const [stfFilter, setStfFilter] = useState<string>("ALL");
+  const [tmuFilter, setTmuFilter] = useState<string>("ALL");
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(12);
   const [showSensitive, setShowSensitive] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const isAdmin = currentUser?.role === "admin";
+  // Include a per-PAE analytics sheet in the export (only offered when the PAE role is selected).
+  const [getAnalytics, setGetAnalytics] = useState(false);
+  // Gate keepers get the same full "User Management" view as admins (all users +
+  // admin actions), not the limited "Expert Management" view.
+  const isAdmin = hasFullUserManagement(currentUser?.role);
 
-  const handleExportUsers = async () => {
+  const handleExportUsers = async (overrides?: {
+    filter?: string;
+    role?: string;
+    isBlocked?: string;
+    isVerified?: string;
+    isSTF?: string;
+    isTMU?: string;
+    getAnalytics?: boolean;
+  }) => {
+    let toastId;
     try {
       setIsExporting(true);
-      toast.info("Preparing users export...");
+      toastId = toast.loading("Preparing users export...");
+      const role = overrides?.role ?? roleFilter;
       const blob = await new AdminUserService().exportUsers({
         search,
         sort,
-        filter,
-        role: roleFilter,
-        isBlocked: statusFilter,
-        isVerified: verifiedFilter,
-        isSTF: stfFilter,
+        filter: overrides?.filter ?? filter,
+        role,
+        isBlocked: overrides?.isBlocked ?? statusFilter,
+        isVerified: overrides?.isVerified ?? verifiedFilter,
+        isSTF: overrides?.isSTF ?? stfFilter,
+        isTMU: overrides?.isTMU ?? tmuFilter,
+        getAnalytics: (overrides?.getAnalytics ?? getAnalytics) && role === "pae_expert",
       });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -74,8 +89,10 @@ export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
       link.click();
       link.remove();
       window.URL.revokeObjectURL(url);
+      if (toastId) toast.dismiss(toastId);
       toast.success("Users exported successfully");
     } catch (error) {
+      if (toastId) toast.dismiss(toastId);
       toast.error(
         error instanceof Error ? error.message : "Failed to export users",
       );
@@ -97,6 +114,7 @@ export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
   statusFilter,
   verifiedFilter,
   stfFilter,
+  tmuFilter,
   { enabled: isAdmin }
 );
   const toggleSort = (key: string) => {
@@ -157,6 +175,7 @@ export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
   if (statusFilter !== "ALL") activeFiltersCount++;
   if (verifiedFilter !== "ALL") activeFiltersCount++;
   if (stfFilter !== "ALL") activeFiltersCount++;
+  if (tmuFilter !== "ALL") activeFiltersCount++;
 
 
   // console.log("Admin users ->", adminUsers?.users);
@@ -225,6 +244,30 @@ export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
               />
             );
           }
+          // Moderators get their own moderator-scoped dashboard.
+          if (selectedRole === "moderator") {
+            return (
+              <ModeratorDashboard
+                userId={selectExpertId}
+                userName={
+                  `${selectedUser?.firstName ?? selectedUser?.userName ?? ""} ${selectedUser?.lastName ?? ""}`.trim()
+                }
+                goBack={goBack}
+              />
+            );
+          }
+          // PAE experts get their own dashboard (normal + feedback/validation buckets).
+          if (selectedRole === "pae_expert") {
+            return (
+              <PaeDashboard
+                userId={selectExpertId}
+                userName={
+                  `${selectedUser?.firstName ?? selectedUser?.userName ?? ""} ${selectedUser?.lastName ?? ""}`.trim()
+                }
+                goBack={goBack}
+              />
+            );
+          }
           return (
             <ExpertDashboard
               expertId={selectExpertId}
@@ -241,28 +284,15 @@ export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
           <div className="flex flex-wrap items-start justify-between gap-4 w-full bg-card py-4 px-2 rounded">
             {/* LEFT — Search & Buttons */}
             <div className="flex items-center gap-3 flex-1 min-w-[250px] max-w-[750px] order-1">
-              <div className="relative flex-1 min-w-[180px]">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-
-                <Input
-                  placeholder="Search users..."
-                  value={search}
-                  onChange={(e) => {
-                    setSearch(e.target.value);
-                    setPage(1);
-                  }}
-                  className="pl-9 pr-9 bg-background"
-                />
-
-                {search && (
-                  <button
-                    onClick={() => setSearch("")}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
+              {/* Trie-backed autocomplete; admins can also match by email */}
+              <UserSearchAutocomplete
+                value={search}
+                onChange={(value) => {
+                  setSearch(value);
+                  setPage(1);
+                }}
+                includeEmail={isAdmin}
+              />
 
               {/* Toggle Phone & University columns — admin only */}
               {isAdmin && (
@@ -327,25 +357,7 @@ export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
                 </button>
               )}
 
-              {/* Download users (respects current filters) — admin only */}
-              {isAdmin && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleExportUsers}
-                  disabled={isExporting}
-                  className="gap-1.5 whitespace-nowrap"
-                >
-                  {isExporting ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Download className="w-4 h-4" />
-                  )}
-                  {isExporting ? "Exporting..." : "Download"}
-                </Button>
-              )}
-
-              {/* Filter */}
+              {/* Filter — the Download + "Get Analytics" controls live inside this dialog */}
               <UserFiltersDialog
                 isAdmin={isAdmin}
                 filter={filter}
@@ -358,8 +370,14 @@ export const UserManagement = ({ currentUser }: { currentUser?: IUser }) => {
                 setVerifiedFilter={setVerifiedFilter}
                 stfFilter={stfFilter}
                 setStfFilter={setStfFilter}
+                tmuFilter={tmuFilter}
+                setTmuFilter={setTmuFilter}
                 setPage={setPage}
                 activeFiltersCount={activeFiltersCount}
+                isExporting={isExporting}
+                onExport={handleExportUsers}
+                getAnalytics={getAnalytics}
+                setGetAnalytics={setGetAnalytics}
               />
             </div>
           </div>

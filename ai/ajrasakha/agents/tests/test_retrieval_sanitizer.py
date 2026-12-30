@@ -84,29 +84,6 @@ def test_route_similar_only_goes_to_assemble_answer_body():
     assert route_after_execute(state) == "assemble_answer_body"
 
 
-def test_route_no_gdb_with_weather_goes_to_assemble_answer_body():
-    state: AjraSakhaState = {
-        "messages": [
-            HumanMessage(content="Weather in Punjab?"),
-            AIMessage(content="", tool_calls=[{"id": "call_w", "name": "weather", "args": {}}]),
-            ToolMessage(content="Forecast: rain", tool_call_id="call_w", name="weather"),
-        ],
-        "plan": {},
-    }
-    assert route_after_execute(state) == "assemble_answer_body"
-
-
-def test_route_gdb_and_weather_to_empty_gdb():
-    data = _gdb_payload(is_exact=True, is_similar=False)
-    data["exact_match"] = {"question": "Q", "answer": "Expert wheat guide."}
-    state = _state_with_gdb(data)
-    state["messages"].extend([
-        AIMessage(content="", tool_calls=[{"id": "call_w", "name": "weather", "args": {}}]),
-        ToolMessage(content="Forecast: rain", tool_call_id="call_w", name="weather"),
-    ])
-    assert route_after_execute(state) == "empty_gdb_reply"
-
-
 def test_route_skip_synthesize_goes_to_translate_answer():
     state: AjraSakhaState = {
         "messages": [HumanMessage(content="Hi")],
@@ -251,7 +228,7 @@ async def test_node_filters_pairs_via_llm():
     mock_llm.ainvoke = AsyncMock(return_value=llm_response)
 
     with patch(
-        "ajrasakha.agents.retrieval_sanitizer.ChatAnthropic",
+        "ajrasakha.agents.retrieval_sanitizer.get_minimax_chat_model",
         return_value=mock_llm,
     ):
         result = await retrieval_sanitizer_node(state, {})
@@ -285,7 +262,7 @@ async def test_node_invalid_json_keeps_all_pairs():
     mock_llm.ainvoke = AsyncMock(return_value=llm_response)
 
     with patch(
-        "ajrasakha.agents.retrieval_sanitizer.ChatAnthropic",
+        "ajrasakha.agents.retrieval_sanitizer.get_minimax_chat_model",
         return_value=mock_llm,
     ):
         result = await retrieval_sanitizer_node(state, {})
@@ -302,7 +279,7 @@ async def test_node_llm_failure_keeps_all_pairs():
     mock_llm.ainvoke = AsyncMock(side_effect=RuntimeError("API down"))
 
     with patch(
-        "ajrasakha.agents.retrieval_sanitizer.ChatAnthropic",
+        "ajrasakha.agents.retrieval_sanitizer.get_minimax_chat_model",
         return_value=mock_llm,
     ):
         result = await retrieval_sanitizer_node(state, {})

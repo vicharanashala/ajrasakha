@@ -2,6 +2,7 @@
 import { GetDetailedQuestionsQuery } from "#root/modules/question/classes/validators/QuestionVaidators.js";
 import { ObjectId } from "mongodb";
 import { buildBaseQuestionMatch } from "./dashboard-filters.js";
+import { delayedStatusClause } from "./delayedQuestion.js";
 
 export const buildQuestionFilter = async (
   query: GetDetailedQuestionsQuery & { searchEmbedding: number[] | null },
@@ -92,7 +93,16 @@ if (feedbackFilter && feedbackFilter !== 'all') {
 }
 
 
-  caseInsensitive("status", status);
+  // --- Status filter with special handling for static_dynamic ---
+  // When status is 'static_dynamic', filter by tag field instead of status field
+  if (status && status.toLowerCase() === 'static_dynamic') {
+    filter.tag = { $regex: '^static_dynamic$', $options: 'i' };
+  } else if (status && status.toLowerCase() === 'delayed') {
+    if (!filter.$and) filter.$and = [];
+    filter.$and.push(delayedStatusClause());
+  } else {
+    caseInsensitive("status", status);
+  }
   caseInsensitive("source", source);
   caseInsensitive("priority", priority);
 

@@ -25,6 +25,7 @@ import { inject, injectable } from 'inversify';
 import { GLOBAL_TYPES } from '#root/types.js';
 import {
   IUser,
+  IUserAdminEdit,
   IUserHistory,
   NotificationRetentionType,
   UserRole,
@@ -41,7 +42,8 @@ import {
   UpdateUserDto,
   ToggleUserRoleDto,
   VerifyUserBody,
-  VerificationRequestDto
+  VerificationRequestDto,
+  AdminEditUserDto,
 } from '#root/modules/user/validators/UserValidators.js';
 import { IAuditTrailsService } from '#root/modules/auditTrails/interfaces/IAuditTrailsService.js';
 import { AUDIT_TRAILS_TYPES } from '#root/modules/auditTrails/types.js';
@@ -58,6 +60,7 @@ import {
 import { CHATBOT_TYPES } from '#root/modules/chatbot/types.js';
 import { IChatbotService } from '#root/modules/chatbot/interfaces/IChatbotService.js';
 import { TrendGranularity } from '#root/shared/database/providers/mongo/repositories/UserRepository.js';
+import { IQuestionService } from '#root/modules/question/interfaces/IQuestionService.js';
 
 @OpenAPI({
   tags: ['users'],
@@ -75,6 +78,9 @@ export class UserController {
 
     @inject(AUDIT_TRAILS_TYPES.AuditTrailsService)
     private readonly auditTrailsService: IAuditTrailsService,
+
+    @inject(GLOBAL_TYPES.QuestionService)
+    private readonly questionService: IQuestionService,
   ) { }
 
   @OpenAPI({
@@ -129,7 +135,7 @@ export class UserController {
     // const {userId }= params;
     const isAdmin = currentUser.role === 'admin';
     const isTrainingUser = currentUser.isTrainingUser === true;
-    const result = await this.userService.getUserReviewLevel(query,isTrainingUser,isAdmin);
+    const result = await this.userService.getUserReviewLevel(query, isTrainingUser, isAdmin);
     if (!result) {
       throw new NotFoundError('not able to find review_levvel odf user');
     }
@@ -173,6 +179,125 @@ export class UserController {
   }
 
   @OpenAPI({
+    summary: 'Edit user details (Admin only)',
+    description: 'Allows an admin to edit user details. Admin cannot edit another admin.',
+  })
+  @ResponseSchema(UserEntryResponse, {
+    statusCode: 200,
+    description: 'User details updated successfully',
+  })
+  @ResponseSchema(UserErrorResponse, {
+    statusCode: 400,
+    description: 'Bad request',
+  })
+  @ResponseSchema(UserErrorResponse, {
+    statusCode: 401,
+    description: 'Unauthorized - Authentication required',
+  })
+  @ResponseSchema(UserErrorResponse, {
+    statusCode: 403,
+    description: 'Forbidden - Admin access required',
+  })
+  @ResponseSchema(UserErrorResponse, {
+    statusCode: 404,
+    description: 'Not found - User not found',
+  })
+  @Put('/admin/:id')
+  @HttpCode(200)
+  @Authorized(['admin'])
+  async adminEditUser(
+    @Param('id') userId: string,
+    @Body() body: AdminEditUserDto,
+    @CurrentUser() currentUser: IUser,
+  ): Promise<IUser> {
+    verifyNotTester(currentUser);
+    if (currentUser.role !== 'admin') {
+      throw new ForbiddenError('Only admin can edit user details');
+    }
+    const targetUser = await this.userService.getUserById(userId);
+    if (!targetUser) {
+      throw new NotFoundError(`User with ID ${userId} not found`);
+    }
+    if (targetUser.role === 'admin') {
+      throw new ForbiddenError('Admin cannot edit details of another admin');
+    }
+
+    let auditPayload: ModeratorAuditTrail = {
+      category: AuditCategory.USER_MANAGEMENT,
+      action: AuditAction.EDIT_USER,
+      actor: {
+        id: currentUser._id.toString(),
+        name: `${currentUser.firstName} ${currentUser.lastName}`,
+        email: currentUser.email,
+        role: currentUser.role,
+        avatar: currentUser?.avatar || '',
+      },
+      context: {
+        userId,
+        name: `${targetUser.firstName} ${targetUser.lastName}`,
+        email: targetUser.email,
+        role: targetUser.role,
+      },
+      changes: {
+        before: {
+          firstName: targetUser.firstName,
+          lastName: targetUser.lastName,
+          mobile: targetUser.mobile,
+          university: targetUser.university,
+          preference: targetUser.preference,
+          kvkCovered: targetUser.kvkCovered,
+          avatar: targetUser.avatar,
+          sendDailyReport: targetUser.sendDailyReport,
+        },
+      },
+      outcome: {
+        status: OutComeStatus.SUCCESS,
+      },
+    };
+
+    try {
+      const updatedUser = await this.userService.adminEditUser(
+        currentUser,
+        userId,
+        body as unknown as IUserAdminEdit,
+      );
+      auditPayload = {
+        ...auditPayload,
+        changes: {
+          ...auditPayload.changes,
+          after: {
+            firstName: updatedUser.firstName,
+            lastName: updatedUser.lastName,
+            mobile: updatedUser.mobile,
+            university: updatedUser.university,
+            preference: updatedUser.preference,
+            kvkCovered: updatedUser.kvkCovered,
+            avatar: updatedUser.avatar,
+            sendDailyReport: updatedUser.sendDailyReport,
+          },
+        },
+      };
+      this.auditTrailsService.createAuditTrail(auditPayload);
+      return updatedUser;
+    } catch (err: any) {
+      auditPayload = {
+        ...auditPayload,
+        outcome: {
+          status: OutComeStatus.FAILED,
+          errorCode: err?.errorCode || 'INTERNAL_ERROR',
+          errorMessage: err?.message || 'Failed to edit user details',
+          errorName: err?.name || 'Error',
+          errorStack:
+            err?.stack?.split('\n')?.slice(0, 5)?.join('\n') ||
+            'No stack trace available',
+        },
+      };
+      this.auditTrailsService.createAuditTrail(auditPayload);
+      throw err;
+    }
+  }
+
+  @OpenAPI({
     summary: 'Get all users with pagination (Admin)',
     description: 'Retrieves paginated list of all users for admin users with search, sort, and filter capabilities.',
   })
@@ -190,7 +315,7 @@ export class UserController {
   })
   @Get('/admin/all')
   @HttpCode(200)
-  @Authorized(['admin'])
+  @Authorized(['admin', 'gate_keeper'])
   async getAllUsers(
     @CurrentUser() user: IUser,
     @QueryParams()
@@ -204,6 +329,7 @@ export class UserController {
       isBlocked?: string;
       isVerified?: string;
       isSTF?: string;
+      isTMU?: string;
     },
 
   ) {
@@ -216,6 +342,7 @@ export class UserController {
     const isBlocked = query.isBlocked === 'true' ? true : query.isBlocked === 'false' ? false : undefined;
     const isVerified = query.isVerified === 'true' ? true : query.isVerified === 'false' ? false : undefined;
     const isSTF = query.isSTF === 'true' ? true : query.isSTF === 'false' ? false : undefined;
+    const isTMU = query.isTMU === 'true' ? true : query.isTMU === 'false' ? false : undefined;
 
     return this.userService.getAllUsers(
       pageNum,
@@ -227,12 +354,13 @@ export class UserController {
       isBlocked,
       isVerified,
       isSTF,
+      isTMU,
     );
   }
 
   @OpenAPI({ summary: 'Export all users (matching the current filters) as an Excel sheet' })
   @Get('/admin/all/export')
-  @Authorized(['admin'])
+  @Authorized(['admin', 'gate_keeper'])
   @ContentType('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
   async exportAllUsers(
     @QueryParams()
@@ -244,12 +372,33 @@ export class UserController {
       isBlocked?: string;
       isVerified?: string;
       isSTF?: string;
+      isTMU?: string;
+      /** When 'true' AND role is pae_expert, append a "PAE Analytics" sheet. */
+      getAnalytics?: string;
+      /** Optional IST date range (YYYY-MM-DD) for the PAE analytics. */
+      analyticsStartDate?: string;
+      analyticsEndDate?: string;
     },
     @Res() response: any,
   ) {
     const isBlocked = query.isBlocked === 'true' ? true : query.isBlocked === 'false' ? false : undefined;
     const isVerified = query.isVerified === 'true' ? true : query.isVerified === 'false' ? false : undefined;
     const isSTF = query.isSTF === 'true' ? true : query.isSTF === 'false' ? false : undefined;
+    const isTMU = query.isTMU === 'true' ? true : query.isTMU === 'false' ? false : undefined;
+
+    // PAE analytics is only meaningful when the PAE role is selected. Build the per-PAE
+    // analytics rows only then; otherwise the export is the plain users sheet.
+    let paeAnalytics;
+    if (query.getAnalytics === 'true' && query.role === 'pae_expert') {
+      const toDate = (v?: string, endOfDay = false) =>
+        v
+          ? new Date(`${v}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}+05:30`)
+          : undefined;
+      paeAnalytics = await this.questionService.getAllPaeAnalytics(
+        toDate(query.analyticsStartDate),
+        toDate(query.analyticsEndDate, true),
+      );
+    }
 
     const data = await this.userService.exportUsersToXlsx({
       search: query.search || '',
@@ -259,6 +408,8 @@ export class UserController {
       isBlocked,
       isVerified,
       isSTF,
+      isTMU,
+      paeAnalytics,
     });
 
     response.setHeader(
@@ -305,6 +456,9 @@ export class UserController {
     } = query;
     const userId = user._id.toString();
     const isAdmin = user.role === 'admin';
+    const isGatekeeperOrAuditor = user.role === 'gate_keeper' || user.role === 'auditor';
+    // Admin, gate_keeper, and auditor can see all users (including training users)
+    const canViewAllUsers = isAdmin || isGatekeeperOrAuditor;
     const isTrainingUser = user.isTrainingUser === true;
     return await this.userService.getAllUsersforManualSelect(
       userId,
@@ -315,7 +469,7 @@ export class UserController {
       filter,
       includeSelf === true || includeSelf === 'true',
       isTrainingUser,
-      isAdmin
+      canViewAllUsers
     );
   }
 
@@ -361,16 +515,16 @@ export class UserController {
       undefined,
       true,
     );
-    
+
     // If current user is a training user, show only moderators who are also training users
     // If current user is NOT a training user, show only moderators who are NOT training users
     // If isTrainingUser field doesn't exist in the collection, treat it as false (not true)
     const isTrainingUser = currentUser.isTrainingUser === true;
     const isAdmin = currentUser.role === 'admin';
-    
-   
+    const isGatekeeperOrAuditor = currentUser.role === 'gate_keeper' || currentUser.role === 'auditor';
+
     return users.filter(u => {
-      if (isAdmin) {
+      if (isAdmin || isGatekeeperOrAuditor) {
         return true;
       }
       return (u.isTrainingUser === true) === isTrainingUser;
@@ -587,7 +741,7 @@ export class UserController {
   })
   @Patch('/stf')
   @HttpCode(200)
-  @Authorized(['admin'])
+  @Authorized(['admin', 'gate_keeper'])
   async toggleSTFStatus(
     @Body() body: BlockUnblockBody,
     @CurrentUser() user: IUser,
@@ -872,7 +1026,7 @@ export class UserController {
     statusCode: 403,
     description: 'Forbidden - Admin access required',
   })
-  @Authorized(['admin'])
+  @Authorized(['admin', 'gate_keeper'])
   @Post('/:id/remove-allocations')
   @HttpCode(200)
   async removeExpertAllocations(
@@ -1012,7 +1166,7 @@ export class UserController {
     statusCode: 403,
     description: 'Forbidden - Admin access required',
   })
-  @Authorized(['admin'])
+  @Authorized(['admin', 'gate_keeper'])
   @Patch('/:id/verify')
   @HttpCode(200)
   async verifyUser(
@@ -1020,13 +1174,13 @@ export class UserController {
     @Body() body: VerifyUserBody,
     @CurrentUser() currentUser: IUser,
   ): Promise<IUser> {
-    // manual admin check
-  if (currentUser.role !== 'admin') {
-    throw new ForbiddenError(
-      'Only admins can verify users',
-    );
-  }
-    const {isVerified} = body;
+    // manual admin check (gate keepers get the same user-management actions)
+    if (currentUser.role !== 'admin' && currentUser.role !== 'gate_keeper') {
+      throw new ForbiddenError(
+        'Only admin or gate keeper can verify users',
+      );
+    }
+    const { isVerified } = body;
     const targetUser = await this.userService.getUserById(userId);
     const auditPayload: ModeratorAuditTrail = {
       category: AuditCategory.USER_MANAGEMENT,
@@ -1044,7 +1198,7 @@ export class UserController {
         email: targetUser?.email,
       },
       changes: {
-        before: { 
+        before: {
           isVerified: targetUser?.isVerified,
           isBlocked: targetUser?.isBlocked,
           status: targetUser?.status,
@@ -1058,7 +1212,7 @@ export class UserController {
         ...auditPayload,
         changes: {
           ...auditPayload.changes,
-          after: { 
+          after: {
             isVerified,
             isBlocked: false,
             status: 'active',
@@ -1082,162 +1236,7 @@ export class UserController {
     }
   }
 
-  @OpenAPI({
-    summary: 'Get all call agents',
-    description: 'Retrieves list of all users who are call agents (experts/moderators with isCallAgent: true). Moderator access required.',
-  })
-  @ResponseSchema(UserEntryResponse, {
-    statusCode: 200,
-    description: 'Call agents retrieved successfully',
-  })
-  @ResponseSchema(UserErrorResponse, {
-    statusCode: 401,
-    description: 'Unauthorized - Authentication required',
-  })
-  @ResponseSchema(UserErrorResponse, {
-    statusCode: 403,
-    description: 'Forbidden - Moderator access required',
-  })
-  @Get('/call-agents')
-  @HttpCode(200)
-  @Authorized(['admin'])
-  async getCallAgents(): Promise<IUser[]> {
-    return await this.userService.getCallAgents();
-  }
 
-  @OpenAPI({
-    summary: 'Set user as call agent',
-    description: 'Sets or removes a user as a call agent. Moderator access required.',
-  })
-  @ResponseSchema(UserEntryResponse, {
-    statusCode: 200,
-    description: 'Call agent status updated successfully',
-  })
-  @ResponseSchema(UserErrorResponse, {
-    statusCode: 400,
-    description: 'Bad request - Invalid user or role',
-  })
-  @ResponseSchema(UserErrorResponse, {
-    statusCode: 401,
-    description: 'Unauthorized - Authentication required',
-  })
-  @ResponseSchema(UserErrorResponse, {
-    statusCode: 403,
-    description: 'Forbidden - Moderator access required',
-  })
-  @Post('/set-call-agents')
-  @HttpCode(200)
-  @Authorized(['admin'])
-  async setCallAgentStatus(
-    @Body() body: { userId: string; isCallAgent: boolean; isCallAgentActive: boolean },
-    @CurrentUser() currentUser: IUser,
-  ): Promise<IUser> {
-    const { userId, isCallAgent, isCallAgentActive } = body;
-    try {
-      const res = await this.userService.setCallAgentStatus(userId, isCallAgent, isCallAgentActive, currentUser);
-      return res;
-    } catch (err) {
-      throw err;
-    }
-  }
-
-  @OpenAPI({
-    summary: 'Toggle call agent active status',
-    description: 'Toggles the active status of a call agent. Moderator access required.',
-  })
-  @ResponseSchema(UserEntryResponse, {
-    statusCode: 200,
-    description: 'Call agent active status toggled successfully',
-  })
-  @ResponseSchema(UserErrorResponse, {
-    statusCode: 400,
-    description: 'Bad request - User is not a call agent',
-  })
-  @ResponseSchema(UserErrorResponse, {
-    statusCode: 401,
-    description: 'Unauthorized - Authentication required',
-  })
-  @ResponseSchema(UserErrorResponse, {
-    statusCode: 403,
-    description: 'Forbidden - Moderator access required',
-  })
-  @Patch('/call-agents/:id/toggle-active')
-  @HttpCode(200)
-  @Authorized(['admin'])
-  async toggleCallAgentActive(
-    @Param('id') userId: string,
-    @CurrentUser() currentUser: IUser,
-  ): Promise<IUser> {
-    return await this.userService.toggleCallAgentActive(userId, currentUser);
-  }
-
-  @OpenAPI({
-    summary: 'Toggle call agent online/offline status',
-    description: 'Sets a call agent as online or offline. Online agents are assigned an agent number and can receive calls. Offline agents release their agent number. Call agents can control their own status.',
-  })
-  @ResponseSchema(UserEntryResponse, {
-    statusCode: 200,
-    description: 'Call agent status updated successfully',
-  })
-  @ResponseSchema(UserErrorResponse, {
-    statusCode: 400,
-    description: 'Bad request - User is not a call agent',
-  })
-  @ResponseSchema(UserErrorResponse, {
-    statusCode: 401,
-    description: 'Unauthorized - Authentication required',
-  })
-  @Post('/call-agents/toggle-status')
-  @HttpCode(200)
-  @Authorized(['call_agent'])
-  async toggleAgentStatus(
-    @Body() body: { online: boolean },
-    @CurrentUser() currentUser: IUser,
-  ): Promise<IUser> {
-    const userId = currentUser._id.toString();
-    if (body.online) {
-      return await this.userService.setAgentOnline(userId);
-    } else {
-      return await this.userService.setAgentOffline(userId);
-    }
-  }
-
-  @OpenAPI({
-    summary: 'Update call agent heartbeat',
-    description: 'Updates the last active timestamp of a call agent to prevent them from being marked offline.',
-  })
-  @Post('/call-agents/heartbeat')
-  @HttpCode(200)
-  @Authorized(['call_agent'])
-  async updateHeartbeat(
-    @CurrentUser() currentUser: IUser,
-  ): Promise<{ success: boolean }> {
-    const userId = currentUser._id.toString();
-    await this.userService.updateAgentHeartbeat(userId);
-    return { success: true };
-  }
-
-
-  @OpenAPI({
-    summary: 'Mark call agent as available',
-    description: 'Marks a call agent as available (not busy) if they are active and currently busy.',
-  })
-  @Post('/call-agents/available')
-  @HttpCode(200)
-  @Authorized(['call_agent'])
-  async markAvailable(
-    @CurrentUser() currentUser: IUser,
-  ): Promise<IUser> {
-    const userId = currentUser._id.toString();
-    const user = await this.userService.getUserById(userId);
-    if (!user) {
-      throw new NotFoundError('User not found');
-    }
-    if (user.isCallAgentActive && user.isBusy) {
-      return await this.userService.markAgentAsAvailable(userId);
-    }
-    return user;
-  }
 
 
   @OpenAPI({
@@ -1263,7 +1262,7 @@ export class UserController {
   }
 
   //get user history
-   @OpenAPI({
+  @OpenAPI({
     summary: 'Get user history by userId',
     description: 'Retrieves the user history for the specified user ID.',
   })
@@ -1282,13 +1281,13 @@ export class UserController {
   @Get('/user-history')
   @HttpCode(200)
   @Authorized()
-  async getUserHistoryById(@QueryParams() query: { userId: string; startDateTime?: string; endDateTime?: string;}): Promise<IUserHistory> {
-    
+  async getUserHistoryById(@QueryParams() query: { userId: string; startDateTime?: string; endDateTime?: string; }): Promise<IUserHistory> {
+
     return await this.userService.getUserHistoryById(query);
   }
 
   //make user a training user
-   @OpenAPI({
+  @OpenAPI({
     summary: 'Assign or remove TMU (Training Model User) status for a user',
     description: 'Assigns or removes Training Model User status for a user. Admin access required.',
   })
@@ -1298,7 +1297,7 @@ export class UserController {
   })
   @Patch('/training-users')
   @HttpCode(200)
-  @Authorized(['admin'])
+  @Authorized(['admin', 'gate_keeper'])
   async toggleTrainingUserStatus(
     @Body() body: BlockUnblockBody,
     @CurrentUser() user: IUser,
@@ -1368,7 +1367,7 @@ export class UserController {
     return { message: `Training user status ${action === 'assign' ? 'assigned' : 'removed'} successfully` };
   }
 
-   @OpenAPI({
+  @OpenAPI({
     summary: 'Get user working hours',
     description: 'Calculates the total working hours for a user in a given time period.',
   })
@@ -1398,12 +1397,12 @@ export class UserController {
     return result;
   }
 
-    @Get ('/working-hours-trend')
+  @Get('/working-hours-trend')
   @HttpCode(200)
   @Authorized()
   async getWorkingHoursTrend(
-    @QueryParams() query: {userId: string; startDateTime: string; endDateTime: string; granularity: TrendGranularity;}
-  ): Promise<any>{
+    @QueryParams() query: { userId: string; startDateTime: string; endDateTime: string; granularity: TrendGranularity; }
+  ): Promise<any> {
     return await this.userService.getWorkingHoursTrend(query)
   }
 
@@ -1417,5 +1416,55 @@ export class UserController {
     @QueryParams() query: { role: UserRole[] },
   ) {
     return await this.userService.getUsersByRole(query.role ?? []);
+  }
+
+  @Get('/:userId/activity-report/export')
+  @HttpCode(200)
+  @Authorized()
+  @OpenAPI({
+    summary: 'Export individual user activity report in PDF format (or email it)',
+  })
+  async exportUserActivityReport(
+    @CurrentUser() currentUser: IUser,
+    @Param('userId') userId: string,
+    @QueryParams() query: {
+      viewType?: 'year' | 'month' | 'week' | 'day';
+      selectedYear?: string;
+      selectedMonth?: string;
+      selectedWeek?: string;
+      selectedDay?: string;
+      customStartDateTime?: string;
+      customEndDateTime?: string;
+      startDate?: string;
+      endDate?: string;
+      sendToEmail?: boolean;
+    },
+    @Res() response: any,
+  ) {
+    const result = await this.userService.exportUserActivityReport(userId, query);
+
+    if (query.sendToEmail) {
+      return result;
+    }
+
+    response.setHeader('Content-Type', 'application/pdf');
+    response.setHeader(
+      'Content-Disposition',
+      `attachment; filename="user-activity-report-${userId}.pdf"`,
+    );
+    return result;
+  }
+
+  @Post('/reports/send-daily-activity-reports')
+  @HttpCode(200)
+  @Authorized()
+  @OpenAPI({
+    summary: 'Trigger sending daily user activity reports for yesterday to all review staff',
+  })
+  async triggerDailyActivityReports(
+    @CurrentUser() currentUser: IUser,
+    @QueryParams() query: { targetDate?: string },
+  ) {
+    return await this.userService.sendDailyUserActivityReports(query.targetDate);
   }
 }

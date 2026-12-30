@@ -10,13 +10,16 @@ export interface IQuestionReportService {
     emails: string | string[],
   ): Promise<{success: boolean; message: string}>;
 
-  generateQuestionReport(
-    consecutiveApprovals?: number,
-    startDate?: Date,
-    endDate?: Date,
-    isTrainingUser?: boolean,
-    isAdmin?: boolean,
-  ): Promise<ArrayBuffer | null>;
+  /** Streams the modification/rejection-reasons .xlsx into `outputStream`.
+   *  Resolves false (nothing written) when there is no data. */
+  streamQuestionReport(
+    consecutiveApprovals: number | undefined,
+    startDate: Date | undefined,
+    endDate: Date | undefined,
+    isTrainingUser: boolean | undefined,
+    isAdmin: boolean | undefined,
+    outputStream: any,
+  ): Promise<boolean>;
 
   generateOverallQuestionReport(
     startDate?: Date,
@@ -35,7 +38,21 @@ export interface IQuestionReportService {
     },
   ): Promise<ArrayBuffer | null>;
 
-  generateStateCropQuestionReport(filters: {
+  streamTatReport(
+    startDate: Date,
+    endDate: Date,
+    outputStream: any,
+    opts?: {
+      sources?: string[];
+      statuses?: string[];
+      maxReviewers?: number;
+    },
+  ): Promise<boolean>;
+
+  /** Streams the filtered (custom) question .xlsx into `outputStream`; no row cap.
+   *  Resolves false (nothing written) when no question matches. */
+  streamStateCropQuestionReport(
+    filters: {
     state?: string;
     crop?: string;
     normalised_crop?: string;
@@ -49,7 +66,10 @@ export interface IQuestionReportService {
     startDate?: string;
     endDate?: string;
     allUsers?: string;
-  }): Promise<ArrayBuffer | null>;
+    totalCount?: string;
+    },
+    outputStream: any,
+  ): Promise<boolean>;
 
   generateDuplicateQuestionReport(
     startDate?: Date,

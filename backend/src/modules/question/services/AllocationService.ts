@@ -288,11 +288,13 @@ export class AllocationService extends BaseService {
             user,
             type,
           );
-          await this.questionRepo.updateQuestion(
-            questionId,
-            {firstAllocationAt: new Date()},
-            session,
-          );
+          if (!question.firstAllocationAt) {
+            await this.questionRepo.updateQuestion(
+              questionId,
+              {firstAllocationAt: new Date()},
+              session,
+            );
+          }
         }
       }
       if (
@@ -541,9 +543,31 @@ export class AllocationService extends BaseService {
         //   );
         // }
 
-        //if manuall alloacation is first person
+        const lastSubmission = questionSubmission.history.at(-1);
+        const isReviewStage = Boolean(
+          lastSubmission &&
+            (lastSubmission.answer || lastSubmission.status === 'reviewed'),
+        );
 
-        if (questionSubmission.queue.length === 0) {
+        const expertIds = experts.map(e => new ObjectId(e));
+
+        // Atomically push experts to queue only if queue length hasn't changed concurrently
+        // (prevents two gatekeepers/moderators from both seeing isReviewStage=true and
+        // pushing competing 'in-review' entries into history).
+        const updated = await this.questionSubmissionRepo.allocateExperts(
+          questionId,
+          expertIds,
+          session,
+          totalAllocatedExperts,
+        );
+        if (!updated) {
+          throw new BadRequestError(
+            'Allocation queue was modified concurrently by another user. Please refresh and try again.',
+          );
+        }
+
+        // If manual allocation is for author (no answer submitted yet) and queue was empty
+        if (!isReviewStage && totalAllocatedExperts === 0) {
           const firstPerson = experts[0];
           const IS_INCREMENT = true;
           await this.userRepo.updateReputationScore(
@@ -563,11 +587,13 @@ export class AllocationService extends BaseService {
             user,
             type,
           );
-          await this.questionRepo.updateQuestion(
-            questionId,
-            {firstAllocationAt: new Date()},
-            session,
-          );
+          if (!question.firstAllocationAt) {
+            await this.questionRepo.updateQuestion(
+              questionId,
+              {firstAllocationAt: new Date()},
+              session,
+            );
+          }
         }
 
         //6. Allocate experts
@@ -575,23 +601,20 @@ export class AllocationService extends BaseService {
         // moderator intentionally toggled off auto-allocate and is now manually
         // picking an expert. Reopen the question so the selected expert can see
         // it in their dashboard (only open/delayed questions are visible there).
-        const updateData: any = {
-          firstAllocationAt: new Date(),
-        };
+        const updateData: any = {};
         if (question.status === 'duplicate') {
           updateData.status = 'open';
         }
+        if (!isReviewStage && !question.firstAllocationAt) {
+          updateData.firstAllocationAt = new Date();
+        }
 
-        await this.questionRepo.updateQuestion(questionId, updateData, session);
+        if (Object.keys(updateData).length > 0) {
+          await this.questionRepo.updateQuestion(questionId, updateData, session);
+        }
 
-        const expertIds = experts.map(e => new ObjectId(e));
-
-        // if the last expert is  reviewing other question  (if status is not reviewed or not submitted an answer)
-        const lastSubmission = questionSubmission.history.at(-1);
-        if (
-          questionSubmission.history.length >= 0 &&
-          (lastSubmission?.answer || lastSubmission?.status == 'reviewed')
-        ) {
+        // if at review stage (last submission has an answer or is reviewed)
+        if (isReviewStage) {
           const expertId = expertIds[0];
           const userSubmissionData: ISubmissionHistory = {
             updatedBy: expertId,
@@ -625,12 +648,6 @@ export class AllocationService extends BaseService {
             false,
           );
         }
-        //7. Update question submission with new experts
-        const updated = await this.questionSubmissionRepo.allocateExperts(
-          questionId,
-          expertIds,
-          session,
-        );
 
         //8. For time-bound questions: start the 45-min clock.
         // NOTE: do NOT force isAutoAllocate back on here — a moderator who
@@ -1156,9 +1173,10 @@ export class AllocationService extends BaseService {
             );
           }
           questionUpdates.isOnHold = false;
-          questionUpdates.status = 'open';
+          questionUpdates.status = question.previousStatus || 'open';
           questionUpdates.accumulatedHoldMs = prevAccum + segmentMs;
           questionUpdates.holdAt = null;
+          questionUpdates.previousStatus = null;
         }
 
         // Update question's userId (author) and append to authors_history
@@ -1474,9 +1492,10 @@ export class AllocationService extends BaseService {
           questionId,
           {
             isOnHold: false,
-            status: 'open',
+            status: question.previousStatus || 'open',
             accumulatedHoldMs: prevAccum + segmentMs,
             holdAt: null,
+            previousStatus: null,
           },
           session,
         );
@@ -2119,9 +2138,10 @@ export class AllocationService extends BaseService {
               question._id.toString(),
               {
                 isOnHold: false,
-                status: 'open',
+                status: question.previousStatus || 'open',
                 accumulatedHoldMs: prevAccum + segmentMs,
                 holdAt: null,
+                previousStatus: null,
               },
               session,
             );
@@ -2413,9 +2433,10 @@ export class AllocationService extends BaseService {
             question._id.toString(),
             {
               isOnHold: false,
-              status: 'open',
+              status: question.previousStatus || 'open',
               accumulatedHoldMs: prevAccum + segmentMs,
               holdAt: null,
+              previousStatus: null,
             },
             session,
           );
@@ -2579,17 +2600,28 @@ export class AllocationService extends BaseService {
         unallocatedSubmissions,
         answeredNeedingReviewer,
       ] = await Promise.all([
+        // Fetch BOTH training and real questions (isAdmin=true bypasses the training
+        // filter). Each question is then routed to the right expert pool by
+        // getEligibleExpertsForQuestion (training question → training experts, real
+        // question → real experts). Without this the cron only fetched non-training
+        // questions, so training questions were never allocated.
         this.questionSubmissionRepo.findTimeBoundQuestionsForReallocation(
           sources,
           requirePaeReviewNotDone,
+          undefined,
+          true,
         ),
         this.questionSubmissionRepo.findUnallocatedTimeBoundQuestions(
           sources,
           requirePaeReviewNotDone,
+          undefined,
+          true,
         ),
         this.questionSubmissionRepo.findAnsweredQuestionsNeedingReviewer(
           sources,
           requirePaeReviewNotDone,
+          undefined,
+          true,
         ),
       ]);
 
@@ -2875,12 +2907,15 @@ export class AllocationService extends BaseService {
             skipped++;
             continue;
           }
-          // openedIdle → reassign but don't penalise the idle expert (skipPenalty).
+          // openedIdle or missing/deleted current expert → reassign without penalising.
+          const isMissingExpert =
+            !currentExpertId ||
+            !allExperts.some((e: any) => e._id.toString() === currentExpertId);
           flatAssignments.push({
             submissionId: submission._id.toString(),
             expertId: assignedExpert,
             appendExpert: false,
-            skipPenalty: type === 'openedIdle',
+            skipPenalty: type === 'openedIdle' || isMissingExpert,
           });
           reallocationInfo.push({
             questionId,
@@ -2927,9 +2962,13 @@ export class AllocationService extends BaseService {
                 true,
                 session,
               );
+              const updateDoc: any = {isAutoAllocate: true};
+              if (!(question as any)?.firstAllocationAt) {
+                updateDoc.firstAllocationAt = new Date();
+              }
               await this.questionRepo.updateQuestion(
                 questionId,
-                {isAutoAllocate: true, firstAllocationAt: new Date()},
+                updateDoc,
                 session,
               );
               await this.questionSubmissionRepo.setCurrentExpertAllocatedAt(

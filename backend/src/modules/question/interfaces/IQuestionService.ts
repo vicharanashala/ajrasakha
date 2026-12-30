@@ -138,6 +138,9 @@ export interface QueueQuestionItem {
   minutesSinceOpened?: number;
   /** Which time-bound work bucket this question falls in — present for totalWork items. */
   workType?: 'stuck' | 'unallocated' | 'needsReviewer';
+  /** Waiting review level = completed history steps + 1 (author answered → level 2).
+   *  Present for needs-reviewer items; used to split that section level-wise. */
+  reviewLevel?: number;
 }
 
 /** Lean expert shape for the "Experts waiting in queue" (free experts) list. */
@@ -149,6 +152,36 @@ export interface QueueExpertItem {
   role?: string;
   isSpecialTaskForce?: boolean;
   isTrainingUser?: boolean;
+}
+
+/** One PAE expert's answer-dashboard analytics — mirrors the individual dashboard metrics. */
+export interface PaeAnalyticsRow {
+  /** PAE user id — used to merge these metrics onto the matching user row in the export. */
+  id: string;
+  name: string;
+  email: string;
+  assigned: number;
+  submitted: number;
+  pending: number;
+  feedbackAssigned: number;
+  feedbackPending: number;
+  feedbackCompleted: number;
+}
+
+/** Pending-questions-by-level breakdown for one source group (time-bound or manual). */
+export interface PendingLevelGroup {
+  /** Questions never allocated yet — pending at the Author stage. */
+  author: number;
+  /** needsReviewer per-level counts — waiting for the reviewer at each level. */
+  levels: {level: number; count: number}[];
+  /** Questions waiting for a moderator (in-review, unassigned) — the moderator stage. */
+  moderator: number;
+}
+
+/** Pending questions by level, split by source group. Used by the daily report. */
+export interface PendingByLevel {
+  timeBound: PendingLevelGroup;
+  manual: PendingLevelGroup;
 }
 
 export interface QueueDetailsResponse {
@@ -164,6 +197,8 @@ export interface QueueDetailsResponse {
   autoAllocateDelayed: {count: number; items: QueueQuestionItem[]};
   /** Received questions that have been allocated to at least one expert. */
   allocated: {count: number; items: QueueQuestionItem[]};
+  /** Per-level counts for the time-bound allocated section (level of the current expert). */
+  allocatedLevelCounts: {level: number; count: number}[];
   /** Received questions still awaiting their first expert allocation. */
   waiting: {count: number; items: QueueQuestionItem[]};
   /** Experts with no active time-bound allocation (free / waiting in queue). */
@@ -172,6 +207,13 @@ export interface QueueDetailsResponse {
   stuck: {count: number; items: QueueQuestionItem[]};
   /** Answered/reviewed but still awaiting the next reviewer (cron "NeedReviewer"). */
   needsReviewer: {count: number; items: QueueQuestionItem[]};
+  /** Per-level counts for the time-bound needsReviewer section — accurate DB totals used
+   *  for the level tab badges (level = completed history steps + 1). */
+  needsReviewerLevelCounts: {level: number; count: number}[];
+  /** Per-level counts for the time-bound stuck section. */
+  stuckLevelCounts: {level: number; count: number}[];
+  /** Per-level counts for the time-bound opened-idle section. */
+  openedIdleLevelCounts: {level: number; count: number}[];
   /** Everything the time-bound cron tries to act on this run — stuck + unallocated +
    *  needsReviewer combined (the cron's "totalWork"). */
   totalWork: {count: number; items: QueueQuestionItem[]};
@@ -229,10 +271,18 @@ export interface QueueDetailsResponse {
   autoAllocateOpenManual: {count: number; items: QueueQuestionItem[]};
   autoAllocateDelayedManual: {count: number; items: QueueQuestionItem[]};
   allocatedManual: {count: number; items: QueueQuestionItem[]};
+  /** Per-level counts for the manual allocated section. */
+  allocatedLevelCountsManual: {level: number; count: number}[];
   waitingManual: {count: number; items: QueueQuestionItem[]};
   freeExpertsManual: {count: number; items: QueueExpertItem[]};
   stuckManual: {count: number; items: QueueQuestionItem[]};
   needsReviewerManual: {count: number; items: QueueQuestionItem[]};
+  /** Per-level counts for the manual needsReviewer section. */
+  needsReviewerLevelCountsManual: {level: number; count: number}[];
+  /** Per-level counts for the manual stuck section. */
+  stuckLevelCountsManual: {level: number; count: number}[];
+  /** Per-level counts for the manual opened-idle section. */
+  openedIdleLevelCountsManual: {level: number; count: number}[];
   openedIdleManual: {count: number; items: QueueQuestionItem[]};
 }
 
@@ -471,6 +521,13 @@ export interface IQuestionService {
     batchSize?: number,
   ): Promise<{ data?: ObjectId[]; status: boolean }>;
 
+  /**
+   * Event-driven moderator-queue allocation (replaces the periodic moderator cron).
+   * Fire-and-forget; call after a question becomes a moderator candidate (→ in-review /
+   * pae_submitted) or a moderator is freed, once the caller's transaction has committed.
+   */
+  triggerModeratorQueueAllocation(context: string): void;
+
   /** Toggle auto allocation on/off */
   toggleAutoAllocate(
     questionId: string,
@@ -519,10 +576,12 @@ export interface IQuestionService {
     questionIds: string[],
   ): Promise<{ jobId: string; message: string }>;
 
-  /** Fetch question with answers, history & permissions */
+  /** Fetch question with answers, history & permissions. Answer text, sources and
+   *  reviews are included only when includeAnswerDetails is true (the default). */
   getQuestionFullData(
     questionId: string,
     userId: string,
+    includeAnswerDetails?: boolean,
   ): Promise<{
     question: IQuestion | null;
     approved_moderator: {name: string; email: string};
@@ -543,7 +602,7 @@ export interface IQuestionService {
   /** Manually (re)assign the gate keeper / auditor for a question. */
   getRoleAssigneeDashboard(
     userId: string,
-    role: 'gate_keeper' | 'auditor',
+    role: 'gate_keeper' | 'auditor' | 'moderator',
     page: number,
     limit: number,
     search?: string,
@@ -604,13 +663,14 @@ export interface IQuestionService {
     endDate: string,
     emails: string | string[],
   ): Promise<{ success: boolean; message: string }>;
-  generateQuestionReport(
-    consecutiveApprovals?: number,
-    startDate?: Date,
-    endDate?: Date,
-    isTrainingUser?: boolean,
-    isAdmin?: boolean
-  ): Promise<ArrayBuffer | null>;
+  streamQuestionReport(
+    consecutiveApprovals: number | undefined,
+    startDate: Date | undefined,
+    endDate: Date | undefined,
+    isTrainingUser: boolean | undefined,
+    isAdmin: boolean | undefined,
+    outputStream: any
+  ): Promise<boolean>;
   generateOverallQuestionReport(
     startDate?: Date,
     endDate?: Date,
@@ -626,7 +686,18 @@ export interface IQuestionService {
       maxReviewers?: number;
     }
   ): Promise<ArrayBuffer | null>;
-  generateStateCropQuestionReport(filters: {
+  streamTatReport(
+    startDate: Date,
+    endDate: Date,
+    outputStream: any,
+    opts?: {
+      sources?: string[];
+      statuses?: string[];
+      maxReviewers?: number;
+    }
+  ): Promise<boolean>;
+  streamStateCropQuestionReport(
+    filters: {
     state?: string;
     crop?: string;
     normalised_crop?: string;
@@ -640,7 +711,10 @@ export interface IQuestionService {
     startDate?: string;
     endDate?: string;
     allUsers?: string;
-  }): Promise<ArrayBuffer | null>;
+    totalCount?: string;
+    },
+    outputStream: any
+  ): Promise<boolean>;
   generateDuplicateQuestionReport(
     startDate?: Date,
     endDate?: Date,
@@ -705,6 +779,8 @@ export interface IQuestionService {
     limit?: number,
     startTime?: Date,
     endTime?: Date,
+    isTrainingUser?: boolean,
+    isAdmin?: boolean,
   ): Promise<QueueSectionResult>;
 
   /**
@@ -795,6 +871,25 @@ export interface IQuestionService {
     skippedNoApprover: number;
   }>;
 
+  backfillMissingEmbeddings(batchLimit?: number): Promise<{
+    scanned: number;
+    questionsUpdated: number;
+    updatedIds: string[];
+    matchedButUnchanged: number;
+    closedWithAnswer: number;
+    closedWithAnswerIds: string[];
+    skippedNoText: number;
+    failed: number;
+  }>;
+
+  backfillAnswerEmbeddings(batchLimit?: number): Promise<{
+    scanned: number;
+    updated: number;
+    finalWithQuestion: number;
+    skippedNoText: number;
+    failed: number;
+  }>;
+
   getClosedAnswerMismatch(startTime?: Date, endTime?: Date): Promise<{
     window: { start: Date; end: Date };
     totalClosed: number;
@@ -835,6 +930,7 @@ export interface IQuestionService {
       paeAssignedAt: Date;
       paeFinishedAt: Date | null;
       paeStatus: string;
+      paeAction?: string;
     }[];
   }>;
 
@@ -859,6 +955,31 @@ export interface IQuestionService {
     page: number,
     limit: number,
   ): Promise<PaeValidationAssignedQuestionsResponse>;
+
+  getPaeAnswerDashboard(
+    userId: string,
+    page: number,
+    limit: number,
+    search?: string,
+    startDate?: Date,
+    endDate?: Date,
+  ): Promise<{
+    assignedCount: number;
+    submittedCount: number;
+    feedbackAssigned: number;
+    feedbackPending: number;
+    feedbackCompleted: number;
+    feedbackCompletedQuestions: any[];
+    questions: any[];
+    totalPages: number;
+    totalCount: number;
+  }>;
+
+  /** Per-PAE analytics for every PAE expert — one row per PAE for the analytics export. */
+  getAllPaeAnalytics(
+    startDate?: Date,
+    endDate?: Date,
+  ): Promise<PaeAnalyticsRow[]>;
 
   /**
    * Process a PAE validation decision (approve or provide feedback).
@@ -891,5 +1012,56 @@ export interface IQuestionService {
     suggestionSourceName?: string,
   ): Promise<{ success: boolean; message: string }>;
 
+  sendPaeMilestoneReport(
+    paeExpertId: string,
+    milestoneCount?: number,
+    recipients?: string | string[],
+  ): Promise<{ success: boolean; message: string }>;
+
+
+  ensureNormalisedCrop(
+    questionId: string,
+    session?: ClientSession,
+  ): Promise<string | null>;
+
+  ensureNormalisedLocation(
+    questionId: string,
+    session?: ClientSession,
+  ): Promise<{valid: true}>;
+
+  freeRoleAssigneeOnStatusChange(
+    questionId: string,
+    newStatus?: string,
+    session?: ClientSession,
+  ): Promise<void>;
   getPaeValidationQueueDetails(params?: PaeValidationQueueParams): Promise<PaeValidationQueueDetails>;
+
+  /**
+   * Bulk insert Question Collection questions with full validation.
+   * Creates questions with source 'QUESTION_COLLECTION', creates submissions,
+   * and triggers background processing for embeddings and crop normalization.
+   *
+   * @param userId - The user ID performing the bulk insert
+   * @param questions - Array of Question Collection items
+   * @returns Object with success status, count, and question IDs
+   */
+  addQuestionCollection(
+    userId: string,
+    questions: any[],
+  ): Promise<{
+    success: boolean;
+    count: number;
+    questionIds: string[];
+  }>;
+
+  /**
+   * Export all questions for a given state as an Excel file.
+   * The Excel contains separate tabs for:
+   * - "Questions" tab with Sl No, Question
+   * - "Details" tab with detailed question details including Status
+   *
+   * @param state - The state name to filter questions by details.state
+   * @returns Excel file as Buffer, or null if no questions found
+   */
+  exportQuestionsByState(state: string): Promise<Buffer | null>;
 }

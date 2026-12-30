@@ -67,7 +67,7 @@ function RouteComponent() {
   // Every filter change is a normal (non-replace) navigation so browser
   // Back/Forward moves between previous analytics states, per the existing
   // TanStack Router search-param pattern used elsewhere in this app.
-  const handleSourceChange = (newSource: "annam" | "whatsapp" | "acc") => {
+  const handleSourceChange = (newSource: "annam" | "whatsapp") => {
     navigate({
       to: "/chatbot",
       search: (prev) => ({ ...prev, source: sourceToUrl(newSource) }),
