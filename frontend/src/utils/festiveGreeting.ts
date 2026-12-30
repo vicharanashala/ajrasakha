@@ -1,3 +1,5 @@
+import { NEW_YEAR, OLD_YEAR, type NewYearPhase } from "@/config/festive-season";
+
 // Agriculture-themed Diwali wishes. One is picked per user per day.
 export const DIWALI_WISHES: readonly string[] = [
   "May this Diwali light up every field you help nurture, and may the harvest of your hard work be as abundant as the lamps that glow tonight.",
@@ -23,4 +25,41 @@ export function pickWishIndex(seed: string, count: number): number {
   let hash = 0;
   for (const char of seed) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return count > 0 ? hash % count : 0;
+}
+
+interface NewYearCopy {
+  /** Header chip. */
+  chip: string;
+  /** Headline and supporting line of the full-screen opening. */
+  title: string;
+  opening: string;
+  cardTitle: string;
+  card: string;
+}
+
+// Wording for 31 December and 1 January. The New Year wish appears only on 1 January.
+export const NEW_YEAR_COPY: Readonly<Record<NewYearPhase, NewYearCopy>> = {
+  yearend: {
+    chip: `Goodbye, ${OLD_YEAR}`,
+    title: `Goodbye, ${OLD_YEAR}`,
+    opening: "Thank you for your dedication and teamwork throughout the year.",
+    cardTitle: "Thank you",
+    card: `As ${OLD_YEAR} draws to a close, we sincerely appreciate your commitment, professionalism and teamwork throughout the year.`,
+  },
+  newyear: {
+    chip: "Happy New Year",
+    title: `Happy New Year ${NEW_YEAR}`,
+    opening: "Wishing you good health, success and new achievements in the year ahead.",
+    cardTitle: "Happy New Year",
+    card: `Wishing you and your family a healthy, successful and fulfilling year ahead. We look forward to working with you in ${NEW_YEAR}.`,
+  },
+};
+
+// Splits a number of seconds into whole hours, minutes and seconds. Hours can pass 24.
+export function splitCountdown(totalSeconds: number) {
+  return {
+    hours: Math.floor(totalSeconds / 3600),
+    minutes: Math.floor((totalSeconds % 3600) / 60),
+    seconds: totalSeconds % 60,
+  };
 }

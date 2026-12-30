@@ -41,7 +41,7 @@ type EnvKey =
   | "VITE_FAQ_API_URL"
   | "VITE_POP_API_URL"
 
-  // Festive theme: "auto" (calendar), "off", or "diwali" (force on)
+  // Festive theme: "auto" (calendar), "off", or "diwali", "yearend", "newyear" (force on)
   | "VITE_FESTIVE_THEME";
 
 /**

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toLocalDateKey } from "@/config/festive-season";
-import { useDiwaliTheme } from "@/hooks/ui/useDiwaliTheme";
+import { useFestiveTheme } from "@/hooks/ui/useFestiveTheme";
 import { useFestiveSeason } from "@/hooks/ui/useFestiveSeason";
 import { useFestiveThemeStore } from "@/stores/festive-theme-store";
 import { createFireworksEngine } from "./fireworks";
@@ -62,7 +62,7 @@ function FireworksShow({ onFinished }: { onFinished: () => void }) {
 // pointer input and sits below menus and dialogs.
 export function DiwaliThemeDecorations() {
   const { decorationsEnabled } = useFestiveSeason();
-  const { isDiwaliTheme } = useDiwaliTheme();
+  const { isDiwaliTheme } = useFestiveTheme();
   const [isShowPlaying, setIsShowPlaying] = useState(false);
   // Stable so re-renders never restart a show that is already playing.
   const endShow = useCallback(() => setIsShowPlaying(false), []);

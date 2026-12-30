@@ -57,10 +57,10 @@ function pick<T>(items: readonly T[]): T {
 
 // Creates the sparks for one burst, mostly in one colour with a few accents.
 // A larger scale gives more, faster and thicker sparks.
-function createBurst(x: number, y: number, scale = 1): Spark[] {
+function createBurst(x: number, y: number, scale: number, colours: readonly string[]): Spark[] {
   const count = Math.round((70 + Math.floor(Math.random() * 30)) * scale);
-  const mainColour = pick(SPARK_COLOURS);
-  const accentColour = pick(SPARK_COLOURS);
+  const mainColour = pick(colours);
+  const accentColour = pick(colours);
 
   return Array.from({ length: count }, (_, index) => {
     const angle = (index / count) * Math.PI * 2 + Math.random() * 0.2;
@@ -79,7 +79,10 @@ function createBurst(x: number, y: number, scale = 1): Spark[] {
 }
 
 // Draws fireworks on the given full-screen canvas and returns controls for it.
-export function createFireworksEngine(canvas: HTMLCanvasElement): FireworksEngine | null {
+export function createFireworksEngine(
+  canvas: HTMLCanvasElement,
+  colours: readonly string[] = SPARK_COLOURS,
+): FireworksEngine | null {
   const context = canvas.getContext("2d");
   if (!context) return null;
 
@@ -100,7 +103,7 @@ export function createFireworksEngine(canvas: HTMLCanvasElement): FireworksEngin
 
   // Bursts a rocket into sparks with a short flash; the finale is bigger.
   const explode = (rocket: Rocket) => {
-    const burst = createBurst(rocket.x, rocket.y, rocket.isFinale ? FINALE_BURST_SCALE : 1);
+    const burst = createBurst(rocket.x, rocket.y, rocket.isFinale ? FINALE_BURST_SCALE : 1, colours);
     sparks.push(...burst);
     flashes.push({
       x: rocket.x,

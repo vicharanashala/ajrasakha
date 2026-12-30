@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { toLocalDateKey } from "@/config/festive-season";
+import { DIWALI_THEME, toLocalDateKey } from "@/config/festive-season";
 import { useFestiveSeason } from "@/hooks/ui/useFestiveSeason";
 import { useFestiveThemeStore } from "@/stores/festive-theme-store";
 import { prefersReducedMotion } from "./motion";
@@ -35,10 +35,11 @@ function createRisingLights(): RisingLight[] {
 // It sits below dialogs, ignores all pointer input and removes itself when done.
 export function DiwaliCelebration() {
   const { season, decorationsEnabled } = useFestiveSeason();
+  const isDiwaliSeason = season?.theme === DIWALI_THEME;
   const [lights, setLights] = useState<RisingLight[] | null>(null);
 
   useEffect(() => {
-    if (!season || !decorationsEnabled || prefersReducedMotion()) return;
+    if (!isDiwaliSeason || !decorationsEnabled || prefersReducedMotion()) return;
 
     // Read the store directly so marking today does not re-run this effect.
     const { lastCelebratedOn, markCelebrated } = useFestiveThemeStore.getState();
@@ -47,7 +48,7 @@ export function DiwaliCelebration() {
 
     markCelebrated(today);
     setLights(createRisingLights());
-  }, [season, decorationsEnabled]);
+  }, [isDiwaliSeason, decorationsEnabled]);
 
   useEffect(() => {
     if (!lights) return;
@@ -55,7 +56,7 @@ export function DiwaliCelebration() {
     return () => window.clearTimeout(timer);
   }, [lights]);
 
-  if (!lights || !decorationsEnabled) return null;
+  if (!lights || !isDiwaliSeason || !decorationsEnabled) return null;
 
   return (
     <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-40 overflow-hidden">

@@ -4,7 +4,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/atoms/popo
 import { Switch } from "@/components/atoms/switch";
 import { Label } from "@/components/atoms/label";
 import { useFestiveSeason } from "@/hooks/ui/useFestiveSeason";
-import { useDiwaliTheme } from "@/hooks/ui/useDiwaliTheme";
+import { useFestiveTheme } from "@/hooks/ui/useFestiveTheme";
 import { useFestiveThemeStore } from "@/stores/festive-theme-store";
 import { cn } from "@/lib/utils";
 import { DiyaIcon } from "./DiyaIcon";
@@ -15,7 +15,7 @@ import { DiwaliGreetingCard } from "./DiwaliGreetingCard";
 export function DiwaliGreeting({ className }: { className?: string }) {
   const switchId = useId();
   const themeSwitchId = useId();
-  const { isDiwaliTheme, applyDiwaliTheme, leaveDiwaliTheme } = useDiwaliTheme();
+  const { isDiwaliTheme, applyFestiveTheme, leaveFestiveTheme } = useFestiveTheme();
   const { season, decorationsEnabled, setDecorationsEnabled } = useFestiveSeason();
   const greetingSeenSeasonId = useFestiveThemeStore((state) => state.greetingSeenSeasonId);
   const markGreetingSeen = useFestiveThemeStore((state) => state.markGreetingSeen);
@@ -98,7 +98,7 @@ export function DiwaliGreeting({ className }: { className?: string }) {
             <Switch
               id={themeSwitchId}
               checked={isDiwaliTheme}
-              onCheckedChange={(checked) => (checked ? applyDiwaliTheme() : leaveDiwaliTheme())}
+              onCheckedChange={(checked) => (checked ? applyFestiveTheme() : leaveFestiveTheme())}
               className="data-[state=checked]:bg-diwali-marigold data-[state=checked]:border-diwali-marigold"
             />
           </div>

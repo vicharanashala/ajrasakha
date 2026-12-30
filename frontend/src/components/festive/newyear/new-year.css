@@ -1,0 +1,479 @@
+/* Year end and New Year theme (31 December and 1 January). Decorative elements ignore
+   pointer input and stand still for users who prefer reduced motion. */
+:root {
+  --ny-berry: #b81f33;
+  --ny-ink: #a3182b;
+  --ny-pine: #0f5a4c;
+}
+
+.dark {
+  --ny-berry: #d6455a;
+  --ny-ink: #ff9aa6;
+  --ny-pine: #6fd39b;
+}
+
+/* Snow-lit daytime palette with pine green and berry red. It builds on light mode, so
+   components without dark: styles look right here too. "html" outranks :root. */
+html.newyear {
+  /* next-themes sets an inline dark scheme for themes it does not know. */
+  color-scheme: light !important;
+  --background: #e3eeec;
+  --foreground: #12302f;
+  --card: #fbfefd;
+  --card-foreground: #12302f;
+  --popover: #fbfefd;
+  --popover-foreground: #12302f;
+  --primary: #0f5a4c;
+  --primary-foreground: #ffffff;
+  --secondary: #d5e6e2;
+  --secondary-foreground: #12302f;
+  --muted: #d5e6e2;
+  --muted-foreground: #405a57;
+  --accent: #cfe3de;
+  --accent-foreground: #12302f;
+  --destructive: #b3202f;
+  --destructive-foreground: #ffffff;
+  --border: #c3d6d2;
+  --input: #eef6f4;
+  --ring: #a86f08;
+  --chart-1: #0f7a64;
+  --chart-2: #b81f33;
+  --chart-3: #c58a1a;
+  --chart-4: #3b7f9c;
+  --chart-5: #7a4b87;
+  --sidebar: #e3eeec;
+  --sidebar-foreground: #2b4744;
+  --sidebar-primary: #0f5a4c;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #cfe3de;
+  --sidebar-accent-foreground: #12302f;
+  --sidebar-border: #c3d6d2;
+  --sidebar-ring: #a86f08;
+  --tooltip-bg: #12302f;
+  --tooltip-text: #f3faf8;
+  --font-sans: "Mukta", ui-sans-serif, system-ui, sans-serif;
+
+  /* Retints the hard-coded whites and near-white greys, as the Diwali theme does. */
+  --color-white: #fbfefd;
+  --color-gray-50: #eff6f5;
+  --color-gray-100: #e3eeec;
+  --color-slate-50: #eff6f5;
+  --color-zinc-50: #eff6f5;
+}
+
+html.newyear body {
+  font-family: "Mukta", ui-sans-serif, system-ui, sans-serif;
+}
+
+html.newyear :is(h1, h2, h3),
+.ny-display {
+  font-family: "Baloo 2", ui-sans-serif, system-ui, sans-serif;
+  font-weight: 700;
+}
+
+html.newyear [data-slot="tabs-trigger"][data-state="active"] {
+  color: #fff;
+}
+
+html.newyear header [data-slot="tabs-trigger"][data-state="active"] {
+  background: var(--ny-berry);
+}
+
+html.newyear header:has(> .ny-trim) {
+  background: var(--card);
+  border-bottom-color: transparent;
+}
+
+/* A line of settled snow along the top of each card. */
+html.newyear [data-slot="card"] {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='12'%3E%3Cpath d='M0 0H220V6C200 12 184 11 166 7 148 3 134 11 112 10 92 9 82 3 62 5 42 7 34 12 18 10 8 9 4 7 0 6Z' fill='%23d3e5e1'/%3E%3Cpath d='M0 0H220V4C200 10 184 9 166 5 148 1 134 9 112 8 92 7 82 1 62 3 42 5 34 10 18 8 8 7 4 5 0 4Z' fill='%23fff'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+}
+
+/* Header trim */
+.ny-trim {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 30px;
+  margin-top: -1px;
+  pointer-events: none;
+}
+
+.ny-trim > svg {
+  display: block;
+  width: 100%;
+  height: 13px;
+  fill: var(--card);
+  filter: drop-shadow(0 2px 2px rgb(18 48 47 / 0.2));
+}
+
+.ny-bulbs {
+  position: absolute;
+  inset: 6px 0 auto;
+  display: flex;
+  justify-content: space-around;
+}
+
+.ny-bulb {
+  --bulb: #d2293f;
+  position: relative;
+  width: 9px;
+  height: 13px;
+  border-radius: 50% 50% 50% 50% / 40% 40% 60% 60%;
+  background: var(--bulb);
+  box-shadow: 0 0 9px 1px var(--bulb);
+  transform-origin: 50% -6px;
+  animation:
+    ny-swing 2.8s ease-in-out calc(var(--i) * -0.37s) infinite alternate,
+    ny-bulb-glow 2.2s ease-in-out calc(var(--i) * -0.23s) infinite alternate;
+}
+
+.ny-bulb[data-tone="gold"] { --bulb: #e8b23c; }
+.ny-bulb[data-tone="pine"] { --bulb: #1c8a68; }
+
+.ny-bulb::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: -4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  background: #0f5a4c;
+}
+
+@keyframes ny-swing { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
+@keyframes ny-bulb-glow { from { opacity: 0.7; } to { opacity: 1; } }
+
+/* Page decoration */
+.ny-side-snow {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, #000, transparent 12%, transparent 88%, #000);
+}
+
+.ny-ground {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 30;
+  height: 14px;
+  pointer-events: none;
+}
+
+.ny-ground > svg:last-child {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: #fff;
+  filter: drop-shadow(0 -1px 1px rgb(18 48 47 / 0.18));
+}
+
+.ny-stroll {
+  position: absolute;
+  bottom: 7px;
+  left: 0;
+  width: 74px;
+  animation: ny-stroll 80s linear 4s infinite both;
+}
+
+/* Walks across for the first 40% of each cycle, then stays out of sight. */
+@keyframes ny-stroll {
+  0% { transform: translateX(-90px); }
+  40%, 100% { transform: translateX(105vw); }
+}
+
+/* Santa */
+.ny-leg {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+}
+
+.ny-walking .ny-leg { animation: ny-step 0.6s ease-in-out infinite alternate; }
+.ny-walking .ny-leg-back { animation-delay: -0.6s; }
+.ny-walking .ny-bob { animation: ny-bob 0.3s ease-in-out infinite alternate; }
+.ny-peek { animation: ny-peek 1.5s ease-in-out infinite alternate; }
+
+@keyframes ny-step { from { transform: rotate(-24deg); } to { transform: rotate(24deg); } }
+@keyframes ny-bob { to { transform: translateY(-4px); } }
+@keyframes ny-peek { from { transform: translateY(7px); } to { transform: translateY(-2px); } }
+
+/* Snow-capped numerals */
+.ny-numeral {
+  display: block;
+  padding: 0.12em 0.05em 0;
+  margin-inline: -0.05em;
+  font-family: "Modak", "Baloo 2", sans-serif;
+  line-height: 0.72;
+  white-space: nowrap;
+  color: transparent;
+  -webkit-text-stroke: 0.012em #8f1224;
+  background:
+    radial-gradient(circle at 50% 0, #fff 58%, transparent 60%) 0 0.3em / 0.17em 0.13em repeat-x,
+    linear-gradient(#fff 0 0.31em, transparent 0),
+    linear-gradient(#ef5363, #b3172c);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.ny-numeral-old {
+  -webkit-text-stroke-color: #3d666d;
+  background-image:
+    radial-gradient(circle at 50% 0, #fff 58%, transparent 60%),
+    linear-gradient(#fff 0 0.31em, transparent 0),
+    linear-gradient(#b4d2d6, #6f989f);
+}
+
+/* Greeting card header */
+.ny-card-hero {
+  position: relative;
+  height: 160px;
+  overflow: hidden;
+  background: linear-gradient(#0a3238, #14605c);
+}
+
+.ny-card-hero::after {
+  content: "";
+  position: absolute;
+  inset: auto -10% -46px;
+  height: 80px;
+  border-radius: 50%;
+  background: #f3faf8;
+}
+
+.ny-card-hero > svg {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 14px;
+  width: 158px;
+}
+
+.ny-card-hero > .ny-hero-centred { right: calc(50% - 79px); }
+
+.ny-card-hero > .ny-numeral {
+  position: absolute;
+  z-index: 2;
+  left: 20px;
+  bottom: 4px;
+  font-size: 80px;
+}
+
+/* Full-screen opening. --ground is where the snow starts, matching the backdrop's
+   1600 x 900 artwork, which is scaled to cover and anchored to the bottom. */
+.ny-opening {
+  --ground: max(10.5vw, 18.7vh);
+  position: fixed;
+  inset: 0;
+  z-index: 10010;
+  overflow: hidden;
+  cursor: pointer;
+  background: linear-gradient(#04141f, #0a2f3e 42%, #1b625f 72%);
+  animation: ny-fade-in 0.7s ease-out;
+  transition: opacity 0.9s ease, transform 0.9s ease;
+}
+
+.ny-opening-closing {
+  opacity: 0;
+  transform: scale(1.05);
+  pointer-events: none;
+}
+
+@keyframes ny-fade-in { from { opacity: 0; } }
+
+.ny-backdrop,
+.ny-layer,
+.ny-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.ny-drift { animation: ny-drift 11s ease-out both; }
+@keyframes ny-drift {
+  from { transform: translateX(var(--shift)) scale(1.05); }
+  to { transform: translateX(calc(var(--shift) * -1)) scale(1.05); }
+}
+
+.ny-twinkle { animation: ny-twinkle 2.2s ease-in-out infinite alternate; }
+@keyframes ny-twinkle { from { opacity: 0.25; } to { opacity: 1; } }
+
+.ny-window { animation: ny-window 3s ease-in-out infinite alternate; }
+@keyframes ny-window { from { fill: #ffc45a; } to { fill: #ffe3a0; } }
+
+.ny-smoke { animation: ny-smoke 3.4s ease-in-out infinite alternate; }
+@keyframes ny-smoke { from { transform: translateX(-3px); } to { transform: translateX(4px); } }
+
+/* Northern lights: soft curtains that sway slowly behind the mountains. */
+.ny-aurora {
+  position: absolute;
+  top: 2%;
+  left: -10%;
+  width: 75%;
+  height: 58%;
+  mix-blend-mode: screen;
+  filter: blur(14px);
+  opacity: 0.6;
+  /* Fades every edge to nothing, with darker folds like a hanging curtain. */
+  mask-image:
+    radial-gradient(closest-side, #000 25%, transparent),
+    repeating-linear-gradient(97deg, #000 0 5%, rgb(0 0 0 / 0.45) 9%, #000 14%);
+  mask-composite: intersect;
+  animation: ny-aurora 9s ease-in-out infinite alternate;
+}
+
+.ny-aurora-mint { background: linear-gradient(8deg, transparent 12%, #35e0a1 42%, #1a8f9c 62%, transparent 84%); }
+.ny-aurora-rose {
+  left: 38%;
+  top: -6%;
+  background: linear-gradient(-10deg, transparent 14%, #ff6f91 46%, #8a4fd0 66%, transparent 86%);
+  opacity: 0.4;
+  animation-duration: 12s;
+  animation-direction: alternate-reverse;
+}
+.ny-aurora-gold {
+  left: 18%;
+  top: 14%;
+  width: 60%;
+  height: 34%;
+  background: linear-gradient(4deg, transparent 18%, #ffd97a 50%, transparent 80%);
+  opacity: 0.22;
+  animation-duration: 10s;
+}
+
+@keyframes ny-aurora {
+  from { transform: translateX(-5%) skewX(-14deg) scaleY(0.9); }
+  to { transform: translateX(7%) skewX(12deg) scaleY(1.15); }
+}
+
+.ny-moon {
+  position: absolute;
+  top: 8%;
+  right: 11%;
+  width: clamp(56px, 8vw, 120px);
+  border-radius: 50%;
+  box-shadow: 0 0 40px 8px rgb(253 243 214 / 0.55), 0 0 150px 60px rgb(253 243 214 / 0.2);
+}
+
+.ny-shooting-star {
+  position: absolute;
+  top: 12%;
+  left: 22%;
+  width: 150px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, #fff);
+  opacity: 0;
+  animation: ny-shoot 1.1s ease-in 1.6s;
+}
+
+@keyframes ny-shoot {
+  0% { opacity: 0; transform: rotate(18deg) translateX(-120px); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: rotate(18deg) translateX(420px); }
+}
+
+/* Light behind the message moment: warm for the New Year, cool for the goodbye. */
+.ny-stage-glow {
+  position: absolute;
+  inset: auto 0 calc(var(--ground) - 14vh);
+  height: min(70vh, 100vw);
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 48% 50% at 50% 55%, rgb(255 205 110 / 0.6), transparent 72%);
+}
+
+.ny-stage-glow-cool {
+  background: radial-gradient(ellipse 40% 48% at 50% 55%, rgb(150 225 225 / 0.42), transparent 72%);
+}
+
+.ny-stage { position: absolute; inset: 0; }
+
+.ny-digits {
+  position: absolute;
+  inset: auto 0 calc(var(--ground) - 0.14em);
+  display: flex;
+  justify-content: center;
+  font-size: min(33vw, 42vh, 360px);
+}
+
+.ny-digits > .ny-numeral {
+  transform-origin: 50% 100%;
+  filter: drop-shadow(0 10px 12px rgb(4 30 38 / 0.35));
+}
+
+.ny-santa {
+  position: absolute;
+  left: 0;
+  bottom: calc(var(--ground) - 2.6vh);
+  width: min(50vw, 54vh, 440px);
+  filter: drop-shadow(0 8px 10px rgb(4 30 38 / 0.35));
+}
+
+.ny-santa-centred { left: 50%; transform: translateX(-50%); }
+
+.ny-footprints {
+  position: absolute;
+  inset: auto 0 calc(var(--ground) - 3.6vh);
+  height: 14px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='74' height='14' fill='%23b3d4d0'%3E%3Cellipse cx='16' cy='4' rx='11' ry='3'/%3E%3Cellipse cx='53' cy='10' rx='11' ry='3'/%3E%3C/svg%3E") repeat-x;
+}
+
+.ny-message {
+  position: absolute;
+  inset: auto 16px max(3.5vh, 20px);
+  text-align: center;
+  color: #12302f;
+}
+
+.ny-message h2 {
+  margin: 0;
+  font-family: "Baloo 2", ui-sans-serif, system-ui, sans-serif;
+  font-size: clamp(26px, 3.4vw, 46px);
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.ny-message p {
+  margin: 4px 0 0;
+  font-family: "Mukta", ui-sans-serif, system-ui, sans-serif;
+  font-size: clamp(15px, 1.35vw, 19px);
+  line-height: 1.4;
+}
+
+.ny-skip {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid rgb(255 255 255 / 0.5);
+  border-radius: 11px;
+  background: rgb(4 20 31 / 0.6);
+  color: #fff;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.ny-skip:focus-visible { outline: 3px solid #ffd97a; outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ny-opening *,
+  .ny-opening,
+  .ny-bulb,
+  .ny-peek,
+  .ny-walking .ny-leg,
+  .ny-walking .ny-bob {
+    animation: none;
+  }
+  .ny-stage-glow { opacity: 1; }
+  .ny-stroll { display: none; }
+}

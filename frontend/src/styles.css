@@ -7,6 +7,7 @@
 @import "primereact/resources/themes/lara-light-indigo/theme.css";
 @import "primereact/resources/primereact.min.css";
 @import "primeicons/primeicons.css";
+@import "./components/festive/newyear/new-year.css";
 @plugin "tailwindcss-animate";
 
 @custom-variant dark (&:is(.dark *));
@@ -433,6 +434,9 @@ code {
   --color-diwali-maroon: var(--diwali-maroon);
   --color-diwali-ink: var(--diwali-ink);
   --color-diwali-ruby: var(--diwali-ruby);
+  --color-ny-berry: var(--ny-berry);
+  --color-ny-ink: var(--ny-ink);
+  --color-ny-pine: var(--ny-pine);
 }
 
 /* Diya flame: two flame layers flicker at different speeds over a pulsing glow. */
