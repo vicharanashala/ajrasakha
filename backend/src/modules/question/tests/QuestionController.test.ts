@@ -196,12 +196,12 @@ describe('Question Controllers - Comprehensive Unit & Scenario Suite', () => {
     it('EC-Q-004 [EDGE CASE]: getQuestionFull throws NotFoundError if question does not exist', async () => {
       mockQuestionService.getQuestionFullData.mockResolvedValueOnce({ question: null });
       await expect(
-        controller.getQuestionFull({ questionId: 'non_existent' } as any, mockReviewerUser as any)
+        controller.getQuestionFull({ questionId: 'non_existent' } as any, {} as any, mockReviewerUser as any)
       ).rejects.toThrow(NotFoundError);
     });
 
     it('SC-Q-008: getQuestionFull returns full question data when found', async () => {
-      const res = await controller.getQuestionFull({ questionId: 'q101' } as any, mockReviewerUser as any);
+      const res = await controller.getQuestionFull({ questionId: 'q101' } as any, {} as any, mockReviewerUser as any);
       expect(res.success).toBe(true);
       expect(res.data._id).toBe('q101');
       expect(res.data.assigned_moderator).toBe('mod1');
