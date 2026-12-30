@@ -1,6 +1,6 @@
 jenkins:
   systemMessage: "Ajrasakha Enterprise 3-Layer Testing Suite CI (PR-Gated Layers 1 & 2 + Scheduled Layer 3 E2E)"
-  numExecutors: 4
+  numExecutors: ${JENKINS_NUM_EXECUTORS:-4}
   mode: NORMAL
   securityRealm:
     local:
@@ -11,6 +11,10 @@ jenkins:
   authorizationStrategy:
     loggedInUsersCanDoAnything:
       allowAnonymousRead: false
+  # Users whose public IP changes mid-session otherwise get random 403s (invalid crumb).
+  crumbIssuer:
+    standard:
+      excludeClientIPFromCrumb: true
   globalNodeProperties:
     - envVars:
         env:

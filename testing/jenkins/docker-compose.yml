@@ -12,6 +12,7 @@ services:
       - JENKINS_ADMIN_USER=${JENKINS_ADMIN_USER:-admin}
       - JENKINS_ADMIN_PASSWORD=${JENKINS_ADMIN_PASSWORD:-ajrasakha-admin}
       - JENKINS_URL=${JENKINS_URL:-http://localhost:8080/}
+      - JENKINS_NUM_EXECUTORS=${JENKINS_NUM_EXECUTORS:-4}
       - GITHUB_REPO_OWNER=${GITHUB_REPO_OWNER:-vicharanashala}
       - GITHUB_REPO_NAME=${GITHUB_REPO_NAME:-ajrasakha}
       - ACC_GITHUB_REPO_OWNER=${ACC_GITHUB_REPO_OWNER:-vicharanashala}

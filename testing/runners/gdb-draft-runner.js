@@ -12,6 +12,7 @@ const reportersDir = path.join(rootDir, 'testing/reporters');
 
 function resolvePythonExecutable() {
   const candidates = [
+    process.env.GDB_DRAFT_PYTHON_BIN,
     process.env.PYTHON_BIN,
     process.platform === 'win32'
       ? path.join(rootDir, 'ai/.venv/Scripts/python.exe')

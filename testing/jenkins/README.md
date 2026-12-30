@@ -55,6 +55,7 @@ This directory packages a self-hosted Jenkins controller and build agent with No
    JENKINS_ADMIN_USER=admin
    JENKINS_ADMIN_PASSWORD=<strong-unique-password>
    JENKINS_URL=https://ci.your-domain.example/
+   JENKINS_NUM_EXECUTORS=1   # concurrent builds; 4 exceeded a 4 GB container limit
    GITHUB_REPO_OWNER=vicharanashala
    GITHUB_REPO_NAME=ajrasakha
    ACC_GITHUB_REPO_OWNER=vicharanashala
