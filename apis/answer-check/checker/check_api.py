@@ -5,6 +5,8 @@ returns the list of checks with a status (PASS, FLAG or NOT_EVALUATED) and the
 counts. There are no marks or score here. A flag never blocks anything: the
 author can fix it or submit as it is.
 
+POST /parchi turns an approved answer into a slip for the pesticide shop (parchi.py).
+
 Checks that do not apply to an answer (for example dose uniformity, which
 compares against other answers) are left out of the list.
 
@@ -25,9 +27,10 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from check_report import check_entry
+from parchi import build_parchi
 from run_checker import CHECK_GROUPS, run_until_complete
 from service_support import (
     log_startup_config,
@@ -79,6 +82,14 @@ class CheckIn(BaseModel):
 class CheckSummary(BaseModel):
     job_id: str
     status: str  # "processing" | "completed" | "failed"
+
+
+class ParchiIn(BaseModel):
+    """An approved answer and the farmer's land. The crop decides which chemicals are restricted."""
+    answer: str = Field(max_length=16000)
+    crop: str = Field(min_length=1, max_length=80)
+    landAcres: float = Field(gt=0, le=100)
+    language: str = "Hindi"
 
 
 def build_report(result: dict[str, Any]) -> dict[str, Any]:
@@ -166,6 +177,11 @@ def get_check(job_id: str) -> dict[str, Any]:
     if job is None:
         raise HTTPException(status_code=404, detail="Unknown job_id")
     return {"jobId": job_id, **job}
+
+
+@app.post("/parchi")
+def create_parchi(body: ParchiIn) -> dict[str, Any]:
+    return build_parchi(body.answer, body.crop, body.landAcres, body.language)
 
 
 @app.get("/health")

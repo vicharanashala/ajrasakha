@@ -70,6 +70,26 @@ model server was retrying).
 - Unknown `job_id` gives 404. `GET /health` gives `{ "status": "ok" }`.
 - Jobs are kept in memory and are lost on restart; resubmit if a poll returns 404.
 
+### `POST /parchi`
+
+Turns an approved answer into a slip the farmer shows at the pesticide shop: the
+product, how much to buy for their land, the dose for each 15 litre tank and the
+wait before harvest. No model is used and nothing is stored.
+
+```json
+{ "answer": "the approved answer", "crop": "Paddy", "landAcres": 2, "language": "Hindi" }
+```
+
+- `status` is `READY` or `NO_PARCHI`; `reason` says why there is no slip.
+- `options` has one entry for each product the answer offers as a choice.
+  `leftOut` lists products that could not be read, with the reason.
+- `text` is the slip as a WhatsApp message, `html` is the same slip as a card.
+- There is no slip when a product is banned, restricted for the crop or not on the
+  registered list, or when products are to be used together. A product needs a dose
+  with spray water (per acre or hectare) and a waiting period.
+- Languages are in `data/parchi_labels.json` (add one by adding an entry). Any other
+  language gives an English slip.
+
 `source_fidelity` and `local_name_mismatch` use the model and can change between
 runs on the same answer.
 

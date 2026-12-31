@@ -103,6 +103,7 @@ export function runMicroservicesSuite(rootDir, record) {
       checks: [
         { name: 'Endpoint POST /check', pattern: /@app\.post\(\s*["']\/check["']/ },
         { name: 'Endpoint GET /check/{job_id}', pattern: /@app\.get\(\s*["']\/check\/\{job_id\}["']/ },
+        { name: 'Endpoint POST /parchi', pattern: /@app\.post\(\s*["']\/parchi["']/ },
         { name: 'Health Endpoint GET /health', pattern: /@app\.get\(\s*["']\/health["']/ },
         { name: 'Request & Summary Models (CheckIn, CheckSummary)', pattern: /class\s+CheckIn\s*\(BaseModel\):[\s\S]*?class\s+CheckSummary\s*\(BaseModel\):/ },
       ],
