@@ -32,6 +32,8 @@ const MAX_BALL_RADIUS = 26;
 const SWEEP_MEMORY_MS = 700;
 const THROW_SPEED = 3;
 const DROP_AFTER_MS = 4000;
+/** A pointer that has rested this long before letting go drops the ball instead of throwing it. */
+const RELEASE_MEMORY_MS = 120;
 const SPLAT_MS = 3000;
 
 interface Flake {
@@ -88,12 +90,26 @@ interface Crumb {
   life: number;
 }
 
+export interface BallPosition {
+  x: number;
+  y: number;
+  radius: number;
+}
+
 export interface SnowfallOptions {
   /** Turns off falling flakes and leaves only settled snow. */
   still: boolean;
   canPlay: () => boolean;
-  /** Called with the ball's centre while it is carried. Returning true uses the ball up. */
-  onCarry: (ball: { x: number; y: number; radius: number }) => boolean;
+  /** Offers a carried, dropped or thrown ball to the page. Returning true uses the ball up. */
+  onCatch: (ball: BallPosition) => boolean;
+  /** A window lying on the page. It hides the settled snow of everything beneath it. */
+  findCover: () => HTMLElement | null;
+}
+
+export interface Snowfall {
+  /** Puts a full snowball in the user's hand until they let go of the pointer. */
+  pickUp: (x: number, y: number) => void;
+  destroy: () => void;
 }
 
 function drawBall(context: CanvasRenderingContext2D, { x, y, radius, spin }: Ball) {
@@ -122,8 +138,8 @@ function drawBall(context: CanvasRenderingContext2D, { x, y, radius, spin }: Bal
 export function createSnowfall(
   frontCanvas: HTMLCanvasElement,
   backCanvas: HTMLCanvasElement,
-  { still, canPlay, onCarry }: SnowfallOptions,
-): { destroy: () => void } | null {
+  { still, canPlay, onCatch, findCover }: SnowfallOptions,
+): Snowfall | null {
   const front = frontCanvas.getContext("2d");
   const back = backCanvas.getContext("2d");
   if (!front || !back) return null;
@@ -136,6 +152,9 @@ export function createSnowfall(
   let thrown: ThrownBall[] = [];
   let splats: Splat[] = [];
   let ball: Ball | null = null;
+  /** True while a ball picked up from the window is held with the pointer pressed. */
+  let isHeld = false;
+  let cover: DOMRect | null = null;
   let frameId = 0;
   let lastFrameAt = performance.now();
   let lastScanAt = -Infinity;
@@ -272,8 +291,12 @@ export function createSnowfall(
     }
   };
 
+  const isUnderCover = (x: number, y: number) =>
+    cover !== null &&
+    x > cover.left && x < cover.right && y > cover.top && y < cover.bottom;
+
   const brush = (x: number, y: number, now: number) => {
-    if (ball && ball.snow >= MAX_BALL_SNOW) return;
+    if ((ball && ball.snow >= MAX_BALL_SNOW) || isUnderCover(x, y)) return;
     const reach = 12 + (ball ? ball.radius * 0.5 : 0);
     let gathered = 0;
     for (const { visible, heights, left, width: ledgeWidth, top, depth } of ledges) {
@@ -301,6 +324,16 @@ export function createSnowfall(
     sweptSnow = 0;
   };
 
+  const throwBall = (velocityX: number, velocityY: number) => {
+    if (!ball) return;
+    thrown.push({ ...ball, velocityX, velocityY, age: 0 });
+    ball = null;
+    isHeld = false;
+  };
+
+  const throwWithPointer = () =>
+    throwBall(clamp(pointer.velocityX, -4, 4) * 0.42, clamp(pointer.velocityY, -4, 4) * 0.42);
+
   const handlePointerMove = (event: PointerEvent) => {
     const now = performance.now();
     const elapsed = Math.max(4, now - pointer.movedAt);
@@ -316,15 +349,22 @@ export function createSnowfall(
       brush(lerp(from.x, clientX, step / steps), lerp(from.y, clientY, step / steps), now);
     }
 
-    if (ball && ball.radius > 9 && Math.hypot(pointer.velocityX, pointer.velocityY) > THROW_SPEED) {
-      thrown.push({
-        ...ball,
-        velocityX: clamp(pointer.velocityX, -4, 4) * 0.42,
-        velocityY: clamp(pointer.velocityY, -4, 4) * 0.42,
-        age: 0,
-      });
+    const isFlicked = Math.hypot(pointer.velocityX, pointer.velocityY) > THROW_SPEED;
+    if (ball && !isHeld && ball.radius > 9 && isFlicked) throwWithPointer();
+  };
+
+  // Letting go over the window packs the snow. Anywhere else it flies off across the page.
+  const handlePointerUp = () => {
+    if (!ball || !isHeld) return;
+    if (onCatch(ball)) {
+      scatterCrumbs(ball.x, ball.y, 14, 0.18);
       ball = null;
+      isHeld = false;
+      return;
     }
+    const isResting = performance.now() - pointer.movedAt > RELEASE_MEMORY_MS;
+    if (isResting) throwBall(0, 0);
+    else throwWithPointer();
   };
 
   const drawFlake = (flake: Flake, elapsed: number) => {
@@ -404,7 +444,11 @@ export function createSnowfall(
     snowball.y += snowball.velocityY * elapsed;
     snowball.spin += snowball.velocityX * elapsed * 0.03;
     if (snowball.y > height + 60 || snowball.x < -60 || snowball.x > width + 60) return false;
-    if (snowball.age > 110) {
+    if (onCatch(snowball)) {
+      scatterCrumbs(snowball.x, snowball.y, 14, 0.18);
+      return false;
+    }
+    if (snowball.age > 110 && !isUnderCover(snowball.x, snowball.y)) {
       const target = ledges.find(
         (ledge) =>
           ledge.visible &&
@@ -455,6 +499,7 @@ export function createSnowfall(
     if (!ball) return;
     if (!canPlay()) {
       ball = null;
+      isHeld = false;
       return;
     }
     ball.radius = lerp(ball.radius, Math.min(MAX_BALL_RADIUS, Math.sqrt(ball.snow / Math.PI)), 0.2);
@@ -463,16 +508,13 @@ export function createSnowfall(
     ball.spin += (nextX - ball.x) / Math.max(8, ball.radius);
     ball.x = nextX;
     ball.y = lerp(ball.y, pointer.y + ball.radius * 0.6 + 12, 0.4);
-    if (onCarry(ball)) {
+    if (!isHeld && onCatch(ball)) {
       scatterCrumbs(ball.x, ball.y, 14, 0.18);
       ball = null;
       return;
     }
     drawBall(front, ball);
-    if (now - pointer.movedAt > DROP_AFTER_MS) {
-      thrown.push({ ...ball, velocityX: 0, velocityY: 0, age: 0 });
-      ball = null;
-    }
+    if (!isHeld && now - pointer.movedAt > DROP_AFTER_MS) throwBall(0, 0);
   };
 
   const tick = (now: number) => {
@@ -483,17 +525,27 @@ export function createSnowfall(
       scan();
     }
     ledges.forEach(measure);
+    cover = findCover()?.getBoundingClientRect() ?? null;
 
     back.clearRect(0, 0, width, height);
     front.clearRect(0, 0, width, height);
     back.globalAlpha = 0.9;
     flakes.forEach((flake) => drawFlake(flake, elapsed));
+    front.save();
+    if (cover) {
+      // Everything except the window, so snow from the cards under it stays under it.
+      front.beginPath();
+      front.rect(0, 0, width, height);
+      front.rect(cover.left, cover.top, cover.width, cover.height);
+      front.clip("evenodd");
+    }
     for (const ledge of ledges) {
       if (!ledge.visible || !ledge.heights) continue;
       relax(ledge.heights);
       drawCap(ledge);
     }
     splats = splats.filter((splat) => drawSplat(splat, elapsed));
+    front.restore();
     thrown = thrown.filter((snowball) => drawThrown(snowball, elapsed));
     crumbs = crumbs.filter((crumb) => drawCrumb(crumb, elapsed));
     carryBall(now);
@@ -503,14 +555,26 @@ export function createSnowfall(
   resize();
   const observer = new ResizeObserver(resize);
   observer.observe(frontCanvas);
-  if (!still) window.addEventListener("pointermove", handlePointerMove, { passive: true });
+  if (!still) {
+    window.addEventListener("pointermove", handlePointerMove, { passive: true });
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+  }
   frameId = requestAnimationFrame(tick);
 
   return {
+    pickUp: (x, y) => {
+      if (still || !canPlay()) return;
+      Object.assign(pointer, { x, y, velocityX: 0, velocityY: 0, movedAt: performance.now(), isKnown: true });
+      ball = { x, y, radius: MAX_BALL_RADIUS * 0.6, snow: MAX_BALL_SNOW, spin: 0 };
+      isHeld = true;
+    },
     destroy: () => {
       cancelAnimationFrame(frameId);
       observer.disconnect();
       window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
     },
   };
 }

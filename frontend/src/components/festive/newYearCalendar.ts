@@ -1,3 +1,4 @@
+import { getNewYearStage, toLocalDateKey } from "@/config/festive-season";
 import {
   NEW_YEAR_COLOURS as COLOURS,
   TAU,
@@ -33,6 +34,12 @@ const CONFETTI = { from: 5.4, to: 8.6 };
 const CONFETTI_COLOURS = ["#ffffff", COLOURS.gold, COLOURS.berry, "#4fae74", COLOURS.deepGold];
 /** Pages count as gone once they have fallen this far past the end of their tear. */
 const TEAR_END = 1.25;
+
+// The opening celebrates a year that has begun, so it waits for 1 January and then
+// plays on the first load of each day until the season ends.
+export function isCalendarDue(now: Date, lastShownOn: string | null): boolean {
+  return getNewYearStage(now) === "newyear" && lastShownOn !== toLocalDateKey(now);
+}
 
 const displayFont = (size: number) => `400 ${Math.round(size)}px Anton, Impact, sans-serif`;
 

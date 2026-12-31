@@ -5,6 +5,7 @@ import {
   CALENDAR_GREETING_AT_SECONDS,
   CALENDAR_SHOW_SECONDS,
   createCalendarShow,
+  isCalendarDue,
 } from "./newYearCalendar";
 import { prefersReducedMotion } from "./motion";
 
@@ -35,7 +36,6 @@ interface CalendarShowProps {
 function CalendarShow({ oldYear, newYear, onFinished }: CalendarShowProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isLeaving, setIsLeaving] = useState(false);
-  const [hasNewYearStarted] = useState(() => getNewYearStage(new Date()) === "newyear");
   const [isStill] = useState(prefersReducedMotion);
 
   useEffect(() => {
@@ -72,7 +72,7 @@ function CalendarShow({ oldYear, newYear, onFinished }: CalendarShowProps) {
         className="newyear-intro-greeting"
         style={{ animationDelay: isStill ? "0s" : `${CALENDAR_GREETING_AT_SECONDS}s` }}
       >
-        {hasNewYearStarted ? `Happy New Year ${newYear}` : `${newYear} is almost here`}
+        Happy New Year {newYear}
       </p>
       <button
         type="button"
@@ -85,8 +85,8 @@ function CalendarShow({ oldYear, newYear, onFinished }: CalendarShowProps) {
   );
 }
 
-// Opens the New Year theme: once a day on the first load, whenever the theme is
-// switched on, and live at midnight on 31 December.
+// Welcomes the new year: live at midnight on 31 December, then on the first load of
+// each day until the season ends. Nothing plays before the new year has begun.
 export function NewYearCalendarIntro({ newYear }: { newYear: number }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const lastShowOn = useFestiveThemeStore((state) => state.lastFireworksOn);
@@ -94,9 +94,9 @@ export function NewYearCalendarIntro({ newYear }: { newYear: number }) {
   const endShow = useCallback(() => setIsPlaying(false), []);
 
   useEffect(() => {
-    const today = toLocalDateKey(new Date());
-    if (lastShowOn === today) return;
-    useFestiveThemeStore.getState().setLastFireworksOn(today);
+    const now = new Date();
+    if (!isCalendarDue(now, lastShowOn)) return;
+    useFestiveThemeStore.getState().setLastFireworksOn(toLocalDateKey(now));
     setIsPlaying(true);
   }, [lastShowOn]);
 
