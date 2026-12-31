@@ -306,7 +306,7 @@ export const EditUserDetailsDialog: React.FC<EditUserDetailsDialogProps> = ({
 
     const payload: IUserAdminEdit = {
       firstName: firstName.trim(),
-      lastName: lastName.trim() || undefined,
+      lastName: lastName.trim(),
       avatar: avatar || undefined,
       mobile: mobile.trim() || undefined,
       university: university.trim() || undefined,

@@ -368,9 +368,9 @@ export const RequestListItem = ({
         <Avatar className="size-8 flex-shrink-0">
           <AvatarFallback className="bg-secondary text-secondary-foreground text-xs">
             {initials(
-              req?.requestedUser?.firstName +
-                " " +
-                req?.requestedUser?.lastName || "",
+              [req?.requestedUser?.firstName, req?.requestedUser?.lastName]
+                .filter(Boolean)
+                .join(" "),
             )}
           </AvatarFallback>
         </Avatar>
@@ -378,7 +378,9 @@ export const RequestListItem = ({
         {/* Name + Type */}
         <div className="w-40 flex-shrink-0">
           <div className="text-sm font-medium truncate">
-            {req?.requestedUser?.firstName + " " + req?.requestedUser?.lastName}
+            {[req?.requestedUser?.firstName, req?.requestedUser?.lastName]
+              .filter(Boolean)
+              .join(" ")}
           </div>
           <div className="text-xs text-muted-foreground">
             {req?.requestType === "question_flag" ? "Question Flag" : "Others"}

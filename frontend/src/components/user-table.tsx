@@ -342,7 +342,7 @@ const UserRow: React.FC<UserRowProps> = ({
                 handleExpertClick(u);
               }}
             >
-              {truncate(u.firstName + " " + u.lastName, 60)}
+              {truncate([u.firstName, u.lastName].filter(Boolean).join(" "), 60)}
             </span>
 
 
@@ -406,7 +406,7 @@ const UserRow: React.FC<UserRowProps> = ({
                 handleExpertClick(u);
               }}
             >
-              {truncate(u.firstName + " " + u.lastName, 60)}
+              {truncate([u.firstName, u.lastName].filter(Boolean).join(" "), 60)}
             </span>
 
             {/* Minimal Verification Badge */}

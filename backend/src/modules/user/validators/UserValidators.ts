@@ -166,9 +166,11 @@ export class AdminEditUserDto {
   firstName: string;
 
   @IsOptional()
-  @Transform(({ value }) =>
-    typeof value === 'string' && value.trim() === '' ? undefined : value?.trim()
-  )
+  @Transform(({ value }) => {
+    if (value === undefined) return undefined;
+    if (value === null) return '';
+    return typeof value === 'string' ? value.trim() : value;
+  })
   @IsString()
   lastName?: string;
 
@@ -221,9 +223,11 @@ class UpdateUserDto {
   firstName?: string;
 
   @IsOptional()
-  @Transform(({ value }) =>
-    typeof value === "string" && value.trim() === "" ? undefined : value?.trim()
-  )
+  @Transform(({ value }) => {
+    if (value === undefined) return undefined;
+    if (value === null) return '';
+    return typeof value === "string" ? value.trim() : value;
+  })
   @IsString()
   // @IsNotEmpty({ message: 'Last name cannot be empty or spaces' })
   lastName?: string;
