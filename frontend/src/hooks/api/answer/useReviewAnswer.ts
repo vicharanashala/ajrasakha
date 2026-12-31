@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnswerService } from "../../services/answerService";
 import { toast } from "@/shared/components/toast";
+import { actionForReview, celebrateAction } from "@/components/festive/festiveActions";
 import type {
   IReviewParmeters,
   SourceItem,
@@ -58,7 +59,8 @@ export const useReviewAnswer = () => {
         throw error instanceof Error ? error : new Error("Unknown error");
       }
     },
-    onSuccess: () => {
+    onSuccess: (_data, { status }) => {
+      celebrateAction(actionForReview(status));
       queryClient.invalidateQueries({ queryKey: ["question"] });
       queryClient.invalidateQueries({ queryKey: ["questions"] });
       queryClient.invalidateQueries({ queryKey: ["detailed_questions"] });

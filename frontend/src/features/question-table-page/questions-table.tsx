@@ -24,6 +24,7 @@ import { AddOrEditQuestionDialog } from "./AddOrEditQuestionDialog";
 import { Checkbox } from "@/components/atoms/checkbox";
 import { useQuestionTableStore } from "@/stores/all-questions";
 import QuestionsCard from "./QuestionsCard";
+import { celebrateAction } from "@/components/festive/festiveActions";
 import { useCreateRequest } from "@/hooks/api/request/useCreateRequest";
 
 type QuestionsTableProps = {
@@ -223,7 +224,10 @@ export const QuestionsTable = ({
 
         await updateQuestion(payload);
       }
-      if (!status) toast.success("Question updated successfully.");
+      if (!status) {
+        toast.success("Question updated successfully.");
+        celebrateAction("modify");
+      }
       setEditOpen(false);
     } catch (error: any) {
       console.error("Error in handleUpdateQuestion:", error);

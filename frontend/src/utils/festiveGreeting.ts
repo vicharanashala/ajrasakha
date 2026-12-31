@@ -10,6 +10,23 @@ export const DIWALI_WISHES: readonly string[] = [
   "May Goddess Lakshmi bless you with good health, fields full of opportunity and a season of plenty. Happy Diwali from all of us at the Review System Team.",
 ];
 
+// Farming wishes for Christmas and the New Year. One is picked per user per day.
+export const NEW_YEAR_WISHES: readonly string[] = [
+  "Wheat is growing quietly under the winter sun. May the new year bring you the same steady growth, and a full harvest at the end of it.",
+  "May your home be warm, your fields green, and may every kindness you gave farmers this year come back to you in the next.",
+  "Every answer you wrote this year helped someone's crop. Thank you, and may the new year be generous to you and your family.",
+  "As the rabi crop settles in and the year turns, may your days ahead be bright, healthy and full of good news from the fields.",
+  "A new year is a fresh field. May you sow good things in it, and may good rain find them in time.",
+  "Thank you for standing beside India's farmers all year. Wishing you a joyful Christmas and a peaceful, prosperous new year.",
+];
+
+// Hours and minutes left in the year, such as "3h 05m".
+export function getTimeUntilNewYear(now: Date): string {
+  const newYear = new Date(now.getFullYear() + 1, 0, 1);
+  const minutesLeft = Math.max(0, Math.ceil((newYear.getTime() - now.getTime()) / 60_000));
+  return `${Math.floor(minutesLeft / 60)}h ${String(minutesLeft % 60).padStart(2, "0")}m`;
+}
+
 // Returns a greeting that matches the user's local time of day.
 export function getTimeOfDayGreeting(now: Date): string {
   const hour = now.getHours();

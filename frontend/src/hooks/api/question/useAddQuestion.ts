@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { QuestionService } from "../../services/questionService";
 import { toast } from "@/shared/components/toast";
+import { celebrateAction } from "@/components/festive/festiveActions";
 import type { IDetailedQuestion } from "@/types";
 import { useBulkUploadStore } from "@/stores/bulk-upload-store";
 
@@ -94,6 +95,7 @@ export const useAddQuestion = (
       return await questionService.addQuestion(newQuestionData);
     },
     onSuccess: (data: any) => {
+      celebrateAction("add");
       const count = data?.insertedIds?.length ?? data?.count ?? 0;
       const isBulk = Boolean(data?.isBulkUpload);
       const jobId = data?.jobId;

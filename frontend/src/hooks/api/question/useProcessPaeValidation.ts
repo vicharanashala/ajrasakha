@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { QuestionService } from "../../services/questionService";
+import { celebrateAction } from "@/components/festive/festiveActions";
 
 const questionService = new QuestionService();
 
@@ -30,6 +31,7 @@ export const useProcessPaeValidation = () => {
       }
       return response;
     },
+    onSuccess: (_data, { status }) => celebrateAction(status === "approve" ? "accept" : "modify"),
   });
 
   return {

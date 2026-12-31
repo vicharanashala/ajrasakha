@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   DIWALI_SEASONS,
   getActiveFestiveSeason,
+  getNewYearStage,
+  newYearSeasonFor,
   parseFestiveThemeMode,
   toLocalDateKey,
+  welcomedYear,
 } from "./festive-season";
 
 // Builds a local midday date from a YYYY-MM-DD key, shifted by a number of days.
@@ -48,10 +51,43 @@ describe("getActiveFestiveSeason", () => {
   });
 });
 
+describe("New Year season", () => {
+  const season = newYearSeasonFor(2027);
+
+  it("runs from 25 December to 3 January without being listed year by year", () => {
+    expect(season.startsOn).toBe("2026-12-25");
+    expect(season.endsOn).toBe("2027-01-03");
+    expect(welcomedYear(season)).toBe(2027);
+    expect(newYearSeasonFor(2041).startsOn).toBe("2040-12-25");
+  });
+
+  it.each(["2026-12-25", "2026-12-31", "2027-01-01", "2027-01-03"])(
+    "is the same season on both sides of midnight (%s)",
+    (key) => expect(getActiveFestiveSeason(fromKey(key), "auto")).toEqual(season),
+  );
+
+  it.each(["2026-12-24", "2027-01-04"])("is inactive on %s", (key) => {
+    expect(getActiveFestiveSeason(fromKey(key), "auto")).toBeNull();
+  });
+
+  it("respects the env override", () => {
+    expect(getActiveFestiveSeason(fromKey("2026-12-31"), "off")).toBeNull();
+    expect(getActiveFestiveSeason(fromKey("2026-06-10"), "newyear")).toEqual(season);
+    expect(getActiveFestiveSeason(fromKey("2026-12-31"), "diwali")?.theme).toBe("diwali");
+  });
+
+  it("knows the stage of the season", () => {
+    expect(getNewYearStage(fromKey("2026-12-25"))).toBe("christmas");
+    expect(getNewYearStage(fromKey("2026-12-31"))).toBe("eve");
+    expect(getNewYearStage(fromKey("2027-01-01"))).toBe("newyear");
+  });
+});
+
 describe("parseFestiveThemeMode", () => {
   it("accepts known modes case-insensitively and defaults to auto", () => {
     expect(parseFestiveThemeMode(" OFF ")).toBe("off");
     expect(parseFestiveThemeMode("diwali")).toBe("diwali");
+    expect(parseFestiveThemeMode("NewYear")).toBe("newyear");
     expect(parseFestiveThemeMode("christmas")).toBe("auto");
     expect(parseFestiveThemeMode(undefined)).toBe("auto");
   });

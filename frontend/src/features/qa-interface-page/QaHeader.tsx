@@ -379,6 +379,7 @@ const QaQuestionItem = ({
 
   return (
     <div
+      data-snow-ledge
       key={question?.id}
       ref={(el) => setQuestionRef(question?.id || "", el)}
       className={`relative group rounded-xl border border-l-4

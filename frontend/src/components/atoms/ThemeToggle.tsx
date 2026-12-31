@@ -13,10 +13,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./dropdown-menu";
-import { DIWALI_THEME } from "@/config/festive-season";
+import { isFestiveThemeName, type FestiveSeason } from "@/config/festive-season";
 import { useFestiveSeason } from "@/hooks/ui/useFestiveSeason";
-import { useDiwaliTheme } from "@/hooks/ui/useDiwaliTheme";
-import { DiyaIcon } from "@/components/festive/DiyaIcon";
+import { useFestiveTheme } from "@/hooks/ui/useFestiveTheme";
+import { FESTIVE_SEASON_LOOKS } from "@/components/festive/festiveSeasonLook";
+import { cn } from "@/lib/utils";
 
 const toggleButtonClassName = "h-10 w-10 px-0 me-3 hover:bg-gray-200 ml-1";
 
@@ -38,13 +39,14 @@ const LightDarkToggle = () => {
   );
 };
 
-// Theme menu shown during the festive season, adding the Diwali theme to light and dark.
-const FestiveThemeMenu = () => {
-  const { theme, setTheme, isDiwaliTheme, applyDiwaliTheme } = useDiwaliTheme();
+// Theme menu shown during a festive season, adding its theme to light and dark.
+const FestiveThemeMenu = ({ season }: { season: FestiveSeason }) => {
+  const { theme, setTheme, isSeasonTheme, applySeasonTheme } = useFestiveTheme();
+  const { Icon, themeLabel, className: seasonClassName } = FESTIVE_SEASON_LOOKS[season.theme];
 
-  // Diwali goes through applyDiwaliTheme so the previous theme can be restored later.
+  // The festive theme goes through applySeasonTheme so the previous theme can be restored later.
   const handleThemeChange = (value: string) => {
-    if (value === DIWALI_THEME) applyDiwaliTheme();
+    if (isFestiveThemeName(value)) applySeasonTheme();
     else setTheme(value);
   };
 
@@ -57,8 +59,8 @@ const FestiveThemeMenu = () => {
           className={toggleButtonClassName}
           aria-label="Change theme"
         >
-          {isDiwaliTheme ? (
-            <DiyaIcon className="h-6 w-6" />
+          {isSeasonTheme ? (
+            <Icon className="h-6 w-6" />
           ) : theme === "dark" ? (
             <Moon className="h-5 w-5" />
           ) : (
@@ -66,7 +68,7 @@ const FestiveThemeMenu = () => {
           )}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
+      <DropdownMenuContent align="end" className={cn("w-48", seasonClassName)}>
         <DropdownMenuLabel className="text-xs text-muted-foreground">Theme</DropdownMenuLabel>
         <DropdownMenuRadioGroup value={theme} onValueChange={handleThemeChange}>
           <DropdownMenuRadioItem value="light" className="cursor-pointer">
@@ -78,10 +80,10 @@ const FestiveThemeMenu = () => {
             Dark
           </DropdownMenuRadioItem>
           <DropdownMenuSeparator />
-          <DropdownMenuRadioItem value={DIWALI_THEME} className="cursor-pointer">
-            <DiyaIcon className="size-4" />
-            Diwali
-            <span className="ml-auto rounded-full bg-diwali-gold/15 px-1.5 py-0.5 text-[10px] font-medium text-diwali-ink">
+          <DropdownMenuRadioItem value={season.theme} className="cursor-pointer">
+            <Icon className="size-4" />
+            {themeLabel}
+            <span className="ml-auto rounded-full bg-festive-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-festive-ink">
               Festive
             </span>
           </DropdownMenuRadioItem>
@@ -99,5 +101,5 @@ export const ThemeToggleCompact = () => {
 
   if (!mounted) return null;
 
-  return season ? <FestiveThemeMenu /> : <LightDarkToggle />;
+  return season ? <FestiveThemeMenu season={season} /> : <LightDarkToggle />;
 };

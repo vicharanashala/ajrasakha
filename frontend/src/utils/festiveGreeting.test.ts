@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DIWALI_WISHES,
   getTimeOfDayGreeting,
+  getTimeUntilNewYear,
   pickWishIndex,
 } from "./festiveGreeting";
 
@@ -21,5 +22,12 @@ describe("pickWishIndex", () => {
     expect(index).toBe(pickWishIndex("user-1:2026-11-07", DIWALI_WISHES.length));
     expect(index).toBeGreaterThanOrEqual(0);
     expect(index).toBeLessThan(DIWALI_WISHES.length);
+  });
+});
+
+describe("getTimeUntilNewYear", () => {
+  it("counts down to local midnight on 31 December", () => {
+    expect(getTimeUntilNewYear(new Date(2026, 11, 31, 11, 24))).toBe("12h 36m");
+    expect(getTimeUntilNewYear(new Date(2026, 11, 31, 23, 59, 30))).toBe("0h 01m");
   });
 });

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { QuestionService } from "../../services/questionService";
 import type { RejectReRoutePayload } from "@/types";
+import { celebrateAction } from "@/components/festive/festiveActions";
 const questionService = new QuestionService();
 
 export const useReRouteRejectQuestion = () => {
@@ -17,6 +18,7 @@ export const useReRouteRejectQuestion = () => {
     },
 
     onSuccess: () => {
+      celebrateAction("reject");
       queryClient.invalidateQueries({ queryKey: ["question"] });
       queryClient.invalidateQueries({ queryKey: ["questions"] });
       queryClient.invalidateQueries({ queryKey: ["question_full_data"] });

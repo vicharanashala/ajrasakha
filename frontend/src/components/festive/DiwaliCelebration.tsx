@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties } from "react";
-import { toLocalDateKey } from "@/config/festive-season";
+import { DIWALI_THEME, toLocalDateKey } from "@/config/festive-season";
 import { useFestiveSeason } from "@/hooks/ui/useFestiveSeason";
 import { useFestiveThemeStore } from "@/stores/festive-theme-store";
 import { prefersReducedMotion } from "./motion";
@@ -38,7 +38,7 @@ export function DiwaliCelebration() {
   const [lights, setLights] = useState<RisingLight[] | null>(null);
 
   useEffect(() => {
-    if (!season || !decorationsEnabled || prefersReducedMotion()) return;
+    if (season?.theme !== DIWALI_THEME || !decorationsEnabled || prefersReducedMotion()) return;
 
     // Read the store directly so marking today does not re-run this effect.
     const { lastCelebratedOn, markCelebrated } = useFestiveThemeStore.getState();

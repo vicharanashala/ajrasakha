@@ -1,7 +1,7 @@
 import { UserProfileActions } from "@/components/atoms/user-profile-actions";
 import { ThemeToggleCompact } from "@/components/atoms/ThemeToggle";
-import { DiwaliGreeting } from "@/components/festive/DiwaliGreeting";
-import { DiwaliLightString } from "@/components/festive/DiwaliLightString";
+import { FestiveGreeting } from "@/components/festive/FestiveGreeting";
+import { FestiveLightString } from "@/components/festive/FestiveLightString";
 import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
 import { isCoordinatorRole } from "@/lib/roles";
 import { useAuthStore } from "@/stores/auth-store";
@@ -37,11 +37,11 @@ function RouteComponent() {
       <header className="relative flex items-center justify-between border-b border-border px-4 py-2">
         <h1 className="text-base font-semibold">Coordinator Dashboard</h1>
         <div className="flex items-center gap-2">
-          <DiwaliGreeting className="hidden sm:inline-flex" />
+          <FestiveGreeting className="hidden sm:inline-flex" />
           <ThemeToggleCompact />
           <UserProfileActions />
         </div>
-        <DiwaliLightString />
+        <FestiveLightString />
       </header>
     </div>
   );

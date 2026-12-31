@@ -3,8 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "@/components/theme-provider";
 import { NotFound } from "@/components/NotFound";
 import { BulkUploadProgressTracker } from "@/components/BulkUploadProgressTracker";
-import { DiwaliCelebration } from "@/components/festive/DiwaliCelebration";
-import { DiwaliThemeDecorations } from "@/components/festive/DiwaliThemeDecorations";
+import { FestiveDecorations } from "@/components/festive/FestiveDecorations";
 
 export const queryClient = new QueryClient();
 
@@ -14,8 +13,7 @@ export const Route = createRootRoute({
       <ThemeProvider>
         <QueryClientProvider client={queryClient}>
           <BulkUploadProgressTracker />
-          <DiwaliCelebration />
-          <DiwaliThemeDecorations />
+          <FestiveDecorations />
           <Outlet />
         </QueryClientProvider>
       </ThemeProvider>

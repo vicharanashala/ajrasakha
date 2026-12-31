@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnswerService } from "../../services/answerService";
+import { celebrateAction } from "@/components/festive/festiveActions";
 
 const answerService = new AnswerService();
 
@@ -26,7 +27,8 @@ export const usePaeModeratorAction = () => {
         throw error instanceof Error ? error : new Error("Unknown error");
       }
     },
-    onSuccess: () => {
+    onSuccess: (_data, { action }) => {
+      celebrateAction(action === "accept" ? "accept" : "modify");
       queryClient.invalidateQueries({ queryKey: ["question_full_data"] });
       queryClient.invalidateQueries({ queryKey: ["detailed_questions"] });
     },

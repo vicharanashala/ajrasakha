@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { QuestionService } from "../../services/questionService";
 import { useBulkUploadStore } from "@/stores/bulk-upload-store";
 import { toast } from "@/shared/components/toast";
+import { celebrateAction } from "@/components/festive/festiveActions";
 
 const questionService = new QuestionService();
 
@@ -84,6 +85,7 @@ export const useBulkDeleteQuestions = () => {
       return questionService.bulkDeleteQuestions(questionIds);
     },
     onSuccess: (data, questionIds) => {
+      celebrateAction("remove");
       const jobId = data?.jobId;
       const totalCount = Array.isArray(questionIds) ? questionIds.length : 0;
 

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AnswerService } from "../../services/answerService";
 import { toast } from "@/shared/components/toast";
+import { celebrateAction } from "@/components/festive/festiveActions";
 import type { SourceItem, SubmitAnswerResponse } from "@/types";
 
 const questionService = new AnswerService();
@@ -19,6 +20,7 @@ export const useSubmitAnswer = () => {
       }
     },
     onSuccess: () => {
+      celebrateAction("submit");
       queryClient.invalidateQueries({ queryKey: ["question"] });
       queryClient.invalidateQueries({ queryKey: ["questions"] });
       queryClient.invalidateQueries({ queryKey: ["detailed_questions"] });

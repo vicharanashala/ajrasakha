@@ -9,7 +9,8 @@
 @import "primeicons/primeicons.css";
 @plugin "tailwindcss-animate";
 
-@custom-variant dark (&:is(.dark *));
+/* The New Year theme builds on dark mode, so dark: styles apply there too. */
+@custom-variant dark (&:is(.dark *, .newyear *));
 
 body {
   @apply m-0;
@@ -435,6 +436,31 @@ code {
   --color-diwali-ruby: var(--diwali-ruby);
 }
 
+/* Colours of the greeting chip and theme menu, which follow the season and not the
+   chosen theme. Set by the season-* class on each of them. */
+.season-diwali {
+  --festive-accent: var(--diwali-gold);
+  --festive-strong: var(--diwali-marigold);
+  --festive-ink: var(--diwali-ink);
+}
+
+.season-newyear {
+  --festive-accent: oklch(0.72 0.12 85);
+  --festive-strong: oklch(0.58 0.2 20);
+  --festive-ink: oklch(0.4 0.09 160);
+}
+
+:is(.dark, .newyear) .season-newyear {
+  --festive-accent: oklch(0.88 0.1 85);
+  --festive-ink: oklch(0.92 0.08 88);
+}
+
+@theme inline {
+  --color-festive-accent: var(--festive-accent);
+  --color-festive-strong: var(--festive-strong);
+  --color-festive-ink: var(--festive-ink);
+}
+
 /* Diya flame: two flame layers flicker at different speeds over a pulsing glow. */
 @keyframes diya-flicker-outer {
   0%, 100% { transform: scale(1, 1) skewX(0deg); }
@@ -789,6 +815,272 @@ code {
   inset: -10px;
 }
 
+/* Christmas and New Year theme: deep pine green with berry red and candle gold. It
+   builds on dark mode (see the dark variant at the top of this file). */
+.newyear {
+  color-scheme: dark;
+  --background: oklch(0.318 0.053 165);
+  --foreground: oklch(0.978 0.013 125);
+  --card: oklch(0.375 0.06 164);
+  --card-foreground: oklch(0.978 0.013 125);
+  --popover: oklch(0.36 0.058 164);
+  --popover-foreground: oklch(0.955 0.02 140);
+  --primary: oklch(0.58 0.2 20);
+  --primary-foreground: oklch(0.99 0.005 20);
+  --secondary: oklch(0.43 0.065 164);
+  --secondary-foreground: oklch(0.978 0.013 125);
+  --muted: oklch(0.42 0.062 164);
+  --muted-foreground: oklch(0.86 0.045 158);
+  --accent: oklch(0.46 0.07 163);
+  --accent-foreground: oklch(0.985 0.01 125);
+  --destructive: oklch(0.56 0.18 32);
+  --destructive-foreground: oklch(0.98 0.01 30);
+  --border: oklch(0.49 0.07 164);
+  --input: oklch(0.45 0.065 164);
+  --ring: oklch(0.88 0.1 85);
+  --chart-1: oklch(0.87 0.12 85);
+  --chart-2: oklch(0.68 0.18 20);
+  --chart-3: oklch(0.8 0.11 165);
+  --chart-4: oklch(0.79 0.1 230);
+  --chart-5: oklch(0.79 0.14 55);
+  --sidebar: oklch(0.29 0.05 165);
+  --sidebar-foreground: oklch(0.86 0.045 158);
+  --sidebar-primary: oklch(0.58 0.2 20);
+  --sidebar-primary-foreground: oklch(0.99 0.005 20);
+  --sidebar-accent: oklch(0.42 0.062 164);
+  --sidebar-accent-foreground: oklch(0.985 0.01 125);
+  --sidebar-border: oklch(0.45 0.065 164);
+  --sidebar-ring: oklch(0.88 0.1 85);
+  --tooltip-bg: oklch(0.25 0.045 165);
+  --tooltip-text: oklch(0.978 0.013 125);
+  --font-sans: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
+
+  /* Components hard-code greys for dark mode in many places. Retinting those
+     Tailwind colours turns them pine green in this theme only. */
+  --color-gray-300: oklch(0.9 0.03 155);
+  --color-gray-400: oklch(0.84 0.04 157);
+  --color-gray-500: oklch(0.76 0.045 158);
+  --color-gray-600: oklch(0.56 0.07 163);
+  --color-gray-700: oklch(0.47 0.068 164);
+  --color-gray-800: oklch(0.41 0.062 164);
+  --color-gray-900: oklch(0.36 0.058 164);
+  --color-gray-950: oklch(0.3 0.052 165);
+  --color-slate-400: var(--color-gray-400);
+  --color-slate-500: var(--color-gray-500);
+  --color-slate-600: var(--color-gray-600);
+  --color-slate-700: var(--color-gray-700);
+  --color-slate-800: var(--color-gray-800);
+  --color-slate-900: var(--color-gray-900);
+  --color-slate-950: var(--color-gray-950);
+  --color-zinc-400: var(--color-gray-400);
+  --color-zinc-500: var(--color-gray-500);
+  --color-zinc-600: var(--color-gray-600);
+  --color-zinc-700: var(--color-gray-700);
+  --color-zinc-800: var(--color-gray-800);
+  --color-zinc-900: var(--color-gray-900);
+  --color-zinc-950: var(--color-gray-950);
+  --color-neutral-700: var(--color-gray-700);
+  --color-neutral-800: var(--color-gray-800);
+  --color-neutral-900: var(--color-gray-900);
+}
+
+/* The same greys written as one-off hex values. Kept in the utilities layer so hover
+   and focus styles on the same element still win. */
+@layer utilities {
+  .newyear :is(
+    [class*="dark:bg-[#0b0b0b]"], [class*="dark:bg-[#0d0d0d]"], [class*="dark:bg-[#111]"],
+    [class*="dark:bg-[#121212]"], [class*="dark:bg-[#141414]"], [class*="dark:bg-[#151515]"],
+    [class*="dark:bg-[#161616]"], [class*="dark:bg-[#18181b]"], [class*="dark:bg-[#1a1a1a]"],
+    [class*="dark:bg-[#1e1e1e]"], [class*="dark:bg-[#1f1f1f]"], [class*="dark:bg-[oklch(0.2_0_0)]"]
+  ) {
+    background-color: var(--card);
+  }
+
+  .newyear :is(
+    [class*="dark:bg-[#222]"], [class*="dark:bg-[#262626]"], [class*="dark:bg-[#2a2a2a]"],
+    [class*="dark:bg-[#2A2A2A]"], [class*="dark:bg-[#3a3a3a]"]
+  ) {
+    background-color: var(--muted);
+  }
+
+  .newyear :is(
+    [class*="dark:border-[#2a2a2a]"], [class*="dark:border-[#333]"],
+    [class*="dark:border-[#3a3a3a]"], [class*="dark:border-[oklch(0.2809_0_0)]"]
+  ) {
+    border-color: var(--border);
+  }
+
+  .newyear :is(
+    [class*="dark:hover:bg-[#1a1a1a]"], [class*="dark:hover:bg-[#1f1f1f]"],
+    [class*="dark:hover:bg-[#2a2a2a]"]
+  ):hover {
+    background-color: var(--accent);
+  }
+
+  /* Berry red is for buttons. As text or an icon it is too dark on green, so gold is used. */
+  .newyear .text-primary {
+    color: var(--ring);
+  }
+
+  /* Status and priority labels use mid-tone text made for light pages, which is hard to
+     read on green. Labels that keep a light background keep their dark text. */
+  .newyear :is(.text-red-500, .text-red-600, .text-red-700, .text-red-800):not(.bg-red-50, .bg-red-100, .bg-white) { color: oklch(0.81 0.114 20); }
+  .newyear :is(.text-rose-500, .text-rose-600, .text-rose-700, .text-rose-800):not(.bg-rose-50, .bg-rose-100, .bg-white) { color: oklch(0.81 0.117 12); }
+  .newyear :is(.text-pink-500, .text-pink-600, .text-pink-700, .text-pink-800):not(.bg-pink-50, .bg-pink-100, .bg-white) { color: oklch(0.82 0.12 346); }
+  .newyear :is(.text-orange-500, .text-orange-600, .text-orange-700, .text-orange-800):not(.bg-orange-50, .bg-orange-100, .bg-white) { color: oklch(0.84 0.128 66); }
+  .newyear :is(.text-amber-500, .text-amber-600, .text-amber-700, .text-amber-800):not(.bg-amber-50, .bg-amber-100, .bg-white) { color: oklch(0.88 0.15 90); }
+  .newyear :is(.text-yellow-500, .text-yellow-600, .text-yellow-700, .text-yellow-800):not(.bg-yellow-50, .bg-yellow-100, .bg-white) { color: oklch(0.9 0.16 98); }
+  .newyear :is(.text-green-500, .text-green-600, .text-green-700, .text-green-800):not(.bg-green-50, .bg-green-100, .bg-white) { color: oklch(0.87 0.15 154); }
+  .newyear :is(.text-emerald-500, .text-emerald-600, .text-emerald-700, .text-emerald-800):not(.bg-emerald-50, .bg-emerald-100, .bg-white) { color: oklch(0.85 0.143 165); }
+  .newyear :is(.text-teal-500, .text-teal-600, .text-teal-700, .text-teal-800):not(.bg-teal-50, .bg-teal-100, .bg-white) { color: oklch(0.86 0.13 180); }
+  .newyear :is(.text-cyan-500, .text-cyan-600, .text-cyan-700, .text-cyan-800):not(.bg-cyan-50, .bg-cyan-100, .bg-white) { color: oklch(0.87 0.127 207); }
+  .newyear :is(.text-sky-500, .text-sky-600, .text-sky-700, .text-sky-800):not(.bg-sky-50, .bg-sky-100, .bg-white) { color: oklch(0.83 0.111 230); }
+  .newyear :is(.text-blue-500, .text-blue-600, .text-blue-700, .text-blue-800):not(.bg-blue-50, .bg-blue-100, .bg-white) { color: oklch(0.81 0.105 252); }
+  .newyear :is(.text-indigo-500, .text-indigo-600, .text-indigo-700, .text-indigo-800):not(.bg-indigo-50, .bg-indigo-100, .bg-white) { color: oklch(0.79 0.115 275); }
+  .newyear :is(.text-violet-500, .text-violet-600, .text-violet-700, .text-violet-800):not(.bg-violet-50, .bg-violet-100, .bg-white) { color: oklch(0.81 0.111 294); }
+  .newyear :is(.text-purple-500, .text-purple-600, .text-purple-700, .text-purple-800):not(.bg-purple-50, .bg-purple-100, .bg-white) { color: oklch(0.83 0.119 306); }
+
+  .newyear :is(.text-gray-500, .text-gray-600, .text-gray-700, .text-slate-500, .text-slate-600, .text-slate-700):not(.bg-gray-50, .bg-gray-100, .bg-slate-50, .bg-slate-100, .bg-white) { color: var(--color-gray-400); }
+
+  /* Lets the falling snow show between cards, but never behind the text on them. */
+  .newyear :is(.min-h-screen.bg-background) {
+    background-color: transparent;
+  }
+
+  .newyear [data-slot="card"].bg-transparent {
+    background-color: var(--card);
+  }
+}
+
+/* The logo's dark green lettering would vanish on the green header. */
+.newyear img[src="/annam-logo.png"] {
+  filter: brightness(0) invert(1);
+}
+
+.newyear body {
+  font-family: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+.newyear :is(h1, h2, h3) {
+  font-family: "Berkshire Swash", Georgia, serif;
+  font-weight: 400;
+  font-synthesis: none;
+  letter-spacing: 0;
+}
+
+/* Outside the utilities layer, because PrimeReact's own placeholder colour is too. */
+.newyear ::placeholder {
+  color: oklch(0.78 0.045 158);
+}
+
+/* Room below the page so its last rows can always be scrolled clear of the snow. */
+body:has(.newyear-santa-strip) {
+  padding-bottom: 92px;
+}
+
+/* Pine garland with baubles below the header. */
+.newyear-garland {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  height: 34px;
+  display: flex;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+@keyframes newyear-sway {
+  from { transform: rotate(5deg); }
+  to { transform: rotate(-5deg); }
+}
+
+.newyear-bauble {
+  transform-origin: 50% 0;
+  animation: newyear-sway 3.4s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+  animation-delay: calc(var(--i) * -0.37s);
+}
+
+@keyframes newyear-twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.newyear-tree-animated .newyear-tree-light {
+  animation: newyear-twinkle 2.2s ease-in-out infinite;
+}
+
+.newyear-tree-animated .newyear-tree-light-late {
+  animation-delay: -1.1s;
+}
+
+/* Greeting that appears under the calendar near the end of the opening. */
+@keyframes newyear-greeting-in {
+  from { opacity: 0; transform: translate(-50%, 24px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.newyear-intro-greeting {
+  position: absolute;
+  left: 50%;
+  bottom: 4.5%;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 0.3em 0.9em;
+  border-radius: 10px;
+  background: oklch(0.58 0.2 20);
+  color: white;
+  text-align: center;
+  font-family: "Berkshire Swash", Georgia, serif;
+  font-size: clamp(22px, 3.2vw, 38px);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.3);
+  animation: newyear-greeting-in 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* One ornament where an action was confirmed: it pops up, or tumbles away. */
+.newyear-effect {
+  position: fixed;
+  z-index: 80;
+  width: 60px;
+  height: 60px;
+  margin: -46px 0 0 -30px;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 5px rgb(0 0 0 / 0.35));
+}
+
+@keyframes newyear-pop {
+  0% { transform: scale(0.2); opacity: 0; }
+  22% { transform: scale(1.18) rotate(-6deg); opacity: 1; }
+  36% { transform: scale(1) rotate(3deg); }
+  72% { transform: scale(1) translateY(-4px); opacity: 1; }
+  100% { transform: scale(0.9) translateY(-28px); opacity: 0; }
+}
+
+@keyframes newyear-fall {
+  0% { transform: scale(0.4); opacity: 0; }
+  20% { transform: translateY(-14px); opacity: 1; }
+  100% { transform: translate(26px, 130px) rotate(150deg); opacity: 0; }
+}
+
+.newyear-effect[data-motion="pop"] { animation: newyear-pop 1.1s ease-out both; }
+.newyear-effect[data-motion="fall"] { animation: newyear-fall 1s cubic-bezier(0.5, 0, 0.8, 0.5) both; }
+
+@keyframes newyear-spark {
+  from { transform: rotate(var(--spark-angle)) translateX(18px) scale(1); opacity: 1; }
+  to { transform: rotate(var(--spark-angle)) translateX(56px) scale(0.2); opacity: 0; }
+}
+
+.newyear-spark {
+  position: absolute;
+  left: 27px;
+  top: 27px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--spark-colour);
+  animation: newyear-spark 650ms ease-out 160ms both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .diya-animated .diya-flame-outer,
   .diya-animated .diya-flame-inner,
@@ -796,7 +1088,10 @@ code {
   .diwali-shimmer-text,
   .diwali-bulb,
   .diwali-bulb-glass::after,
-  .wheat-sway {
+  .wheat-sway,
+  .newyear-bauble,
+  .newyear-tree-light,
+  .newyear-intro-greeting {
     animation: none;
   }
   .diwali-rising-light {

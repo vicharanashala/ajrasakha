@@ -200,6 +200,7 @@ const QuestionsCard: React.FC<QuestionsCardProps> = ({
         if (!isClickable) return;
         onViewMore(q._id?.toString() ?? "");
       }}
+      data-snow-ledge
       className={`
         group relative w-full rounded-2xl border transition-all duration-300 ease-in-out cursor-pointer overflow-hidden
         ${isSelected

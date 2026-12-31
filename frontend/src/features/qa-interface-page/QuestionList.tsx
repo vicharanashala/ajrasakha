@@ -179,6 +179,7 @@ interface QuestionItemProps {
 const QuestionItem = ({ question, isSelected, onSelect, setRef }: QuestionItemProps) => {
   return (
     <div
+      data-snow-ledge
       ref={(el) => setRef(question.id || "", el)}
       className={`relative group rounded-xl border transition-all duration-200 overflow-hidden bg-transparent ${
         isSelected
