@@ -1,0 +1,23 @@
+{
+  "English": {
+    "title": "Kisan Parchi", "crop": "Crop", "land": "Land", "acres": "acres",
+    "show_shop": "Show the shopkeeper", "any_one": "Buy only ONE of these", "one_spray": "Buy for one spray",
+    "no_substitute": "Do not accept a substitute", "per_tank": "In each {litres} litre tank", "tanks": "Number of tanks",
+    "wait": "Do not harvest for {days} days after spraying", "read_label": "Read the label on the pack before use",
+    "ml": "ml", "g": "g"
+  },
+  "Hindi": {
+    "title": "किसान पर्ची", "crop": "फसल", "land": "ज़मीन", "acres": "एकड़",
+    "show_shop": "दुकानदार को दिखाएँ", "any_one": "इनमें से कोई एक ही खरीदें", "one_spray": "एक छिड़काव के लिए खरीदें",
+    "no_substitute": "इसके बदले दूसरी दवा न लें", "per_tank": "{litres} लीटर की हर टंकी में", "tanks": "कुल टंकी",
+    "wait": "छिड़काव के बाद {days} दिन तक कटाई न करें", "read_label": "इस्तेमाल से पहले डिब्बे का लेबल पढ़ें",
+    "ml": "मिली", "g": "ग्राम"
+  },
+  "Punjabi": {
+    "title": "ਕਿਸਾਨ ਪਰਚੀ", "crop": "ਫ਼ਸਲ", "land": "ਜ਼ਮੀਨ", "acres": "ਏਕੜ",
+    "show_shop": "ਦੁਕਾਨਦਾਰ ਨੂੰ ਦਿਖਾਓ", "any_one": "ਇਹਨਾਂ ਵਿੱਚੋਂ ਸਿਰਫ਼ ਇੱਕ ਖਰੀਦੋ", "one_spray": "ਇੱਕ ਛਿੜਕਾਅ ਲਈ ਖਰੀਦੋ",
+    "no_substitute": "ਇਸ ਦੀ ਥਾਂ ਹੋਰ ਦਵਾਈ ਨਾ ਲਓ", "per_tank": "{litres} ਲੀਟਰ ਦੀ ਹਰ ਟੈਂਕੀ ਵਿੱਚ", "tanks": "ਕੁੱਲ ਟੈਂਕੀਆਂ",
+    "wait": "ਛਿੜਕਾਅ ਤੋਂ ਬਾਅਦ {days} ਦਿਨ ਤੱਕ ਵਾਢੀ ਨਾ ਕਰੋ", "read_label": "ਵਰਤਣ ਤੋਂ ਪਹਿਲਾਂ ਡੱਬੇ ਦਾ ਲੇਬਲ ਪੜ੍ਹੋ",
+    "ml": "ਮਿ.ਲੀ.", "g": "ਗ੍ਰਾਮ"
+  }
+}
