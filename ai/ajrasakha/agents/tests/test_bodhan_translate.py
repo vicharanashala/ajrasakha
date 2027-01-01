@@ -23,6 +23,12 @@ def test_target_codes(vocal, script, expected):
     assert bt.bodhan_target(vocal, script) == expected
 
 
+@pytest.fixture(autouse=True)
+def _enabled_and_not_rate_limited(monkeypatch):
+    monkeypatch.setattr(bt, "BODHAN_TRANSLATE_ENABLED", True)
+    monkeypatch.setattr(bt, "_blocked_until", 0.0)
+
+
 def _run(monkeypatch, text, handler):
     monkeypatch.setattr(bt, "BODHAN_TRANSLATE_API_KEY", "test-key")
     real_client = httpx.AsyncClient
@@ -61,3 +67,25 @@ def test_long_text_is_sent_in_pieces_and_keeps_its_lines(monkeypatch):
 )
 def test_falls_back_on_error_or_missing_text(monkeypatch, response):
     assert _run(monkeypatch, "one\ntwo", lambda request: response) is None
+
+
+def test_not_called_when_disabled(monkeypatch):
+    calls = []
+    monkeypatch.setattr(bt, "BODHAN_TRANSLATE_ENABLED", False)
+    assert _run(monkeypatch, "one", lambda request: calls.append(request)) is None
+    assert calls == []
+
+
+def test_rate_limit_stops_further_calls_until_it_ends(monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(429, headers={"retry-after": "46"})
+
+    now = 1000.0
+    monkeypatch.setattr(bt.time, "monotonic", lambda: now)
+    assert _run(monkeypatch, "one", handler) is None
+    assert bt._blocked_until == 1046.0
+    assert asyncio.run(bt.translate_with_bodhan("one", "Hindi", "Devanagari")) is None
+    assert len(calls) == 1

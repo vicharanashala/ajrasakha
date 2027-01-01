@@ -2,17 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from typing import Optional
 
 from ajrasakha.agents.llm_trace import trace_llm_request, trace_llm_response
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.constants import TAG_NOSTREAM
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 
 from ajrasakha.agents.answer_footers import build_expert_queue_content, finalize_synthesis_answer
-from ajrasakha.agents.bodhan_translate import translate_with_bodhan
-from ajrasakha.agents.config import TRANSLATE_MODEL, resolve_question_source, get_minimax_chat_model
+from ajrasakha.agents.bodhan_translate import split_into_chunks, translate_with_bodhan
+from ajrasakha.agents.config import (
+    MINIMAX_TRANSLATE_MAX_TOKENS,
+    MINIMAX_TRANSLATE_TIMEOUT,
+    TRANSLATE_MODEL,
+    get_minimax_chat_model,
+    resolve_question_source,
+)
 from ajrasakha.agents.state import AjraSakhaState, TRANSLATE_PATH_EMPTY_GDB
 from ajrasakha.agents.translation_catalog import language_pair_from_plan, needs_translation, get_two_hour_disclaimer
 from ajrasakha.agents.llm_trace import trace_llm_request, trace_llm_response
@@ -20,6 +29,10 @@ from ajrasakha.agents.thread_trace import trace_event
 from ajrasakha.agents.thread_logging import end_conversation_turn
 
 logger = logging.getLogger(__name__)
+
+_RETRY_DELAY_SECONDS = 2.0
+# A slow failure is not tried again: the farmer has already waited long enough.
+_RETRY_WITHIN_SECONDS = 60.0
 
 
 def _message_to_text(message: BaseMessage) -> str:
@@ -87,6 +100,63 @@ def build_translate_system_prompt(script_language: str, vocal_language: str) -> 
     )
 
 
+async def _translate_piece_with_minimax(
+    text: str,
+    vocal_language: str,
+    script_language: str,
+    config: RunnableConfig,
+) -> Optional[str]:
+    """Translate one piece, trying twice. None means it could not be fully translated."""
+    llm = get_minimax_chat_model(
+        max_tokens=MINIMAX_TRANSLATE_MAX_TOKENS,
+        timeout=MINIMAX_TRANSLATE_TIMEOUT,
+        max_retries=0,
+        # Pieces run at the same time; streaming them would mix their text in the reply.
+        tags=[TAG_NOSTREAM],
+    )
+    llm_messages = [
+        SystemMessage(content=build_translate_system_prompt(script_language, vocal_language)),
+        HumanMessage(
+            content=(
+                f"Translate into {vocal_language} using the {script_language} "
+                f"writing system.\n\n{text}"
+            )
+        ),
+    ]
+    trace_llm_request(
+        "translate",
+        model=TRANSLATE_MODEL,
+        messages=llm_messages,
+        vocal_language=vocal_language,
+        script_language=script_language,
+    )
+    started = time.monotonic()
+    for attempt in (1, 2):
+        try:
+            response = await llm.ainvoke(llm_messages, config=config)
+        except (APIConnectionError, APIStatusError) as exc:
+            problem = f"{type(exc).__name__}: {exc}"
+        else:
+            translated = _message_to_text(response)
+            finish_reason = response.response_metadata.get("finish_reason")
+            trace_llm_response(
+                "translate",
+                output=translated,
+                vocal_language=vocal_language,
+                script_language=script_language,
+                finish_reason=finish_reason,
+            )
+            # A cut-off piece could lose part of a dose or safety instruction.
+            if translated and finish_reason != "length":
+                return translated
+            problem = f"empty or cut off (finish_reason={finish_reason})"
+        logger.warning("MiniMax translation attempt %d failed: %s", attempt, problem)
+        if attempt == 2 or time.monotonic() - started > _RETRY_WITHIN_SECONDS:
+            return None
+        await asyncio.sleep(_RETRY_DELAY_SECONDS)
+    return None
+
+
 async def _translate_body(
     body: str,
     vocal_language: str,
@@ -102,32 +172,31 @@ async def _translate_body(
         trace_event("translate_bodhan", output=translated[:1500], vocal=vocal_language)
         return translated
 
-    llm = get_minimax_chat_model()
-    system_prompt = build_translate_system_prompt(script_language, vocal_language)
-    human_msg = (
-        f"Translate into {vocal_language} using the {script_language} "
-        f"writing system.\n\n{text}"
+    # Whole answers make MiniMax spend its token limit on thinking and return nothing, so
+    # it also gets them in pieces.
+    chunks = split_into_chunks(text)
+    results = await asyncio.gather(
+        *(
+            _translate_piece_with_minimax(chunk.strip(), vocal_language, script_language, config)
+            for chunk in chunks
+        )
     )
-    llm_messages = [
-        SystemMessage(content=system_prompt),
-        HumanMessage(content=human_msg),
-    ]
-    trace_llm_request(
-        "translate",
-        model=TRANSLATE_MODEL,
-        messages=llm_messages,
-        vocal_language=vocal_language,
-        script_language=script_language,
-    )
-    response = await llm.ainvoke(llm_messages, config=config)
-    translated = _message_to_text(response)
-    trace_llm_response(
-        "translate",
-        output=translated,
-        vocal_language=vocal_language,
-        script_language=script_language,
-    )
-    return translated if translated.strip() else text
+    failed = results.count(None)
+    if failed:
+        logger.error(
+            "Translation failed: %d of %d pieces stay in English (vocal=%s script=%s)",
+            failed,
+            len(chunks),
+            vocal_language,
+            script_language,
+        )
+    parts: list[str] = []
+    for chunk, result in zip(chunks, results):
+        source = chunk.strip()
+        start = chunk.index(source)
+        # Keep the blank lines around the piece.
+        parts.append(chunk[:start] + (result or source) + chunk[start + len(source) :])
+    return "".join(parts)
 
 
 async def add_profile_location_prefix(
