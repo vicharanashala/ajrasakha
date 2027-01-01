@@ -14,8 +14,18 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import type {GdbCleaningAction} from '#root/shared/interfaces/models.js';
 
 const STATUSES = ['pending', 'clean', 'todo', 'fixed', 'dismissed'];
+const GDB_ACTIONS: GdbCleaningAction[] = [
+  'accepted',
+  'dismissed',
+  'flag_changed',
+  'sources_edited',
+  'correction_saved',
+  'pushed',
+  'question_edited',
+];
 
 // a filter is sent as a repeated parameter, for example states=Punjab&states=Haryana,
 // and a single value still has to end up as a list
@@ -113,6 +123,15 @@ export class GetGdbHistoryQuery {
   @IsIn(['mine', 'all'])
   scope?: 'mine' | 'all';
 
+  // one reviewer's actions; takes the place of scope
+  @IsOptional()
+  @IsMongoId()
+  userId?: string;
+
+  @IsOptional()
+  @IsIn(GDB_ACTIONS)
+  action?: GdbCleaningAction;
+
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
@@ -125,6 +144,25 @@ export class GetGdbHistoryQuery {
   @Min(1)
   @Max(100)
   limit?: number;
+}
+
+export class GetGdbPushesByDayQuery {
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @IsOptional()
+  @IsDateString()
+  to?: string;
+
+  // the reviewer's own pushes, or everyone's
+  @IsOptional()
+  @IsIn(['mine', 'all'])
+  scope?: 'mine' | 'all';
+
+  @IsOptional()
+  @IsMongoId()
+  userId?: string;
 }
 
 export class SaveGdbCorrectionDto {
@@ -208,6 +246,7 @@ export const GDB_CLEANING_VALIDATORS = [
   GetGdbCleaningListQuery,
   GetGdbCleaningSummaryQuery,
   GetGdbHistoryQuery,
+  GetGdbPushesByDayQuery,
   SaveGdbCorrectionDto,
   GdbDecisionDto,
   EditGdbFlagDto,

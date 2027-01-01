@@ -25,6 +25,7 @@ import {
   GetGdbCleaningListQuery,
   GetGdbCleaningSummaryQuery,
   GetGdbHistoryQuery,
+  GetGdbPushesByDayQuery,
   SaveGdbCorrectionDto,
   SaveGdbSourcesDto,
 } from '../classes/validators/GdbCleaningValidators.js';
@@ -83,6 +84,29 @@ export class GdbCleaningController {
     @CurrentUser() user: IUser,
   ) {
     return this.service.history(query, user._id.toString());
+  }
+
+  @OpenAPI({summary: 'Everyone who has done anything on the page, for the Person filter'})
+  @Get('/history/people')
+  @HttpCode(200)
+  @Authorized(ROLES)
+  async historyPeople() {
+    return this.service.historyPeople();
+  }
+
+  @OpenAPI({
+    summary: 'Answers pushed to the GDB, by person and day',
+    description:
+      'Counted as the Pushed card counts them: each answer once, on the day of its latest push (India time). Everyone\'s by default; scope=mine shows your own. from and to are ISO dates.',
+  })
+  @Get('/pushes-by-day')
+  @HttpCode(200)
+  @Authorized(ROLES)
+  async pushesByDay(
+    @QueryParams() query: GetGdbPushesByDayQuery,
+    @CurrentUser() user: IUser,
+  ) {
+    return this.service.pushesByDay(query, user._id.toString());
   }
 
   @OpenAPI({summary: 'States, crops and flags available as filters'})
