@@ -7,6 +7,7 @@ import logging
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.answer_body import (
     defer_empty_gdb_to_translate,
     extract_gdb_from_messages,
@@ -100,7 +101,7 @@ async def assemble_answer_body_node(
                 vocal_language=vocal_lang,
                 script_language=script_lang,
             )
-            logger.info("Greeting synthesis complete (len=%d)", len(answer_text))
+            log_event(logger, "answer.body", source="greeting", chars=len(answer_text))
             return {
                 "messages": [AIMessage(content=answer_text)],
                 "location": state.get("location"),
@@ -113,7 +114,7 @@ async def assemble_answer_body_node(
     gdb_data = extract_gdb_from_messages(messages)
     body = gdb_answer_body(gdb_data) if gdb_data and gdb_has_usable_answers(gdb_data) else ""
     if not body:
-        logger.info("assemble_answer_body: no usable GDB — empty_gdb path")
+        log_event(logger, "answer.body", source="none")
         return defer_empty_gdb_to_translate(state, plan=plan)
 
     trace_event(
@@ -123,10 +124,11 @@ async def assemble_answer_body_node(
         body_preview=body[:1500],
         body_len=len(body),
     )
-    logger.info(
-        "assemble_answer_body: GDB %s answer (len=%d)",
-        "exact" if gdb_data.get("is_exact") else "similar",
-        len(body),
+    log_event(
+        logger,
+        "answer.body",
+        source="gdb_exact" if gdb_data.get("is_exact") else "gdb_similar",
+        chars=len(body),
     )
     return {
         "messages": [AIMessage(content=body)],

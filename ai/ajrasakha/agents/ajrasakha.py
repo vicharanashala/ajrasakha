@@ -13,6 +13,7 @@ planner ─┬─ abusive_word_reply
 from langchain_core.messages import AIMessage
 from langgraph.graph import END, START, StateGraph
 
+from ajrasakha.agents.agent_logging import configure_logging
 from ajrasakha.agents.abusive_word_reply import abusive_word_reply_node
 from ajrasakha.agents.assemble_answer_body import assemble_answer_body_node
 from ajrasakha.agents.follow_up_node import follow_up_node
@@ -59,7 +60,7 @@ def _build_graph():
         "translate_answer": translate_answer_node,
     }
     for name, node in nodes.items():
-        builder.add_node(name, with_thread_logging(node))
+        builder.add_node(name, with_thread_logging(node, name))
 
     builder.add_edge(START, "planner")
     builder.add_conditional_edges(
@@ -88,4 +89,5 @@ def _build_graph():
     return builder.compile()
 
 
+configure_logging()
 graph = _build_graph()

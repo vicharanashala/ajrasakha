@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Optional, Dict, Any
 
 import httpx
@@ -15,9 +16,11 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.config import MINIMAX_API_KEY, MINIMAX_BASE_URL, MINIMAX_MODEL
 from ajrasakha.agents.llm_trace import trace_llm_error, trace_llm_request, trace_llm_response
 from ajrasakha.agents.prompts import NEW_WEATHER_INTENT_PROMPT
+from ajrasakha.agents.thread_trace import trace_tool_data
 from ajrasakha.agents.tool_output_formatters import format_new_weather_tool_dict
 from ajrasakha.agents.weather_farmer_answer import FARMER_WEATHER_ANSWER_PROMPT, render_farmer_weather_answer
 from ajrasakha.tools.weather.weather_tools2 import (
@@ -770,9 +773,7 @@ async def synthesize_weather_answer(query: str, tool_result: Any) -> str:
         return clean_ans
 
     if answer and answer.strip():
-        logger.info(
-            "MiniMax weather answer dropped facts or leaked reasoning; using full deterministic formatter output."
-        )
+        log_event(logger, "weather.llm_answer_rejected", reason="dropped facts or leaked reasoning")
     det_ans = full_answer
     if is_past_rain_q:
         det_ans = re.sub(r"(?im)^(?:Yes,\s+there\s+is\s+a\s+chance\s+of\s+rain|No\s+(?:significant\s+)?rain\s+is\s+expected|Rain\s+forecast:)[^\n]*\n*", "", det_ans).strip()
@@ -1065,7 +1066,7 @@ async def new_weather(
                 if _lat is not None and _lon is not None:
                     lat = _lat
                     lon = _lon
-                    logger.info(
+                    logger.debug(
                         "new_weather_agent: geocoded district=%r state=%r -> lat=%s, lon=%s (%s)",
                         place_district,
                         place_state,
@@ -1119,19 +1120,20 @@ async def new_weather(
             want_nearby = any(k in q_lower for k in ["nearby", "station", "stations", "radius", "50km", "nearest"])
         radius_km = intent.get("radius_km") if intent.get("radius_km") is not None else 50.0
 
-        logger.info(
-            "new_weather_agent routed query %r to tool %s via %s "
-            "(district: %s, state: %s, target_date: %s, from: %s, to: %s, past_days: %s)",
-            query,
-            tool_name,
-            intent.get("source"),
-            place_district,
-            place_state,
-            eff_target_date,
-            eff_from_date,
-            eff_to_date,
-            intent.get("past_days"),
+        log_event(
+            logger,
+            "weather.search",
+            tool=tool_name,
+            chosen_by=intent.get("source"),
+            state=place_state,
+            district=place_district,
+            target_date=eff_target_date,
+            from_date=eff_from_date,
+            to_date=eff_to_date,
+            past_days=intent.get("past_days"),
+            query=query,
         )
+        started = time.monotonic()
 
         # Call the selected active tool via FastMCP Server client
         if tool_name == "get_weather_alerts":
@@ -1304,10 +1306,16 @@ async def new_weather(
             }
             result = await _invoke_mcp_or_direct("get_current_and_forecast_info", args)
 
-        logger.info(
-            "new_weather_agent tool_data: %s",
-            json.dumps(result, ensure_ascii=False, default=str)[:8000],
+        usable = _weather_tool_has_usable_data(result)
+        log_event(
+            logger,
+            "weather.result" if usable else "weather.no_data",
+            level=logging.INFO if usable else logging.WARNING,
+            tool=tool_name,
+            duration_ms=round((time.monotonic() - started) * 1000),
+            error=result.get("error") if isinstance(result, dict) else None,
         )
+        trace_tool_data("weather_tool_data", result)
         answer = await synthesize_weather_answer(query, result)
         if answer and location_from_profile and _weather_tool_has_usable_data(result):
             answer = f"{answer}\n\n{profile_location_note('weather', state, district)}"

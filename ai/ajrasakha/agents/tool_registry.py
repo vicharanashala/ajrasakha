@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import logging
-logger = logging.getLogger(__name__)
 
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.prebuilt import ToolNode
 
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.config import MCP_URLS
 from ajrasakha.agents.gdb_agent import gdb
 
@@ -19,22 +19,32 @@ _main_tool_node: ToolNode | None = None
 
 async def get_reviewer_tool():
     global _reviewer_tool
-    logger.info("get_reviewer_tool: _reviewer_tool=%s MCP_URLS[reviewer]=%s", _reviewer_tool, MCP_URLS.get("reviewer"))
     if _reviewer_tool is None:
         try:
             client = MultiServerMCPClient(
                 {"reviewer_server": {"url": MCP_URLS["reviewer"], "transport": "http"}}
             )
             tools = await client.get_tools()
-            logger.info("get_reviewer_tool: tools=%s", [t.name for t in tools])
             _reviewer_tool = next(
                 (tool for tool in tools if tool.name == "upload_question_to_reviewer_system"),
                 None,
             )
+            log_event(
+                logger,
+                "reviewer.connected" if _reviewer_tool else "reviewer.tool_missing",
+                level=logging.INFO if _reviewer_tool else logging.WARNING,
+                url=MCP_URLS["reviewer"],
+                tools=[tool.name for tool in tools],
+            )
         except Exception as err:
-            logger.warning("Could not connect to reviewer MCP server at %s: %s", MCP_URLS.get("reviewer"), err)
+            log_event(
+                logger,
+                "reviewer.connect_failed",
+                level=logging.WARNING,
+                url=MCP_URLS.get("reviewer"),
+                error=f"{type(err).__name__}: {err}",
+            )
             _reviewer_tool = None
-    logger.info("get_reviewer_tool: returning=%s", _reviewer_tool.name if _reviewer_tool else None)
     return _reviewer_tool
 
 

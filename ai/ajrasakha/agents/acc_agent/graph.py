@@ -1,7 +1,11 @@
 from langgraph.graph import StateGraph, START, END
 
+from ajrasakha.agents.agent_logging import configure_logging
 from ajrasakha.agents.acc_agent.state import AccAgentState
 from ajrasakha.agents.acc_agent.nodes import extract_node, planner_node, tool_execution_node, assembler_node
+from ajrasakha.agents.thread_logging import with_thread_logging
+
+configure_logging()
 
 # Fields that should be reset when a new transcript is submitted to ensure
 # fresh tool results and answers. This prevents stale data from a previous
@@ -29,10 +33,10 @@ def build_graph():
     builder = StateGraph(AccAgentState)
     
     # Add nodes
-    builder.add_node("extract", extract_node)
-    builder.add_node("planner", planner_node)
-    builder.add_node("tool_execution", tool_execution_node)
-    builder.add_node("assembler", assembler_node)
+    builder.add_node("extract", with_thread_logging(extract_node, "extract"))
+    builder.add_node("planner", with_thread_logging(planner_node, "planner"))
+    builder.add_node("tool_execution", with_thread_logging(tool_execution_node, "tool_execution"))
+    builder.add_node("assembler", with_thread_logging(assembler_node, "assembler"))
     
     # Add edges
     builder.add_edge(START, "extract")

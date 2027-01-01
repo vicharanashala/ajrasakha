@@ -10,6 +10,7 @@ from typing import Any, Optional
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.config import SANITIZER_MODEL, get_minimax_chat_model
 from ajrasakha.agents.llm_trace import trace_llm_request, trace_llm_response
 from ajrasakha.agents.prompts import RETRIEVAL_SANITIZER_SYSTEM_PROMPT
@@ -220,7 +221,7 @@ def _apply_scores(
         score = scores.get(key)
         reason_text = reasons.get(key, "")
         if score is None:
-            logger.info("retrieval_sanitizer: no score for %s — keeping (fail open)", key)
+            log_event(logger, "sanitizer.kept", pair=key, reason="no score returned")
             evaluations.append(
                 _evaluation_entry(
                     key,
@@ -233,12 +234,7 @@ def _apply_scores(
             continue
 
         if score >= RELEVANCE_THRESHOLD:
-            logger.info(
-                "retrieval_sanitizer: %s above threshold (score=%.3f >= %.2f)",
-                key,
-                score,
-                RELEVANCE_THRESHOLD,
-            )
+            log_event(logger, "sanitizer.kept", pair=key, score=score, threshold=RELEVANCE_THRESHOLD)
             scored_pairs.append((key, pair, score, reason_text))
             evaluations.append(
                 _evaluation_entry(
@@ -250,12 +246,7 @@ def _apply_scores(
                 )
             )
         else:
-            logger.info(
-                "retrieval_sanitizer: dropping %s (score=%.3f < %.2f)",
-                key,
-                score,
-                RELEVANCE_THRESHOLD,
-            )
+            log_event(logger, "sanitizer.dropped", pair=key, score=score, threshold=RELEVANCE_THRESHOLD)
             gdb_data.pop(key, None)
             evaluations.append(
                 _evaluation_entry(
@@ -278,7 +269,7 @@ def _apply_scores(
         if best_key != "similar_pair1":
             gdb_data.pop(best_key, None)
             gdb_data["similar_pair1"] = best_pair
-            logger.info(
+            logger.debug(
                 "renumbered %s → similar_pair1 (score=%.3f)",
                 best_key,
                 best_score,

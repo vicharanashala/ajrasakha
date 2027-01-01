@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import uuid
 from typing import Any, NamedTuple, Optional
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig, patch_config
 
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.language import text_matches_user_language
 from ajrasakha.agents.config import (
     resolve_message_id,
@@ -430,6 +432,43 @@ async def build_reviewer_upload_with_tools_used(
     }]
 
 
+def _reviewer_upload_error(tool_messages: list[BaseMessage]) -> str | None:
+    """The upload's error, or None. The tool reports API errors in a normal result."""
+    results = [msg for msg in tool_messages if isinstance(msg, ToolMessage)]
+    if not results:
+        return "no tool result"
+    for msg in results:
+        text = _message_to_text(msg)
+        if msg.status == "error":
+            return text or "tool error"
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and data.get("status") == "error":
+            return f"{data.get('status_code')}: {data.get('message')}"
+    return None
+
+
+def _log_reviewer_upload(
+    args: dict[str, Any], tool_messages: list[BaseMessage], started: float
+) -> None:
+    error = _reviewer_upload_error(tool_messages)
+    details = args.get("details") or {}
+    log_event(
+        logger,
+        "reviewer.upload_failed" if error else "reviewer.uploaded",
+        level=logging.ERROR if error else logging.INFO,
+        duration_ms=round((time.monotonic() - started) * 1000),
+        state=args.get("state_name"),
+        district=details.get("district"),
+        crop=args.get("crop"),
+        domain=details.get("domain"),
+        source=args.get("source"),
+        error=error,
+    )
+
+
 def reviewer_direct_answer(tool_messages: list[BaseMessage]) -> Optional[str]:
     for msg in tool_messages:
         name = getattr(msg, "name", "") or ""
@@ -493,13 +532,11 @@ async def upload_reviewer_only_node(
     merged_configurable["location"] = _plan_only_location(plan)
     enriched = patch_config(config, configurable=merged_configurable)
 
+    started = time.monotonic()
     result = await tool_node.ainvoke(exec_state, config=enriched)
     new_msgs = result.get("messages") or []
     merged_loc = result.get("location") or loc
-
-    logger.info(
-        "upload_reviewer_only: uploaded non-ag query (reviewer cache ignored)"
-    )
+    _log_reviewer_upload(tool_calls[0]["args"], new_msgs, started)
     return {"messages": [ai_msg] + new_msgs, "location": merged_loc}
 
 
@@ -624,11 +661,13 @@ async def execute_plan_node(
         resolved=resolved,
     )
     if reviewer_calls:
+        started = time.monotonic()
         uploaded = await _run_tool_calls(reviewer_calls, state, config, messages + new_msgs, plan)
+        _log_reviewer_upload(reviewer_calls[0]["args"], uploaded, started)
         new_msgs += uploaded
         direct = reviewer_direct_answer(uploaded)
         if direct and text_matches_user_language(direct, user_query):
-            logger.info("Reviewer returned direct answer_text — reviewer direct → translate")
+            log_event(logger, "reviewer.direct_answer", chars=len(direct))
             return {
                 "messages": [AIMessage(content=direct)],
                 "location": loc,
