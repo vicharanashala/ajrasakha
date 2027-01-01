@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import threading
+import time
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -23,7 +24,10 @@ from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 from langchain_core.runnables import RunnableConfig
+from langgraph.config import get_config
+from langgraph.errors import GraphBubbleUp
 
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.config import resolve_thread_id
 from ajrasakha.agents.thread_log_mongo import (
     mongo_thread_log_enabled,
@@ -31,6 +35,8 @@ from ajrasakha.agents.thread_log_mongo import (
     read_thread_log_text,
     sync_completed_turns_to_mongo,
 )
+
+logger = logging.getLogger(__name__)
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -94,6 +100,10 @@ def current_thread_log_id() -> str | None:
 
 def current_turn_num() -> int | None:
     return _turn_num_ctx.get()
+
+
+def _elapsed_ms(started: float) -> int:
+    return round((time.monotonic() - started) * 1000)
 
 
 def _wrap_box_lines(text: str, *, prefix: str = "┃ ") -> str:
@@ -253,10 +263,10 @@ def _append_to_turn_buffer(text: str, *, thread_id: str | None = None) -> None:
     active["buffer"].append(block)
 
 
-def _append_to_file(thread_id: str, text: str) -> None:
+def _append_to_file(thread_id: str, text: str, *, log_dir: Path | None = None) -> None:
     """Append text to the local thread log file only (fast path during request)."""
     block = text if text.endswith("\n") else f"{text}\n"
-    path = _thread_log_path(thread_id)
+    path = (log_dir or thread_log_dir()) / f"{sanitize_thread_id_for_filename(thread_id)}.txt"
     if not path.parent.exists():
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -299,6 +309,7 @@ def begin_conversation_turn(farmer_message: str) -> int:
             "turn": turn,
             "user_message": farmer_message,
             "started_at": ts,
+            "started_monotonic": time.monotonic(),
             "buffer": [],
         }
     _turn_buffer_ctx.set([])
@@ -324,6 +335,7 @@ def begin_conversation_turn(farmer_message: str) -> int:
 ── pipeline trace (turn {turn}) ───────────────────────────────────────────────────
 """
     append_thread_block(block, thread_id=thread_id)
+    log_event(logger, "turn.start", turn=turn, thread=thread_id, question=farmer_message)
     return turn
 
 
@@ -341,6 +353,17 @@ def end_conversation_turn(
     turn = _turn_num_ctx.get() or _turn_counts.get(tid, 0)
     ts = datetime.now(_IST).strftime("%Y-%m-%d %H:%M:%S IST")
     bot_box = _wrap_box_lines(bot_message)
+    started = (_get_active_turn(tid) or {}).get("started_monotonic")
+    # Before the closing block, so that the line is part of this turn's log.
+    log_event(
+        logger,
+        "turn.end",
+        turn=turn,
+        thread=tid,
+        outcome=outcome,
+        duration_ms=_elapsed_ms(started) if started is not None else None,
+        reply_chars=len(bot_message or ""),
+    )
 
     block = f"""
 ── bot reply (turn {turn}) | outcome={outcome} | {ts} ───────────────────────────
@@ -399,8 +422,19 @@ def end_conversation_turn(
 
 def _resolve_config_thread_id(config: RunnableConfig | dict[str, Any] | None) -> str | None:
     if config is None:
-        return None
+        # The node does not take a config; LangGraph still has one for the run.
+        try:
+            config = get_config()
+        except RuntimeError:
+            return None
     return resolve_thread_id(config if isinstance(config, dict) else dict(config))
+
+
+class _IstFormatter(logging.Formatter):
+    """Thread logs are read next to the IST turn headers, so use IST here too."""
+
+    def formatTime(self, record: logging.LogRecord, datefmt: str | None = None) -> str:
+        return datetime.fromtimestamp(record.created, _IST).strftime(datefmt or "%H:%M:%S")
 
 
 class ThreadFileLogHandler(logging.Handler):
@@ -410,43 +444,19 @@ class ThreadFileLogHandler(logging.Handler):
         super().__init__()
         self.log_dir = log_dir or thread_log_dir()
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        self._file_handlers: dict[str, logging.FileHandler] = {}
-        self._fh_lock = threading.Lock()
-
-    def _get_file_handler(self, thread_id: str) -> logging.FileHandler:
-        safe = sanitize_thread_id_for_filename(thread_id)
-        with self._fh_lock:
-            fh = self._file_handlers.get(safe)
-            if fh is None:
-                path = self.log_dir / f"{safe}.txt"
-                fh = logging.FileHandler(path, encoding="utf-8")
-                fh.setFormatter(
-                    logging.Formatter(
-                        "%(asctime)s [%(levelname)s] %(name)s "
-                        "(%(filename)s:%(lineno)d): %(message)s"
-                    )
-                )
-                self._file_handlers[safe] = fh
-            return fh
+        self.setFormatter(_IstFormatter("%(asctime)s %(levelname)s %(message)s"))
 
     def emit(self, record: logging.LogRecord) -> None:
         thread_id = _thread_id_ctx.get()
         if not thread_id:
             return
         try:
-            fh = self._get_file_handler(thread_id)
-            if not self.formatter:
-                msg = record.getMessage()
-            else:
-                msg = self.format(record)
-            if _turn_num_ctx.get() is not None and record.name.startswith(
-                _THREAD_LOG_LOGGER_PREFIX
-            ):
+            msg = self.format(record)
+            if _get_active_turn(thread_id) is not None:
                 msg = "\n".join(f"  │ {line}" for line in msg.splitlines())
-            line = msg + fh.terminator
-            fh.stream.write(line)
-            fh.flush()
-            _append_to_turn_buffer(line, thread_id=thread_id)
+            # Opens and closes the file each time: one open handle per thread
+            # would run the server out of file descriptors.
+            _append_to_file(thread_id, msg, log_dir=self.log_dir)
         except Exception:
             self.handleError(record)
 
@@ -465,34 +475,74 @@ def setup_thread_file_logging(*, log_dir: Path | None = None) -> ThreadFileLogHa
         if _handler_installed:
             return _file_handler_registry
 
-        handler = ThreadFileLogHandler(log_dir)
+        try:
+            handler = ThreadFileLogHandler(log_dir)
+        except OSError as exc:
+            # Logging must never stop the graph from loading.
+            log_event(logger, "thread_log.disabled", level=logging.WARNING, error=str(exc))
+            return None
         handler.addFilter(ThreadLogFilter())
         handler.setLevel(logging.DEBUG)
         root = logging.getLogger()
         root.addHandler(handler)
         _handler_installed = True
         _file_handler_registry = handler
-        logging.getLogger(__name__).info(
-            "Thread file logging enabled: %s/{{thread_id}}.txt",
-            handler.log_dir,
+        log_event(
+            logger,
+            "thread_log.enabled",
+            dir=str(handler.log_dir),
+            mongodb=mongo_thread_log_enabled(),
         )
         return handler
 
 
-def with_thread_logging(node_fn: F) -> F:
-    """Wrap a LangGraph node so logs during the run go to logs/{thread_id}.txt."""
+def _log_node_end(name: str, started: float, exc: BaseException | None = None) -> None:
+    duration_ms = _elapsed_ms(started)
+    if exc is None or isinstance(exc, GraphBubbleUp):  # interrupts are normal control flow
+        log_event(logger, "node.done", node=name, duration_ms=duration_ms)
+    elif isinstance(exc, Exception):
+        log_event(
+            logger,
+            "node.failed",
+            level=logging.ERROR,
+            exc_info=exc,
+            node=name,
+            duration_ms=duration_ms,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+    else:  # asyncio.CancelledError: the client left or the run was cancelled
+        log_event(
+            logger,
+            "node.cancelled",
+            level=logging.WARNING,
+            node=name,
+            duration_ms=duration_ms,
+        )
+
+
+def with_thread_logging(node_fn: F, name: str | None = None) -> F:
+    """Wrap a LangGraph node: route its logs to the thread log and log its duration."""
+    node_name = name or getattr(node_fn, "__name__", "node")
+
+    def _enter(args: tuple[Any, ...], kwargs: dict[str, Any]) -> float:
+        config = kwargs.get("config")
+        if config is None and len(args) > 1:
+            config = args[1]
+        set_thread_log_context(_resolve_config_thread_id(config))
+        return time.monotonic()
 
     if inspect.iscoroutinefunction(node_fn):
 
         @wraps(node_fn)
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
-            config = kwargs.get("config")
-            if config is None and len(args) > 1:
-                config = args[1]
-            thread_id = _resolve_config_thread_id(config)
-            set_thread_log_context(thread_id)
+            started = _enter(args, kwargs)
             try:
-                return await node_fn(*args, **kwargs)
+                result = await node_fn(*args, **kwargs)
+                _log_node_end(node_name, started)
+                return result
+            except BaseException as exc:
+                _log_node_end(node_name, started, exc)
+                raise
             finally:
                 clear_thread_log_context()
 
@@ -500,13 +550,14 @@ def with_thread_logging(node_fn: F) -> F:
 
     @wraps(node_fn)
     def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
-        config = kwargs.get("config")
-        if config is None and len(args) > 1:
-            config = args[1]
-        thread_id = _resolve_config_thread_id(config)
-        set_thread_log_context(thread_id)
+        started = _enter(args, kwargs)
         try:
-            return node_fn(*args, **kwargs)
+            result = node_fn(*args, **kwargs)
+            _log_node_end(node_name, started)
+            return result
+        except BaseException as exc:
+            _log_node_end(node_name, started, exc)
+            raise
         finally:
             clear_thread_log_context()
 

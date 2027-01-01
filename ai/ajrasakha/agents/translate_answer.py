@@ -13,6 +13,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.constants import TAG_NOSTREAM
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.answer_footers import build_expert_queue_content, finalize_synthesis_answer
 from ajrasakha.agents.bodhan_translate import split_into_chunks, translate_with_bodhan
 from ajrasakha.agents.config import (
@@ -251,11 +252,7 @@ async def translate_answer_node(
 
     # Path A: empty_gdb_reply only — catalog 2-hour + testing (no translate LLM)
     if plan.get("translate_path") == TRANSLATE_PATH_EMPTY_GDB:
-        logger.info(
-            "translate_answer: path=empty_gdb — catalog 2-hour + testing (script=%s vocal=%s)",
-            script,
-            vocal,
-        )
+        log_event(logger, "translate.path", path="expert_queue_message", language=f"{vocal}/{script}")
         content = await add_profile_location_prefix(
             build_expert_queue_content(script, vocal), plan, config
         )
@@ -292,21 +289,12 @@ async def translate_answer_node(
             # Re-translating here would clobber that and force it back to the
             # input vocal/script pair (which is the language the farmer TYPED
             # in, not the language they asked for).
-            logger.info(
-                "translate_answer: path=synthesis is_follow_up=True — skipping translation "
-                "(vocal=%s script=%s)",
-                vocal,
-                script,
-            )
+            log_event(logger, "translate.path", path="skip_follow_up", language=f"{vocal}/{script}")
         elif needs_translation(script, vocal):
-            logger.info(
-                "translate_answer: path=synthesis — translating body (vocal=%s script=%s)",
-                vocal,
-                script,
-            )
+            log_event(logger, "translate.path", path="translate", language=f"{vocal}/{script}")
             body = await _translate_body(body, vocal, script, config)
         else:
-            logger.info("translate_answer: path=synthesis — English/English passthrough")
+            log_event(logger, "translate.path", path="skip_english", language=f"{vocal}/{script}")
 
         content = finalize_synthesis_answer(
             body,
@@ -320,11 +308,11 @@ async def translate_answer_node(
         # Check if we need to add the 2-hour disclaimer due to insufficient answer relevance
         # This handles cases like "What crops are best for weather?" where only weather data is returned
         if plan.get("needs_relevance_disclaimer", False):
-            logger.info(
-                "translate_answer: adding 2-hour disclaimer due to insufficient answer relevance. "
-                "Reason: %s, Missing: %s",
-                plan.get("relevance_check_result", {}).get("reason", "unknown"),
-                plan.get("relevance_check_result", {}).get("missing_aspects", []),
+            log_event(
+                logger,
+                "translate.relevance_disclaimer",
+                reason=plan.get("relevance_check_result", {}).get("reason", "unknown"),
+                missing=plan.get("relevance_check_result", {}).get("missing_aspects", []),
             )
             two_hour_disclaimer = get_two_hour_disclaimer(script, vocal)
             content = f"{content.rstrip()}\n\n{two_hour_disclaimer}"
@@ -337,7 +325,6 @@ async def translate_answer_node(
             content_preview=content[:2000],
             content_len=len(content),
         )
-        logger.info("translate_answer: path=synthesis — final len=%d", len(content))
         return _finish_turn_reply(content, final_msg, state, outcome="answer")
     except (APITimeoutError, APIConnectionError) as exc:
         logger.warning("translate_answer failed (%s) — untranslated body + synthesis footers", exc)

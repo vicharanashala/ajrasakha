@@ -309,7 +309,7 @@ def save_user_location(
                 normalized_id,
             )
             return False
-        logger.info(
+        logger.debug(
             "Refreshed user location source user_id=%s thread_id=%s",
             normalized_id,
             new_source.get("thread_id"),
@@ -401,7 +401,7 @@ def save_last_rephrased_query(user_id: str, rephrased_query: str) -> bool:
         logger.exception("Failed to save last rephrased query for user_id=%s", normalized_id)
         return False
 
-    logger.info(
+    logger.debug(
         "Saved last rephrased query for user_id=%s: %s",
         normalized_id,
         query[:100] + "..." if len(query) > 100 else query,

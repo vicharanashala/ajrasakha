@@ -22,6 +22,7 @@ from ajrasakha.tools.market.market_enam_tool import (
     get_commodity_list_from_enam,
     get_trade_data_from_enam
 )
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.prompts import MARKET_GEMMA_RESOLUTION_PROMPT, MARKET_QUERY_ANALYSIS_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -141,7 +142,7 @@ async def resolve_market_entities_via_gemma(failures: list[dict]) -> dict[str, s
                     else:
                         content_to_parse = full_text
                 
-                logger.info(f"RAW GEMMA RESOLUTION OUTPUT:\\n{content_to_parse}")
+                logger.debug("Market resolution model output: %s", content_to_parse)
                 return json.loads(content_to_parse)
     except Exception as e:
         logger.warning("Gemma 4 market resolution failed: %s", e)
@@ -188,7 +189,7 @@ async def analyze_query_with_gemma(query: str) -> dict:
                     else:
                         content_to_parse = full_text
                         
-                logger.info(f"RAW GEMMA QUERY ANALYSIS OUTPUT:\\n{content_to_parse}")
+                logger.debug("Market query analysis model output: %s", content_to_parse)
                 data = json.loads(content_to_parse)
                 return data
     except Exception as e:
@@ -461,7 +462,7 @@ async def market(query: str, state: str, district: str, crop: str, date: str | N
             extracted_day = analysis.get("day")
             
             if crop.lower() in ("all", "any") and extracted_crop and extracted_crop.lower() != "all":
-                logger.info(f"Gemma query analysis overridden 'all' with '{extracted_crop}'")
+                log_event(logger, "market.crop_from_query", crop=extracted_crop)
                 crop = extracted_crop
                 
             if date is None:
@@ -508,7 +509,7 @@ async def market(query: str, state: str, district: str, crop: str, date: str | N
         today_str = date_type.today().isoformat()
         if target_date != today_str:
             if not has_data(results[0]) and not has_data(results[1]):
-                logger.info(f"No data found for 5-day window ending {target_date}. Falling back to 5-day window ending today.")
+                log_event(logger, "market.no_data", window_end=target_date, next="window ending today")
                 target_date = today_str
                 results = await asyncio.gather(
                     fetch_agmarknet_prices_by_id(ag_ids, target_date),
@@ -519,13 +520,13 @@ async def market(query: str, state: str, district: str, crop: str, date: str | N
         # Fallback Case 2: Deep Search 30-day loop
         if not has_data(results[0]) and not has_data(results[1]):
             from datetime import timedelta
-            logger.info(f"No data found for 5-day window ending {today_str}. Searching backwards up to 30 days for latest data...")
+            log_event(logger, "market.no_data", window_end=today_str, next="search back 30 days")
             
             for chunk_idx in range(1, 6):  # 5 chunks of 5 days = 25 additional days (total 30 days)
                 chunk_end_dt = date_type.today() - timedelta(days=chunk_idx * 5)
                 chunk_target_date = chunk_end_dt.isoformat()
                 
-                logger.info(f"Checking 5-day chunk ending {chunk_target_date}...")
+                logger.debug("market: checking 5-day window ending %s", chunk_target_date)
                 chunk_results = await asyncio.gather(
                     fetch_agmarknet_prices_by_id(ag_ids, chunk_target_date),
                     fetch_enam_prices_by_id(en_ids, chunk_target_date),
@@ -533,7 +534,7 @@ async def market(query: str, state: str, district: str, crop: str, date: str | N
                 )
                 
                 if has_data(chunk_results[0]) or has_data(chunk_results[1]):
-                    logger.info(f"Found latest data in 5-day chunk ending {chunk_target_date}")
+                    log_event(logger, "market.older_data_found", window_end=chunk_target_date)
                     results = chunk_results
                     target_date = chunk_target_date
                     break

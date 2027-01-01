@@ -20,6 +20,7 @@ from langchain_core.runnables import RunnableConfig, patch_config
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 from pydantic import BaseModel, Field, field_validator
 
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.ui_redirect import redirect_column
 from ajrasakha.agents.config import PLANNER_MODEL, resolve_thread_id, resolve_user_id, get_minimax_chat_model
 from ajrasakha.agents.thread_logging import (
@@ -962,10 +963,11 @@ async def planner_node(
             vocal = _coerce_official_language(detected_vocal) or "English"
 
             if vocal != plan.get("vocal_language"):
-                logger.info(
-                    "Planner vocal_language corrected via LLM detection: prev_vocal=%s -> detected_vocal=%s",
-                    plan.get("vocal_language"),
-                    vocal,
+                log_event(
+                    logger,
+                    "planner.language_corrected",
+                    planned=plan.get("vocal_language"),
+                    detected=vocal,
                 )
             plan["vocal_language"] = vocal
             plan["script_language"] = detected_script
@@ -1032,11 +1034,13 @@ async def planner_node(
                 profile_location_prefix=plan.get("profile_location_prefix"),
                 follow_up_question=plan.get("follow_up_question"),
             )
-            logger.info(
-                "Planner: follow-up detected type=%s main_question=%r rephrased=%r",
-                plan.get("follow_up_type"),
-                plan.get("main_question"),
-                plan.get("rephrased_query"),
+            log_event(
+                logger,
+                "planner.plan",
+                path="follow_up" if plan.get("is_follow_up") else "follow_up_as_question",
+                follow_up_type=plan.get("follow_up_type"),
+                main_question=plan.get("main_question"),
+                query=plan.get("rephrased_query"),
             )
             return {"plan": plan}
         entities = merge_entities_from_rephrased_query(
@@ -1053,11 +1057,12 @@ async def planner_node(
 
         if not plan.get("is_agriculture_related", True):
             plan = apply_non_agriculture_gate(plan)
-            logger.info(
-                "Planner: non-agriculture query — upload_reviewer_only path "
-                "rephrased=%s domains=%s",
-                plan.get("rephrased_query"),
-                plan.get("domains"),
+            log_event(
+                logger,
+                "planner.plan",
+                path="non_agriculture",
+                domain=plan.get("domains"),
+                query=plan.get("rephrased_query"),
             )
             return {"plan": plan}
 
@@ -1174,26 +1179,20 @@ async def planner_node(
             plan["soil"] = False
             plan["schemes"] = False
 
-        logger.info(
-            "Planner: complete=%s domain=%s crop_required=%s "
-            "state=%s crop=%s vocal=%s script=%s "
-            "flags=(w=%s m=%s s=%s sch=%s chem=%s kb=%s) "
-            "rephrased=%s missing=%s",
-            plan.get("is_complete"),
-            plan.get("domain"),
-            crop_required,
-            entities.get("state"),
-            entities.get("crop"),
-            plan.get("vocal_language"),
-            plan.get("script_language"),
-            plan.get("weather"),
-            plan.get("mandi"),
-            plan.get("soil"),
-            plan.get("schemes"),
-            plan.get("chemical_checker"),
-            plan.get("knowledge_base"),
-            plan.get("rephrased_query"),
-            plan.get("missing_info"),
+        log_event(
+            logger,
+            "planner.plan",
+            path="greeting" if plan.get("is_greeting") else "agriculture",
+            complete=bool(plan.get("is_complete")),
+            missing=plan.get("missing_info") or None,
+            domain=plan.get("domains") or plan.get("domain"),
+            state=entities.get("state"),
+            district=entities.get("district"),
+            crop=entities.get("crop"),
+            crop_required=crop_required,
+            search_gdb=bool(plan.get("knowledge_base")),
+            language=f"{plan.get('vocal_language')}/{plan.get('script_language')}",
+            query=plan.get("rephrased_query"),
         )
         res: dict[str, Any] = {"plan": plan}
         if stored_location and (not location or (location.get("latitude") is None and stored_location.get("latitude") is not None)):

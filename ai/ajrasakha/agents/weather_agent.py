@@ -9,6 +9,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel
 
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.config import MINIMAX_API_KEY, MINIMAX_BASE_URL, MINIMAX_MODEL, MINIMAX_TIMEOUT
 from ajrasakha.agents.llm_trace import trace_llm_error, trace_llm_request, trace_llm_response
 from ajrasakha.agents.prompts import WEATHER_CLASSIFICATION_PROMPT
@@ -195,7 +196,7 @@ async def weather(
             if geocode_result and geocode_result.get("latitude") and geocode_result.get("longitude"):
                 lat = geocode_result.get("latitude")
                 lon = geocode_result.get("longitude")
-                logger.info("weather_agent: forward geocoded address %r to %s, %s", address, lat, lon)
+                logger.debug("weather_agent: forward geocoded address %r to %s, %s", address, lat, lon)
 
         # Do not fall back to thread GPS coordinates from runtime config.
         # if lat is None or lon is None:
@@ -206,7 +207,7 @@ async def weather(
             return ""
             
         data_type = await classify_weather_query(query)
-        logger.info("MiniMax classified weather intent: %s", data_type)
+        log_event(logger, "weather.search", data_type=data_type, query=query)
         
         result = await fetch_api_weather(lat, lon, data_type)
         # Return empty string directly when API fails (empty string from fetch_api_weather)
