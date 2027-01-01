@@ -11,7 +11,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from ajrasakha.agents.agent_logging import log_event
+from ajrasakha.agents.agent_logging import log_detail, log_event
 from ajrasakha.agents.config import GOLDEN_SEARCH_URL
 from ajrasakha.agents.resolution_trace import trace_resolution
 from ajrasakha.agents.thread_trace import trace_event
@@ -170,6 +170,29 @@ def _summarize_result(normalized: dict) -> dict:
     }
 
 
+def _log_candidates(normalized: dict) -> None:
+    """One line per GDB question considered, then the answer that was used."""
+    audit = normalized.get("classification_audit") or {}
+    for number, item in enumerate(audit.get("evaluations") or [], start=1):
+        if not isinstance(item, dict):
+            continue
+        log_detail(
+            logger,
+            "gdb.candidate",
+            n=number,
+            score=item.get("similarity_score"),
+            relevance=item.get("relevance_decision"),
+            classification=item.get("classification"),
+            action=item.get("action"),
+            question=item.get("retrieved_question"),
+            reason=item.get("reason") or item.get("relevance_reason") or None,
+            question_id=item.get("question_id"),
+        )
+    chosen = normalized.get("exact_match") or normalized.get("similar_pair1") or {}
+    if chosen:
+        log_detail(logger, "gdb.answer", question=chosen.get("question"), answer=chosen.get("answer"))
+
+
 async def _call_golden_api(
     rephrased_query: str,
     crop: str,
@@ -301,6 +324,7 @@ async def gdb(
             duration_ms=round((time.monotonic() - started) * 1000),
             **_summarize_result(normalized),
         )
+        _log_candidates(normalized)
         return json.dumps(normalized)
 
     except httpx.HTTPStatusError as exc:

@@ -13,7 +13,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.constants import TAG_NOSTREAM
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 
-from ajrasakha.agents.agent_logging import log_event
+from ajrasakha.agents.agent_logging import log_detail, log_event
 from ajrasakha.agents.answer_footers import build_expert_queue_content, finalize_synthesis_answer
 from ajrasakha.agents.bodhan_translate import split_into_chunks, translate_with_bodhan
 from ajrasakha.agents.config import (
@@ -171,6 +171,7 @@ async def _translate_body(
     translated = await translate_with_bodhan(text, vocal_language, script_language)
     if translated:
         trace_event("translate_bodhan", output=translated[:1500], vocal=vocal_language)
+        log_detail(logger, "translate.output", provider="bodhan", language=vocal_language, output=translated)
         return translated
 
     # Whole answers make MiniMax spend its token limit on thinking and return nothing, so
