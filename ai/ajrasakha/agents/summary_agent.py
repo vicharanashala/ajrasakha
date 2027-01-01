@@ -98,7 +98,7 @@ async def summarize_history(state: SummaryState) -> dict:
     return {"summary": summary}
 
 
-builder = StateGraph(SummaryState, output=SummaryOutputState)
+builder = StateGraph(SummaryState, output_schema=SummaryOutputState)
 builder.add_node("summarize", with_thread_logging(summarize_history, "summarize"))
 builder.add_edge(START, "summarize")
 builder.add_edge("summarize", END)

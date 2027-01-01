@@ -15,8 +15,8 @@ LOGGER = logging.getLogger("ajrasakha.agents.tests.agent_logging")
 CONFIG = {"configurable": {"thread_id": "thread-node"}}
 
 
-def _access_record(url: str, status: int) -> logging.LogRecord:
-    msg = {"event": "GET", "http": {"url": url, "status_code": status}}
+def _access_record(url: str, status: int, method: str = "GET") -> logging.LogRecord:
+    msg = {"event": method, "http": {"url": url, "status_code": status, "method": method}}
     return logging.LogRecord("app.access_logs", logging.INFO, "f.py", 1, msg, None, None)
 
 
@@ -39,11 +39,35 @@ def test_log_event_truncates_long_values_and_keeps_percent_signs(caplog):
 
 
 @pytest.mark.parametrize(
-    ("url", "status", "kept"),
-    [("/ready", 200, False), ("/health?x=1", 200, False), ("/ready", 503, True), ("/threads/1/state", 200, True)],
+    ("url", "status", "method", "kept"),
+    [
+        ("/ready", 200, "GET", False),
+        ("/health?x=1", 200, "GET", False),
+        ("/ready", 503, "GET", True),
+        ("/threads/1/state", 200, "GET", False),
+        ("/threads/1/state", 404, "GET", True),
+        ("/threads/1/runs/stream", 200, "POST", True),
+        ("/embed", 404, "POST", True),
+    ],
 )
-def test_filter_drops_only_successful_health_checks(url, status, kept):
-    assert al.ServerLogFilter().filter(_access_record(url, status)) is kept
+def test_filter_drops_only_successful_reads(url, status, method, kept):
+    record = _access_record(url, status, method)
+    assert al.ServerLogFilter().filter(record) is kept
+    assert al.ServerLogFilter(show_server=True).filter(record) is True
+
+
+@pytest.mark.parametrize(
+    ("level", "msg", "kept"),
+    [
+        (logging.INFO, {"event": "Scheduling run"}, False),
+        (logging.ERROR, {"event": "Run failed"}, True),
+        (logging.WARNING, {"event": "Dropped reserved keys from a client run config", "keys": ["thread_id"]}, False),
+        (logging.WARNING, {"event": "Dropped reserved keys from a client run config", "keys": ["user_id"]}, True),
+    ],
+)
+def test_filter_hides_aegra_internals_but_not_its_problems(level, msg, kept):
+    record = logging.LogRecord("aegra_api.services.x", level, "f.py", 1, msg, None, None)
+    assert al.ServerLogFilter().filter(record) is kept
 
 
 def test_filter_hides_trace_blocks_unless_enabled():
@@ -156,3 +180,33 @@ def test_raw_tool_data_goes_to_the_trace_logger_and_is_capped(caplog):
     record = caplog.records[0]
     assert record.name == al.TRACE_LOGGER_NAME
     assert len(record.getMessage()) < 8200
+
+
+def test_llm_output_is_one_readable_line_and_skips_the_thread_log(caplog):
+    from ajrasakha.agents.llm_trace import trace_llm_response
+
+    with caplog.at_level(logging.INFO, logger="ajrasakha.agents"):
+        trace_llm_response("sanitizer", output='```json\n{"score": 0.9, "note": null}\n```', reasoning="close match")
+    block, line = caplog.records
+    assert block.name == al.TRACE_LOGGER_NAME
+    assert line.getMessage() == 'llm.output stage=sanitizer reasoning="close match" output={"score": 0.9}'
+    assert al.ServerLogFilter().filter(line) is True
+    assert tl.ThreadLogFilter().filter(line) is False
+    assert tl.ThreadLogFilter().filter(block) is True
+
+
+def test_every_gdb_candidate_and_the_answer_are_logged(caplog):
+    from ajrasakha.agents import gdb_agent
+
+    with caplog.at_level(logging.INFO, logger=gdb_agent.logger.name):
+        gdb_agent._log_candidates({
+            "similar_pair1": {"question": "q2", "answer": "a" * 1000},
+            "classification_audit": {"evaluations": [
+                {"retrieved_question": "q1", "similarity_score": 0.8, "classification": "PARTIALLY_COVERED", "reason": "no dose"},
+                {"retrieved_question": "q2", "similarity_score": 0.9, "relevance_reason": "same pest", "reason": ""},
+            ]},
+        })
+    assert [r.agent_event for r in caplog.records] == ["gdb.candidate", "gdb.candidate", "gdb.answer"]
+    assert caplog.records[0].agent_fields["reason"] == "no dose"
+    assert caplog.records[1].agent_fields["reason"] == "same pest"
+    assert "a" * 1000 in caplog.records[2].getMessage()

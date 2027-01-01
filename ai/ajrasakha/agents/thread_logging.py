@@ -27,7 +27,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_config
 from langgraph.errors import GraphBubbleUp
 
-from ajrasakha.agents.agent_logging import log_event
+from ajrasakha.agents.agent_logging import log_detail, log_event
 from ajrasakha.agents.config import resolve_thread_id
 from ajrasakha.agents.thread_log_mongo import (
     mongo_thread_log_enabled,
@@ -74,6 +74,8 @@ class ThreadLogFilter(logging.Filter):
     """Keep only ajrasakha application loggers in per-thread files."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if getattr(record, "agent_detail", False):  # the trace blocks have it in full
+            return False
         return record.name.startswith(_THREAD_LOG_LOGGER_PREFIX)
 
 
@@ -364,6 +366,7 @@ def end_conversation_turn(
         duration_ms=_elapsed_ms(started) if started is not None else None,
         reply_chars=len(bot_message or ""),
     )
+    log_detail(logger, "turn.reply", reply=bot_message or "(empty)")
 
     block = f"""
 ── bot reply (turn {turn}) | outcome={outcome} | {ts} ───────────────────────────
