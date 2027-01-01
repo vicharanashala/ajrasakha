@@ -1,7 +1,22 @@
 name: AjraSakha Backend Production Deployment
+run-name: Reviewer → ${{ inputs.target }} (${{ github.ref_name }})
 
+# Builds the reviewer image, then deploys it to the VM picked in "Where to deploy".
+# Each GitHub environment (staging, production) needs these secrets:
+#   DEPLOY_HOST, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS
+# The key can only run /usr/local/bin/deploy-reviewer on the VM. That script sets the image tag in
+# compose.yaml, restarts the reviewer, and rolls back if it does not become healthy.
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Where to deploy
+        type: choice
+        options:
+          - staging
+          - production
+        default: staging
+        required: true
 
 permissions:
   contents: write
@@ -56,9 +71,37 @@ jobs:
             VITE_FESTIVE_THEME=${{ vars.VITE_FESTIVE_THEME || 'auto' }}
           push: true
           platforms: linux/amd64
+          # :latest moves only for production builds.
           tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKER_IMAGE }}:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.DOCKER_IMAGE }}:${{ github.sha }}
+            ${{ inputs.target == 'production' && format('{0}/{1}:latest', secrets.DOCKERHUB_USERNAME, env.DOCKER_IMAGE) || '' }}
+
+  deploy:
+    name: Deploy to ${{ inputs.target }} VM
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: {}
+    environment: ${{ inputs.target }}
+    concurrency:
+      group: reviewer-deploy-${{ inputs.target }}
+      cancel-in-progress: false
+
+    steps:
+      - name: Deploy over SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          : "${DEPLOY_HOST:?secret is not set for this environment}"
+          : "${DEPLOY_SSH_KEY:?secret is not set for this environment}"
+          : "${DEPLOY_KNOWN_HOSTS:?secret is not set for this environment}"
+          install -m 700 -d ~/.ssh
+          (umask 077; printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_ed25519)
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
+            -o ServerAliveInterval=15 "root@$DEPLOY_HOST" "$GITHUB_SHA"
 
   # Cloud Run deployment is disabled. Uncomment this job (and the GCP_* env and id-token permission above) to deploy again.
   # deploy_production:
