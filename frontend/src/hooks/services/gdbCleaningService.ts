@@ -2,6 +2,7 @@ import { apiFetch, getAuthToken } from "../api/api-fetch";
 import { env } from "@/config/env";
 import { libraryDocumentUrl } from "@/features/gdb-cleaning/libraryDocument";
 import type {
+  GdbAction,
   GdbStatus,
   IGdbHistoryEntry,
   IGdbCleaningItem,
@@ -40,6 +41,9 @@ export type IGdbSummary = Record<GdbStatus, number> & { total: number; pushed: n
 
 export interface IGdbHistoryParams extends IGdbRange {
   scope?: "mine" | "all";
+  // one person's actions; takes the place of scope
+  userId?: string;
+  action?: GdbAction;
   page?: number;
   limit?: number;
 }
@@ -51,6 +55,24 @@ export interface IGdbHistoryResponse {
   page: number;
   limit: number;
   answersHandled: number;
+}
+
+export interface IGdbPerson {
+  userId: string;
+  name: string;
+}
+
+export interface IGdbPushesParams extends IGdbRange {
+  scope?: "mine" | "all";
+  userId?: string;
+}
+
+// answers pushed by one person on one day (India time), counted as the Pushed card counts them
+export interface IGdbPushesByDay {
+  userId: string | null;
+  userName: string | null;
+  day: string;
+  count: number;
 }
 
 export interface IGdbFilterOptions {
@@ -116,10 +138,31 @@ class GdbCleaningService {
       query.append("to", params.to);
     }
     if (params.scope) query.append("scope", params.scope);
+    if (params.userId) query.append("userId", params.userId);
+    if (params.action) query.append("action", params.action);
     if (params.page) query.append("page", params.page.toString());
     if (params.limit) query.append("limit", params.limit.toString());
     const response = await apiFetch<IGdbHistoryResponse>(`${this._baseUrl}/history?${query.toString()}`);
     if (!response) throw new Error("Failed to load the history: No response received");
+    return response;
+  }
+
+  async historyPeople(): Promise<IGdbPerson[]> {
+    const response = await apiFetch<IGdbPerson[]>(`${this._baseUrl}/history/people`);
+    if (!response) throw new Error("Failed to load the people: No response received");
+    return response;
+  }
+
+  async pushesByDay(params: IGdbPushesParams): Promise<IGdbPushesByDay[]> {
+    const query = new URLSearchParams();
+    if (params.from && params.to) {
+      query.append("from", params.from);
+      query.append("to", params.to);
+    }
+    if (params.scope) query.append("scope", params.scope);
+    if (params.userId) query.append("userId", params.userId);
+    const response = await apiFetch<IGdbPushesByDay[]>(`${this._baseUrl}/pushes-by-day?${query.toString()}`);
+    if (!response) throw new Error("Failed to load the pushes by day: No response received");
     return response;
   }
 

@@ -5,7 +5,7 @@ import {
   GdbCleaningStatus,
   IGdbCleaning,
 } from '#root/shared/interfaces/models.js';
-import {IGdbCleaningRepository} from '#root/shared/database/interfaces/IGdbCleaningRepository.js';
+import {IGdbCleaningRepository, IGdbHistoryFilters} from '#root/shared/database/interfaces/IGdbCleaningRepository.js';
 import {IAnswerRepository} from '#root/shared/database/interfaces/IAnswerRepository.js';
 import {IUserRepository} from '#root/shared/database/interfaces/IUserRepository.js';
 import {IQuestionRepository} from '#root/shared/database/interfaces/IQuestionRepository.js';
@@ -102,8 +102,23 @@ class FakeRepository implements IGdbCleaningRepository {
 
   async addHistory() {}
 
-  async listHistory() {
+  lastHistoryFilters: IGdbHistoryFilters | null = null;
+  historyUserIds: ObjectId[] = [];
+  pushRows: {userId: ObjectId | null; day: string; count: number}[] = [];
+  lastPushArgs: unknown[] = [];
+
+  async listHistory(filters: IGdbHistoryFilters) {
+    this.lastHistoryFilters = filters;
     return {rows: [], totalCount: 0, answers: 0};
+  }
+
+  async listHistoryUserIds() {
+    return this.historyUserIds;
+  }
+
+  async countPushesByDay(from?: Date, to?: Date, userId?: string) {
+    this.lastPushArgs = [from, to, userId];
+    return this.pushRows;
   }
 
   async countInRange() {
@@ -339,6 +354,88 @@ describe('GdbCleaningService', () => {
     const stored = await service.get(todo.answerId.toString());
     expect(stored.question).toBe('How to control stem borer in paddy?');
     expect(stored.questionChanged).toBe(false);
+  });
+});
+
+describe('GdbCleaningService history filters and pushes by day', () => {
+  const me = new ObjectId();
+  const asha = new ObjectId();
+  const ravi = new ObjectId();
+  let repo: FakeRepository;
+  let service: GdbCleaningService;
+
+  beforeEach(() => {
+    repo = new FakeRepository([]);
+    const people = [
+      {_id: asha, firstName: 'Asha', lastName: 'K'},
+      {_id: ravi, firstName: 'Ravi', lastName: null},
+    ];
+    service = new GdbCleaningService(
+      repo,
+      {} as IAnswerRepository,
+      {} as IAnswerApprovalService,
+      {
+        getUsersByIds: async (ids: string[]) =>
+          people.filter(p => ids.includes(p._id.toString())),
+      } as unknown as IUserRepository,
+      {} as IQuestionRepository,
+      {} as IQuestionService,
+      {} as IAuditTrailsService,
+    );
+  });
+
+  it('shows only my actions unless everyone or one person is chosen', async () => {
+    await service.history({}, me.toString());
+    expect(repo.lastHistoryFilters?.userId).toBe(me.toString());
+    await service.history({scope: 'all'}, me.toString());
+    expect(repo.lastHistoryFilters?.userId).toBeUndefined();
+    await service.history({scope: 'mine', userId: asha.toString()}, me.toString());
+    expect(repo.lastHistoryFilters?.userId).toBe(asha.toString());
+  });
+
+  it('passes the action filter on', async () => {
+    await service.history({scope: 'all', action: 'pushed'}, me.toString());
+    expect(repo.lastHistoryFilters?.action).toBe('pushed');
+  });
+
+  it('lists the people in the history by name, with the id when a name is missing', async () => {
+    const stranger = new ObjectId();
+    repo.historyUserIds = [ravi, asha, stranger];
+    const people = await service.historyPeople();
+    expect(people.map(p => p.name)).toEqual(['Asha K', 'Ravi', stranger.toString()].sort((a, b) => a.localeCompare(b)));
+  });
+
+  it('counts pushes by person and day with their names', async () => {
+    repo.pushRows = [
+      {userId: asha, day: '2026-12-30', count: 3},
+      {userId: null, day: '2026-10-24', count: 2},
+    ];
+    const rows = await service.pushesByDay(
+      {
+        from: '2026-12-29T18:30:00.000Z',
+        to: '2026-12-31T18:29:59.999Z',
+        userId: asha.toString(),
+      },
+      me.toString(),
+    );
+    expect(rows).toEqual([
+      {userId: asha.toString(), userName: 'Asha K', day: '2026-12-30', count: 3},
+      {userId: null, userName: null, day: '2026-10-24', count: 2},
+    ]);
+    expect(repo.lastPushArgs[2]).toBe(asha.toString());
+  });
+
+  it('counts everyone\'s pushes by default and only mine with scope mine', async () => {
+    await service.pushesByDay({}, me.toString());
+    expect(repo.lastPushArgs[2]).toBeUndefined();
+    await service.pushesByDay({scope: 'mine'}, me.toString());
+    expect(repo.lastPushArgs[2]).toBe(me.toString());
+  });
+
+  it('needs both dates for pushes by day', async () => {
+    await expect(service.pushesByDay({from: '2026-12-29T18:30:00.000Z'}, me.toString())).rejects.toThrow(
+      'Give both the start and the end date',
+    );
   });
 });
 

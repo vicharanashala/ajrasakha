@@ -44,6 +44,8 @@ export interface GdbHistoryRow {
 export interface IGdbHistoryFilters {
   /** only this reviewer's actions; leave out for everyone's */
   userId?: string;
+  /** only this kind of action */
+  action?: GdbCleaningAction;
   from?: Date;
   to?: Date;
   page: number;
@@ -102,6 +104,16 @@ export interface IGdbCleaningRepository {
     totalCount: number;
     answers: number;
   }>;
+
+  /** Everyone who has done anything on the page. */
+  listHistoryUserIds(): Promise<ObjectId[]>;
+
+  /** Pushed answers by the reviewer who pushed them and the day (India time) of the push, as the Pushed card counts them. */
+  countPushesByDay(
+    from?: Date,
+    to?: Date,
+    userId?: string,
+  ): Promise<{userId: ObjectId | null; day: string; count: number}[]>;
 
   /** Fixed, dismissed and pushed answers: all of them, or only those decided or pushed between two dates. */
   countInRange(

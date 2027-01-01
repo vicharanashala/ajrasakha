@@ -36,6 +36,9 @@ import {
   GdbCleaningListQuery,
   GdbHistoryQuery,
   GdbHistoryResponse,
+  GdbPerson,
+  GdbPushesByDay,
+  GdbPushesByDayQuery,
   IGdbCleaningService,
 } from '../interfaces/IGdbCleaningService.js';
 import {
@@ -315,25 +318,57 @@ export class GdbCleaningService implements IGdbCleaningService {
     };
   }
 
+  // reviewers' names by id; an unknown id gets null
+  private async names(userIds: string[]) {
+    const ids = [...new Set(userIds)];
+    const users = ids.length
+      ? await this.userRepository.getUsersByIds(ids, undefined, {firstName: 1, lastName: 1})
+      : [];
+    const byId = new Map(
+      users.map(u => [String(u._id), [u.firstName, u.lastName].filter(Boolean).join(' ').trim()]),
+    );
+    return (id: string) => byId.get(id) || null;
+  }
+
+  async historyPeople(): Promise<GdbPerson[]> {
+    const ids = (await this.repository.listHistoryUserIds()).map(id => id.toString());
+    const nameOf = await this.names(ids);
+    return ids
+      .map(id => ({userId: id, name: nameOf(id) ?? id}))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async pushesByDay(query: GdbPushesByDayQuery, userId: string): Promise<GdbPushesByDay[]> {
+    const {from, to} = GdbCleaningService.period(query.from, query.to);
+    const rows = await this.repository.countPushesByDay(
+      from,
+      to,
+      query.userId ?? (query.scope === 'mine' ? userId : undefined),
+    );
+    const nameOf = await this.names(
+      rows.flatMap(row => (row.userId ? [row.userId.toString()] : [])),
+    );
+    return rows.map(row => ({
+      userId: row.userId?.toString() ?? null,
+      userName: row.userId ? nameOf(row.userId.toString()) : null,
+      day: row.day,
+      count: row.count,
+    }));
+  }
+
   async history(query: GdbHistoryQuery, userId: string): Promise<GdbHistoryResponse> {
     const page = query.page ?? 1;
     const limit = query.limit ?? DEFAULT_LIMIT;
     const {from, to} = GdbCleaningService.period(query.from, query.to);
     const {rows, totalCount, answers} = await this.repository.listHistory({
-      userId: query.scope === 'all' ? undefined : userId,
+      userId: query.userId ?? (query.scope === 'all' ? undefined : userId),
+      action: query.action,
       from,
       to,
       page,
       limit,
     });
-    const ids = [...new Set(rows.map(row => row.userId.toString()))];
-    const users = ids.length
-      ? await this.userRepository.getUsersByIds(ids, undefined, {firstName: 1, lastName: 1})
-      : [];
-    const nameOf = (id: string) => {
-      const user = users.find(u => String(u._id) === id);
-      return user ? [user.firstName, user.lastName].filter(Boolean).join(' ') : null;
-    };
+    const nameOf = await this.names(rows.map(row => row.userId.toString()));
     return {
       entries: rows.map(row => ({
         answerId: row.answerId.toString(),

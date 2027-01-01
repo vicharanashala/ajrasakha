@@ -278,6 +278,9 @@ export class GdbCleaningRepository implements IGdbCleaningRepository {
       if (filters.userId) {
         match['history.userId'] = GdbCleaningRepository.toObjectId(filters.userId);
       }
+      if (filters.action) {
+        match['history.action'] = filters.action;
+      }
       if (filters.from && filters.to) {
         match['history.at'] = {$gte: filters.from, $lte: filters.to};
       }
@@ -323,6 +326,61 @@ export class GdbCleaningRepository implements IGdbCleaningRepository {
       if (error instanceof BadRequestError) throw error;
       throw new InternalServerError(
         `Failed to load the history: ${error.message}`,
+      );
+    }
+  }
+
+  async listHistoryUserIds(): Promise<ObjectId[]> {
+    try {
+      if (!this.collection) await this.init();
+      const ids = await this.collection.distinct('history.userId');
+      return (ids as (ObjectId | null)[]).filter((id): id is ObjectId => Boolean(id));
+    } catch (error: any) {
+      throw new InternalServerError(
+        `Failed to load the people in the history: ${error.message}`,
+      );
+    }
+  }
+
+  async countPushesByDay(
+    from?: Date,
+    to?: Date,
+    userId?: string,
+  ): Promise<{userId: ObjectId | null; day: string; count: number}[]> {
+    try {
+      if (!this.collection) await this.init();
+      const match: Record<string, unknown> =
+        from && to ? {pushedAt: {$gte: from, $lte: to}} : {pushedAt: {$ne: null}};
+      if (userId) match.pushedBy = GdbCleaningRepository.toObjectId(userId);
+      const rows = await this.collection
+        .aggregate<{_id: {userId: ObjectId | null; day: string}; count: number}>([
+          {$match: match},
+          {
+            $group: {
+              _id: {
+                userId: '$pushedBy',
+                day: {
+                  $dateToString: {
+                    format: '%Y-%m-%d',
+                    date: '$pushedAt',
+                    timezone: 'Asia/Kolkata',
+                  },
+                },
+              },
+              count: {$sum: 1},
+            },
+          },
+        ])
+        .toArray();
+      return rows.map(row => ({
+        userId: row._id.userId ?? null,
+        day: row._id.day,
+        count: row.count,
+      }));
+    } catch (error: any) {
+      if (error instanceof BadRequestError) throw error;
+      throw new InternalServerError(
+        `Failed to count the pushes by day: ${error.message}`,
       );
     }
   }
