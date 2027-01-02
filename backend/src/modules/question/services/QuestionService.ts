@@ -711,6 +711,7 @@ export class QuestionService extends BaseService implements IQuestionService {
       const popContextFromBody = body.popContext;
       const toolsUsed = body.tools_used || [];
       const isTrainingQuestion = body.isTrainingQuestion === true;
+      const isAgri = body.is_agri;
 
       body = normalizeKeysToLower(body);
       let {
@@ -849,6 +850,7 @@ export class QuestionService extends BaseService implements IQuestionService {
           ...(source !== 'AGRI_EXPERT' && { originalQuestion: originalquestion }),
           ...(messageId && { messageId }),
           ...(threadId && { threadId }),
+          ...(typeof isAgri === 'boolean' && { is_agri: isAgri }),
           ...(referenceQuestionDetails?.length && { referenceQuestionDetails }),
           ...(popContext && { popContext }),
         };
@@ -1024,6 +1026,18 @@ export class QuestionService extends BaseService implements IQuestionService {
             });
             return;
           }
+
+          // The farmer chat already decided this is not an agriculture question, so
+          // skip the dynamic / duplicate checks, expert allocation and notifications.
+          if (baseQuestion.is_agri === false) {
+            logData.outcome = 'NON_AGRI_FROM_CHAT';
+            chatbotSimilarityLogger.warn('ADD_QUESTION_LOG', logData);
+            await this.questionRepo.updateQuestion(questionId, {
+              status: 'non_agri',
+            });
+            return;
+          }
+
           const toolsUsed = baseQuestion?.details?.tools_used ?? [];
           const hasKnowledgeBase = toolsUsed.includes('knowledge_base');
           const hasDynamicTool = toolsUsed.some(

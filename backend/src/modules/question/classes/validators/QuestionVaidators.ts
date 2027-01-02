@@ -586,6 +586,16 @@ class AddQuestionBodyDto {
   @IsBoolean()
   isTrainingQuestion?: boolean;
 
+  /** Farmer chat's agriculture decision (AJRASAKHA / WHATSAPP uploads). */
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+    return value;
+  })
+  @IsBoolean()
+  is_agri?: boolean;
+
   /**
    * Question Collection bulk ingestion field.
    * When present, the request is routed to the Question Collection handler.

@@ -201,6 +201,10 @@ export interface IQuestion {
    *  its original status (e.g. 'dynamic', 'in-review', 'open') when unheld. */
   previousStatus?: QuestionStatus | null;
   isTesting?: boolean;
+  /** Farmer chat's agriculture decision. false → routed to the Non-Agri tab;
+   *  missing (older chat versions, other sources) → the AI check in the duplicate
+   *  pipeline decides. */
+  is_agri?: boolean;
   messageId?: string;
   threadId?: string;
   /** Wall-clock moment the current hold segment started (SLA timer freezes until unhold). */
