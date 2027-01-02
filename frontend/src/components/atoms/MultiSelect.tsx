@@ -2,6 +2,15 @@ import React from "react";
 import { ChevronUp, ChevronDown } from "lucide-react";
 import { Input } from "./input";
 
+/** Opt-in: search and paging are handled by the caller (e.g. against an API). */
+export interface MultiSelectServerSearch {
+  onSearchChange: (query: string) => void;
+  hasMore: boolean;
+  onLoadMore: () => void;
+  isLoading: boolean;
+  isLoadingMore: boolean;
+}
+
 interface MultiSelectItem {
   value: string;
   label: React.ReactNode;
@@ -16,6 +25,7 @@ interface MultiSelectProps {
   headerSlot?: React.ReactNode;
   direction?: "up" | "down";
   searchable?: boolean;
+  serverSearch?: MultiSelectServerSearch;
 }
 
 export const MultiSelect = ({
@@ -27,6 +37,7 @@ export const MultiSelect = ({
   headerSlot,
   direction = "down",
   searchable = false,
+  serverSearch,
 }: MultiSelectProps) => {
   const [open, setOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
@@ -58,6 +69,20 @@ export const MultiSelect = ({
     }
   }, [open]);
 
+  const onSearchChange = serverSearch?.onSearchChange;
+  React.useEffect(() => {
+    onSearchChange?.(searchQuery);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [searchQuery, onSearchChange]);
+
+  const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    if (!serverSearch?.hasMore || serverSearch.isLoadingMore) return;
+    const el = event.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) {
+      serverSearch.onLoadMore();
+    }
+  };
+
   const getSearchText = (label: React.ReactNode): string => {
     if (typeof label === "string" || typeof label === "number") {
       return String(label);
@@ -86,7 +111,7 @@ export const MultiSelect = ({
     : `${selected.length} selected`;
 
   const normalizedSearchQuery = searchable ? searchQuery.trim().toLowerCase() : "";
-  const visibleItems = normalizedSearchQuery
+  const visibleItems = normalizedSearchQuery && !serverSearch
     ? items.filter((item) =>
         `${item.value} ${getSearchText(item.label)}`
           .toLowerCase()
@@ -150,7 +175,7 @@ export const MultiSelect = ({
             <ChevronUp className="h-3.5 w-3.5" />
           </div>
 
-          <div ref={scrollRef} className="max-h-64 overflow-y-auto overflow-x-hidden [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+          <div ref={scrollRef} onScroll={handleScroll} className="max-h-64 overflow-y-auto overflow-x-hidden [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
             {visibleItems.map((item) => {
               const isSelected = selected.includes(item.value);
               return (
@@ -175,6 +200,24 @@ export const MultiSelect = ({
                 </button>
               );
             })}
+            {serverSearch &&
+              (serverSearch.isLoading || serverSearch.isLoadingMore ? (
+                <p className="px-3 py-2 text-center text-xs text-muted-foreground">
+                  Loading...
+                </p>
+              ) : serverSearch.hasMore ? (
+                <button
+                  type="button"
+                  onClick={serverSearch.onLoadMore}
+                  className="w-full px-3 py-2 text-center text-xs text-primary hover:underline"
+                >
+                  Load more
+                </button>
+              ) : visibleItems.length === 0 ? (
+                <p className="px-3 py-2 text-center text-xs text-muted-foreground">
+                  No results found
+                </p>
+              ) : null)}
           </div>
 
           <div

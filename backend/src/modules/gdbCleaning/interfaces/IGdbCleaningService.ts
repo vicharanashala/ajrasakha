@@ -45,6 +45,9 @@ export interface GdbHistoryQuery {
   from?: string;
   to?: string;
   scope?: 'mine' | 'all';
+  /** one reviewer's actions; takes the place of scope */
+  userId?: string;
+  action?: GdbCleaningAction;
   page?: number;
   limit?: number;
 }
@@ -57,6 +60,27 @@ export interface GdbHistoryEntry {
   userId: string;
   userName: string | null;
   details: Record<string, unknown> | null;
+}
+
+export interface GdbPerson {
+  userId: string;
+  name: string;
+}
+
+export interface GdbPushesByDayQuery {
+  from?: string;
+  to?: string;
+  scope?: 'mine' | 'all';
+  /** one reviewer's pushes; takes the place of scope */
+  userId?: string;
+}
+
+export interface GdbPushesByDay {
+  userId: string | null;
+  userName: string | null;
+  /** YYYY-MM-DD in India time */
+  day: string;
+  count: number;
 }
 
 export interface GdbHistoryResponse {
@@ -98,6 +122,12 @@ export interface IGdbCleaningService {
     query: GdbHistoryQuery,
     userId: string,
   ): Promise<GdbHistoryResponse>;
+
+  /** Everyone who has done anything on the page, by name, for the Person filter. */
+  historyPeople(): Promise<GdbPerson[]>;
+
+  /** Answers pushed, by who pushed them and the day (India time), as the Pushed card counts them. */
+  pushesByDay(query: GdbPushesByDayQuery, userId: string): Promise<GdbPushesByDay[]>;
 
   filterOptions(): Promise<{
     states: string[];

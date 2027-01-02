@@ -15,6 +15,7 @@
     "build": "pnpm run build:testers-dashboard && tsc",
     "generate": "plop",
     "test": "vitest --ui",
+    "test:backend": "node ../testing/runners/backend-runner.js",
     "test:watch": "vitest run --watch",
     "test:testers-dashboard": "vitest run -c ../testers-dashboard/backend/vite.config.ts",
     "test:ci": "vitest run --coverage --reporter=html && pnpm run test:testers-dashboard",

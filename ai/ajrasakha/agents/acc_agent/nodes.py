@@ -1,8 +1,11 @@
 import asyncio
 import json
+import logging
 import re
+import time
 
 from langchain_core.messages import SystemMessage, HumanMessage
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.config import get_minimax_chat_model
 from ajrasakha.agents.acc_agent.state import AccAgentState
 from ajrasakha.agents.acc_agent.extraction import (
@@ -25,6 +28,8 @@ from ajrasakha.agents.schemes_agent import schemes
 from ajrasakha.agents.location_context import forward_geocode
 from ajrasakha.agents.answer_footers import collect_all_sources, FOOTER_SEPARATOR
 
+
+logger = logging.getLogger(__name__)
 
 _TOOL_DOMAINS = {
     "weather": {"Climate, Weather & Stress Management"},
@@ -180,8 +185,24 @@ async def extract_node(state: AccAgentState):
             extraction_update["final_answers"] = []
             extraction_update["final_answer"] = None
         
+        log_event(
+            logger,
+            "acc.extracted",
+            type=extraction_type,
+            state=normalized_state,
+            district=normalized_district,
+            queries=len(extraction_update.get("extracted_queries") or []),
+        )
         return extraction_update
     except Exception as e:
+        log_event(
+            logger,
+            "acc.extract_failed",
+            level=logging.ERROR,
+            exc_info=e,
+            type=extraction_type,
+            error=f"{type(e).__name__}: {e}",
+        )
         if extraction_type == "farmer_details":
             return {
                 "extraction_type": extraction_type,
@@ -230,9 +251,16 @@ async def planner_node(state: AccAgentState):
                         normalized.append(tool_lower)
                 if normalized:
                     selected_tools = normalized
-    except Exception:
-        pass  # Keep default
-    
+    except Exception as e:  # Keep default
+        log_event(
+            logger,
+            "acc.plan_unreadable",
+            level=logging.WARNING,
+            using=selected_tools,
+            error=f"{type(e).__name__}: {e}",
+        )
+
+    log_event(logger, "acc.plan", tools=selected_tools)
     return {"selected_tools": selected_tools}
 
 async def tool_execution_node(state: AccAgentState):
@@ -342,11 +370,34 @@ async def tool_execution_node(state: AccAgentState):
                 })
             return f"Error: Unsupported tool {tool}"
         except Exception as e:
+            log_event(
+                logger,
+                "acc.tool_failed",
+                level=logging.ERROR,
+                exc_info=e,
+                tool=tool,
+                query=query_text,
+                error=f"{type(e).__name__}: {e}",
+            )
             return f"Error: {str(e)}"
+
+    async def timed_call(index: int, tool: str, query: dict) -> str:
+        started = time.monotonic()
+        result = await call_tool(tool, query)
+        log_event(
+            logger,
+            "acc.tool_done",
+            query_index=index,
+            tool=tool,
+            ok=not str(result).startswith("Error:"),
+            duration_ms=round((time.monotonic() - started) * 1000),
+            chars=len(str(result)),
+        )
+        return result
 
     async def execute_query(index: int, query: dict) -> dict:
         tools = _tools_for_query(query, selected_tools)
-        results = await asyncio.gather(*(call_tool(tool, query) for tool in tools))
+        results = await asyncio.gather(*(timed_call(index, tool, query) for tool in tools))
         return {
             "query_index": index,
             "query": query,

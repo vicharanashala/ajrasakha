@@ -23,6 +23,7 @@ export const useUpdateCrop = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["crops"] });
+      queryClient.invalidateQueries({ queryKey: ["normalisedCropsList"] });
     },
   });
 };

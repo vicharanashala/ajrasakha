@@ -32,6 +32,8 @@ from typing import Optional
 import httpx
 from dotenv import load_dotenv
 
+from ajrasakha.agents.agent_logging import log_event
+
 load_dotenv()
 
 logger = logging.getLogger(__name__)
@@ -150,10 +152,7 @@ async def _google_geocode(
             lat = float(loc["lat"])
             lng = float(loc["lng"])
             formatted = results[0].get("formatted_address", query)
-            logger.info(
-                "Google Geocoding resolved %r -> lat=%s, lng=%s (%s)",
-                query, lat, lng, formatted,
-            )
+            log_event(logger, "geocode.resolved", provider="google", query=query, lat=lat, lng=lng)
             return lat, lng, formatted
 
         logger.warning(
@@ -192,7 +191,7 @@ async def _nominatim_geocode(
             lat = float(item["lat"])
             lng = float(item["lon"])
             display_name = item.get("display_name", query)
-            logger.info("Nominatim free-form resolved %r -> lat=%s, lng=%s", query, lat, lng)
+            log_event(logger, "geocode.resolved", provider="nominatim", query=query, lat=lat, lng=lng)
             return lat, lng, display_name
     except Exception as exc:
         logger.warning("Nominatim free-form lookup failed for %r: %s", query, exc)
@@ -215,7 +214,7 @@ async def _nominatim_geocode(
                 lat = float(item["lat"])
                 lng = float(item["lon"])
                 display_name = item.get("display_name", query)
-                logger.info("Nominatim structured resolved %r -> lat=%s, lng=%s", query, lat, lng)
+                log_event(logger, "geocode.resolved", provider="nominatim_structured", query=query, lat=lat, lng=lng)
                 return lat, lng, display_name
         except Exception as exc:
             logger.warning("Nominatim structured lookup failed for %r: %s", query, exc)
@@ -237,7 +236,7 @@ def _state_center_fallback(
     entry = _STATE_CENTER_COORDINATES.get(key)
     if entry:
         lat, lng, name = entry
-        logger.info("State-centre fallback for %r -> lat=%s, lng=%s (%s)", state, lat, lng, name)
+        log_event(logger, "geocode.resolved", provider="state_centre", query=state, lat=lat, lng=lng)
         return lat, lng, name
     return None, None, None
 
@@ -282,7 +281,7 @@ async def get_lat_long(
         return None, None, None
 
     query = _build_query_string(district, subdistrict, state)
-    logger.info("get_lat_long: resolving query=%r", query)
+    logger.debug("get_lat_long: resolving query=%r", query)
 
     # --- Strategy 1: Google ---
     lat, lng, name = await _google_geocode(query, timeout=timeout)

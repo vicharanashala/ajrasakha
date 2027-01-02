@@ -6,6 +6,7 @@ import {
   type IGdbFlagEdit,
   type IGdbHistoryParams,
   type IGdbListParams,
+  type IGdbPushesParams,
   type IGdbRange,
 } from "@/hooks/services/gdbCleaningService";
 import type { IGdbCleaningItem, IGdbDraft, IGdbSource } from "@/features/gdb-cleaning/types";
@@ -30,6 +31,20 @@ export const useGdbHistory = (params: IGdbHistoryParams) =>
   useQuery({
     queryKey: [KEY, "history", params],
     queryFn: () => gdbCleaningService.history(params),
+    placeholderData: keepPreviousData,
+  });
+
+export const useGdbHistoryPeople = () =>
+  useQuery({
+    queryKey: [KEY, "history", "people"],
+    queryFn: () => gdbCleaningService.historyPeople(),
+    staleTime: 1000 * 60 * 5,
+  });
+
+export const useGdbPushesByDay = (params: IGdbPushesParams) =>
+  useQuery({
+    queryKey: [KEY, "history", "pushes", params],
+    queryFn: () => gdbCleaningService.pushesByDay(params),
     placeholderData: keepPreviousData,
   });
 

@@ -36,6 +36,7 @@ import {
   BulkDeleteQuestionDto,
   DateRangeRequest,
   GetDetailedQuestionsQuery,
+  QuestionFullDataQuery,
   QuestionIdParam,
   QuestionResponse,
   ExportQuestionsByStateBodyDto,
@@ -68,7 +69,7 @@ export class QuestionController {
 
     @inject(AUDIT_TRAILS_TYPES.AuditTrailsService)
     private readonly auditTrailsService: IAuditTrailsService,
-  ) {}
+  ) { }
 
   @Post('/status-summary')
   @HttpCode(200)
@@ -333,14 +334,20 @@ export class QuestionController {
   @Get('/:questionId/full')
   @HttpCode(200)
   @Authorized()
-  @OpenAPI({ summary: 'Get full details of selected question by ID' })
+  @OpenAPI({
+    summary: 'Get full details of selected question by ID',
+    description:
+      "Returns what the question details view needs first. Submission history answers carry only ids and flags; call again with ?include=answers to load their text, sources and reviews.",
+  })
   @ResponseSchema(BadRequestErrorResponse, { statusCode: 400 })
   async getQuestionFull(
     @Params() params: QuestionIdParam,
+    @QueryParams() query: QuestionFullDataQuery,
     @CurrentUser() user: IUser,
   ) {
     const { questionId } = params;
     const userId = user._id.toString();
+    const includeAnswerDetails = query.include === 'answers';
     const {
       question,
       approved_moderator,
@@ -350,7 +357,11 @@ export class QuestionController {
       isAssignedModerator,
       isAssignedGateKeeper,
       isAssignedAuditor,
-    } = await this.questionService.getQuestionFullData(questionId, userId);
+    } = await this.questionService.getQuestionFullData(
+      questionId,
+      userId,
+      includeAnswerDetails,
+    );
 
     if (!question) {
       throw new NotFoundError(`Question with id ${questionId} not found`);
@@ -544,11 +555,11 @@ export class QuestionController {
           ...auditPayload,
           changes: prevQuestion
             ? {
-                before: {
-                  status: prevQuestion.status,
-                  question: prevQuestion.text,
-                },
-              }
+              before: {
+                status: prevQuestion.status,
+                question: prevQuestion.text,
+              },
+            }
             : {},
           outcome: {
             status: OutComeStatus.FAILED,
@@ -724,7 +735,7 @@ export class QuestionController {
     this.auditTrailsService.createAuditTrail(auditPayload);
     return response;
   }
-  
+
   //endpoint for getting the excel with questions of a specific state
   @Post('/export-by-state')
   @HttpCode(200)

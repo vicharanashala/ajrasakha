@@ -30,6 +30,8 @@ interface GdbDetailViewProps {
   onSaveSources: (sources: IGdbSource[]) => Promise<unknown>;
   // replaces the golden answer with the accepted correction; resolves once it is done
   onPush: () => Promise<unknown>;
+  // why the last push failed (e.g. the question's district is not registered); kept on screen until the next push
+  pushError?: string | null;
   // changes the question text and/or domain in the reviewer app; resolves once it is saved
   onEditQuestion: (edit: { question?: string; domain?: string }) => Promise<unknown>;
   // the AI draft in the predefined structure; null when it could not be made
@@ -52,6 +54,7 @@ export const GdbDetailView = ({
   onEditFlag,
   onSaveSources,
   onPush,
+  pushError = null,
   onEditQuestion,
   onDraftWithAi,
   drafting = false,
@@ -394,6 +397,11 @@ export const GdbDetailView = ({
             placeholder="Add a comment (optional)"
             className="min-h-[40px] text-sm"
           />
+          {pushError && (
+            <p role="alert" className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
+              {pushError}
+            </p>
+          )}
           {decided && (
             <p className="mt-1 text-xs text-muted-foreground">
               This answer has already been decided.

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from ajrasakha.agents.agent_logging import log_detail, log_event, parse_json_text
 from ajrasakha.agents.thread_trace import trace_event
+
+logger = logging.getLogger(__name__)
 
 _MAX_MESSAGE_CHARS = 8000
 
@@ -100,7 +104,12 @@ def trace_llm_response(
         payload["output"] = traced
     payload.update(extra)
     trace_event(f"llm_{stage}_response", **payload)
+    shown = parse_json_text(traced) if isinstance(traced, str) else traced
+    if isinstance(shown, dict) and reasoning:
+        shown = {key: value for key, value in shown.items() if key != "reasoning"}
+    log_detail(logger, "llm.output", stage=stage, reasoning=reasoning, output=shown, **extra)
 
 
 def trace_llm_error(stage: str, *, error: str, **extra: Any) -> None:
+    log_event(logger, "llm.failed", level=logging.WARNING, stage=stage, error=error)
     trace_event(f"llm_{stage}_error", error=error, **extra)

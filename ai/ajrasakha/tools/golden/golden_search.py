@@ -22,6 +22,7 @@ RAG_TOP_K_CROP_FALLBACK = int(os.getenv("RAG_TOP_K_CROP_FALLBACK", "3"))  # Top 
 
 try:
     from .gemma_classifier import (
+        CLASSIFIER_ERROR,
         classifier_model,
         _decision_to_score,
         classify_pair,
@@ -43,6 +44,7 @@ try:
     from .keyword_extractor import extract_keywords, extract_keywords_for_bm25
 except ImportError:
     from gemma_classifier import (
+        CLASSIFIER_ERROR,
         classifier_model,
         _decision_to_score,
         classify_pair,
@@ -122,6 +124,13 @@ def _exact_match_response(
         crop_fallback=crop_fallback,
     )
     return response
+
+
+def _no_match_status(evaluations: list[dict]) -> str:
+    """Audit status when nothing was selected: a failed check is not a real "empty"."""
+    if any(ev.get("classification") == CLASSIFIER_ERROR for ev in evaluations):
+        return "classifier_error"
+    return "empty"
 
 
 async def _run_gemma_pipeline(
@@ -263,7 +272,9 @@ async def _run_gemma_pipeline(
         ev["classification"] = cls_result.get("classification", "NOT_COVERED")
         ev["reason"] = cls_result.get("reason", "")
         ev["llm_parse_ok"] = cls_result.get("llm_parse_ok", False)
-        ev["action"] = "classified"
+        ev["action"] = (
+            "classifier_error" if ev["classification"] == CLASSIFIER_ERROR else "classified"
+        )
 
     selection = await select_best_match(query, kept_pairs, classify_results)
     audit = response["classification_audit"]
@@ -276,10 +287,11 @@ async def _run_gemma_pipeline(
                 ev["action"] = "rejected_classification"
             elif ev["action"] == "pending":
                 ev["action"] = "rejected_irrelevant"
-        audit["status"] = "empty"
+        audit["status"] = _no_match_status(evaluations)
         audit["chosen_for_answer"] = False
         log.warning(
-            "gdb_search done path=empty (kept=%d after filter, none SAME_INTENT/COVERED)",
+            "gdb_search done path=%s (kept=%d after filter, none SAME_INTENT/COVERED)",
+            audit["status"],
             len(kept_pairs),
         )
         return response
@@ -301,6 +313,8 @@ async def _run_gemma_pipeline(
             ev["action"] = "skipped_lower_priority"
         elif ev["relevance_decision"] == "REJECT":
             ev["action"] = "rejected_irrelevant"
+        elif ev.get("classification") == CLASSIFIER_ERROR:
+            ev["action"] = "classifier_error"
         elif ev.get("classification"):
             ev["action"] = "rejected_classification"
         else:
@@ -956,7 +970,10 @@ async def gdb_search_v2(
             ev = ev_by_id[pair.question_id]
             ev["classification"] = cls_result.get("classification", "NOT_COVERED")
             ev["reason"] = cls_result.get("reason", "")
-            ev["action"] = "classified"
+            ev["llm_parse_ok"] = cls_result.get("llm_parse_ok", False)
+            ev["action"] = (
+                "classifier_error" if ev["classification"] == CLASSIFIER_ERROR else "classified"
+            )
             
             # Find the combined score for this pair
             combined_score = next(
@@ -1061,10 +1078,12 @@ async def gdb_search_v2(
             
             audit = response["classification_audit"]
             audit["evaluations"] = evaluations
-            audit["status"] = "empty"
+            audit["status"] = _no_match_status(evaluations)
             audit["chosen_for_answer"] = False
             
-            log.warning("gdb_search_v2 done path=empty (no eligible candidates)")
+            log.warning(
+                "gdb_search_v2 done path=%s (no eligible candidates)", audit["status"]
+            )
     else:
         for ev in evaluations:
             ev["chosen_for_answer"] = False

@@ -140,19 +140,28 @@ class GoldenToHuggingFaceSync:
         query = {"status": "closed"}
 
         log.info("Fetching closed questions from MongoDB...")
+        # Only fetch the fields we actually use. Question documents can carry
+        # large embedding vectors; loading them all OOM-kills the process.
+        projection = {
+            "question": 1,
+            "text": 1,
+            "details": 1,
+            "priority": 1,
+            "source": 1,
+            "userId": 1,
+            "createdAt": 1,
+        }
+        questions_cursor = self.questions_collection.find(query, projection).batch_size(500)
         if limit:
-            questions_cursor = self.questions_collection.find(query).limit(limit)
-            questions = list(questions_cursor)
-        else:
-            questions = list(self.questions_collection.find(query))
-
-        total_questions = len(questions)
-        log.info("Found %d closed questions", total_questions)
+            questions_cursor = questions_cursor.limit(limit)
 
         qa_pairs = []
         skipped_no_answer = 0
+        total_questions = 0
 
-        for q in questions:
+        # Stream the cursor instead of materialising every document in memory.
+        for q in questions_cursor:
+            total_questions += 1
             question_id = str(q["_id"])
             question_text = q.get("question") or q.get("text") or ""
             details = self._extract_details(q.get("details"))
@@ -192,6 +201,7 @@ class GoldenToHuggingFaceSync:
 
             qa_pairs.append(qa_pair)
 
+        log.info("Found %d closed questions", total_questions)
         log.info("Successfully extracted %d Q&A pairs (skipped %d without answers)", len(qa_pairs), skipped_no_answer)
         return qa_pairs
 

@@ -70,7 +70,8 @@ import {
 } from "./atoms/tooltip";
 import type { IMyPreference } from "@/types";
 import { CROPS, STATES, DOMAINS, Review_Level } from "@/components/MetaData";
-import { useGetAllCrops } from "@/hooks/api/crop/useGetAllCrops";
+import { useGetInfiniteCrops } from "@/hooks/api/crop/useGetInfiniteCrops";
+import { useDebounce } from "@/hooks/ui/useDebounce";
 import { useGetStates } from "@/hooks/api/location/useLocations";
 export { STATES, CROPS, DOMAINS };
 import { DateRangeFilter } from "./DateRangeFilter";
@@ -249,8 +250,17 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
   // Optional single-key shortcut that opens this dialog from the questions page.
   useKeyboardShortcuts(shortcut ? [{ key: shortcut, handler: () => setOpen(true) }] : [], () => !isDialogOpen());
   const { data: userNameReponse, isLoading } = useGetAllUsers();
-  const { data: cropsData } = useGetAllCrops({ type: "crop", limit: 500 });
-  const dbCrops = cropsData?.crops || [];
+  const [cropSearch, setCropSearch] = useState("");
+  const debouncedCropSearch = useDebounce(cropSearch.trim(), 300);
+  const {
+    data: cropsData,
+    isFetching: isFetchingCrops,
+    isFetchingNextPage: isFetchingMoreCrops,
+    isError: isCropsError,
+    hasNextPage: hasMoreCrops,
+    fetchNextPage: fetchMoreCrops,
+  } = useGetInfiniteCrops({ type: "crop", search: debouncedCropSearch });
+  const dbCrops = cropsData?.pages.flatMap((page) => page?.crops ?? []) ?? [];
   const { data: statesResponse = [] } = useGetStates();
   const stateOptions = statesResponse.map((s) => s.stateNameEnglish);
 
@@ -628,6 +638,22 @@ export const AdvanceFilterDialog: React.FC<AdvanceFilterDialogProps> = ({
                   selected={advanceFilter.normalisedCrops || []}
                   onChange={(next) => handleDialogChange("normalisedCrops", next)}
                   searchable
+                  serverSearch={
+                    // Fall back to the static crop list if the API is unavailable.
+                    isCropsError && dbCrops.length === 0
+                      ? undefined
+                      : {
+                          onSearchChange: setCropSearch,
+                          hasMore: !!hasMoreCrops,
+                          onLoadMore: () => {
+                            if (!isFetchingCrops) fetchMoreCrops();
+                          },
+                          isLoading:
+                            cropSearch.trim() !== debouncedCropSearch ||
+                            (isFetchingCrops && !isFetchingMoreCrops),
+                          isLoadingMore: isFetchingMoreCrops,
+                        }
+                  }
                 />
               </div>
 

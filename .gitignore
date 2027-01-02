@@ -35,10 +35,8 @@ testers-dashboard/backend/node_modules
 .env
 secrets/
 
-#Testing 
-
+# Testing 
 ai/tests/api/reports/
-
 ai/evaluation_report_*.csv
 ai/tests/reports/
 ai/openapi.json
@@ -46,7 +44,37 @@ ai/backend_routes.txt
 backend_routes.txt
 endpoints.txt
 .clinerules/
-
+test-results/
+playwright-report/
+apis/testing/reports/
+apis/testing/test-results/
+testing/reports/
+testing/test-results/
+backend/reports/*.html
+backend/reports/*.json
+backend/reports/backend-verification-report.md
+frontend/reports/*.html
+frontend/reports/*.json
+frontend/reports/*.log
+frontend/reports/frontend-verification-report.md
+frontend/reports/vitest-results.json
+ai/reports/*.html
+ai/reports/*.json
+ai/reports/*.xml
+ai/reports/ai-agents-verification-report.md
+gdb-draft/reports/*.html
+gdb-draft/reports/*.json
+gdb-draft/reports/*.xml
+gdb-draft/reports/gdb-draft-verification-report.md
+mcp/reports/*.html
+mcp/reports/*.json
+mcp/reports/*.xml
+mcp/reports/mcp-validation-report.md
+testing/contracts/reports/
+testing/e2e-synthetic/reports/
+testing/generator/reports/
+testing/jenkins/secrets/
+.jenkins-venv/
 
 # GDB draft service: documents downloaded at run time
 gdb-draft/data/

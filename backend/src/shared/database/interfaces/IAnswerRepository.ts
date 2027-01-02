@@ -5,7 +5,7 @@ import {
   AnswerStatusOverview,
   ModeratorApprovalRate,
 } from '#root/modules/dashboard/validators/DashboardValidators.js';
-import {ClientSession, ObjectId} from 'mongodb';
+import {AggregationCursor, ClientSession, ObjectId} from 'mongodb';
 import { SubmissionResponse } from '#root/modules/answer/classes/validators/AnswerValidator.js';
 
 /**
@@ -348,7 +348,24 @@ export interface IAnswerRepository {
   getFinalAnswersByQuestionIds(
     questionIds: string[],
     session?: ClientSession,
+    projection?: Record<string, 0 | 1>,
   ): Promise<IAnswer[]>;
+
+  /** Streaming cursor over per-question modification/rejection reasons (only rows
+   *  that have at least one reason), oldest first. */
+  streamQuestionReasons(
+    startDate?: Date,
+    endDate?: Date,
+    isTrainingUser?: boolean,
+    isAdmin?: boolean,
+  ): Promise<
+    AggregationCursor<{
+      question: string;
+      reasonForModification: string[];
+      reasonForRejection: string[];
+      createdAt: Date;
+    }>
+  >;
 
   /** Answers with a missing/empty `embedding`, for the answer-embedding backfill. Returns
    *  only the fields the backfill needs (id, questionId, answer text, isFinalAnswer). */

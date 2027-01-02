@@ -4,6 +4,7 @@ This module is the entry point for Google Cloud Run Jobs.
 It runs the sync script to push golden Q&A data to HuggingFace.
 """
 
+import argparse
 import logging
 import sys
 
@@ -22,9 +23,14 @@ def main():
     log.info("HuggingFace Sync Job Started")
     log.info("=" * 60)
 
+    parser = argparse.ArgumentParser(description="Sync golden Q&A data to HuggingFace")
+    parser.add_argument("--limit", type=int, default=None, help="Limit number of questions (testing)")
+    parser.add_argument("--dry-run", action="store_true", help="Build the dataset without pushing")
+    args = parser.parse_args()
+
     try:
         sync = GoldenToHuggingFaceSync()
-        sync.run_sync()
+        sync.run_sync(limit=args.limit, dry_run=args.dry_run)
         log.info("Sync job completed successfully")
         sys.exit(0)
     except Exception as e:

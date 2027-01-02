@@ -1412,6 +1412,8 @@ try {
         return {
           'Sl No': index + 1,
 
+          'Question_id': question._id ?? '',
+
           Question: question.question ?? '',
 
           Status: question.status ?? '',

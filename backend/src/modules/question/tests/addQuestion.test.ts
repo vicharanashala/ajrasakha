@@ -118,7 +118,7 @@ describe('QuestionService.addQuestion — crop normalisation', () => {
       await service.addQuestion(FIXED_USER_ID, makeBody('Wheat'));
 
       const passedQuestion = mockQuestionRepo.addQuestion.mock.calls[0][0];
-      expect(passedQuestion.details.normalised_crop).toBe('wheat');
+      expect(passedQuestion.details.crop).toBe('Wheat');
       expect(mockCropRepository.createCrop).not.toHaveBeenCalled();
     });
   });

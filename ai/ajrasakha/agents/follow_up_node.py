@@ -25,6 +25,7 @@ from typing import Optional
 from ajrasakha.agents.llm_trace import trace_llm_request, trace_llm_response
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
+from openai import APIConnectionError, APIStatusError, APITimeoutError
 
 from ajrasakha.agents.config import FOLLOW_UP_MODEL, get_minimax_chat_model
 from ajrasakha.agents.prompts import FOLLOW_UP_SYSTEM_PROMPT, FOLLOW_UP_TYPE_INSTRUCTIONS

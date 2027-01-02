@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Any, Optional
 
 from dotenv import load_dotenv
@@ -15,6 +16,7 @@ from langchain_core.tools import tool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from pydantic import BaseModel
 
+from ajrasakha.agents.agent_logging import log_event
 from ajrasakha.agents.config import MCP_URLS, MINIMAX_MODEL, get_minimax_chat_model
 from ajrasakha.agents.llm_trace import trace_llm_error, trace_llm_request, trace_llm_response
 from ajrasakha.agents.daily_price_formatter import (
@@ -39,6 +41,7 @@ from ajrasakha.agents.daily_price_support import (
 )
 from ajrasakha.agents.location_context import profile_location_note
 from ajrasakha.agents.prompts import DAILY_PRICE_INTENT_PROMPT, DAILY_PRICE_SUMMARY_PROMPT
+from ajrasakha.agents.thread_trace import trace_tool_data
 
 logger = logging.getLogger(__name__)
 
@@ -1177,7 +1180,7 @@ async def _llm_summary(
         trace_name="daily_price_summary",
         system_prompt=DAILY_PRICE_SUMMARY_PROMPT,
         user_content=f"Farmer query: {query}\n\nAnswer data:\n{rendered.head}\n\nSummary:",
-        max_tokens=200,
+        max_tokens=1024,
         temperature=0.0,
         query=query,
         config=config,
@@ -1266,7 +1269,7 @@ async def daily_price(
         # Questions we deliberately do not serve are declined before any geocoding/LLM/tool call.
         declined = detect_unsupported_query(query)
         if declined:
-            logger.info("daily_price_agent: declining query (reason=%s): %s", declined, query)
+            log_event(logger, "price.declined", reason=declined, query=query)
             return _decline_envelope(declined)
 
         # The location is always the farmer's profile location (state, district,
@@ -1283,7 +1286,7 @@ async def daily_price(
             if _lat is not None and _lon is not None:
                 lat = _lat
                 lon = _lon
-                logger.info(
+                logger.debug(
                     "daily_price_agent: geocoded state=%r district=%r -> lat=%s, lon=%s (%s)",
                     state,
                     district,
@@ -1300,10 +1303,10 @@ async def daily_price(
             lon=lon,
             config=config,
         )
-        logger.info("Daily price intent: %s", intent)
+        logger.debug("Daily price intent: %s", intent)
 
         if intent.get("unsupported_reason"):
-            logger.info("daily_price_agent: declining query (intent reason=%s)", intent["unsupported_reason"])
+            log_event(logger, "price.declined", reason=intent["unsupported_reason"], query=query)
             return _decline_envelope(intent["unsupported_reason"])
 
         tool_args = _build_tool_args(
@@ -1326,13 +1329,29 @@ async def daily_price(
                 logger.warning("daily_price_agent: missing lat/long and state for geo/price query")
                 return _decline_envelope(MISSING_LOCATION)
 
+        log_event(
+            logger,
+            "price.search",
+            actions=actions,
+            commodity=tool_args.get("commodity_name"),
+            state=tool_args.get("state") or state,
+            district=district,
+            market=tool_args.get("market_name"),
+            query=query,
+        )
+        started = time.monotonic()
         tool_result = await call_mandi_price_tool(tool_args)
         tool_payload = _unwrap_tool_payload(tool_result)
         # Keep raw tool payload on the return envelope for logs only (not used in farmer answer).
-        logger.info(
-            "daily_price_agent tool_data: %s",
-            json.dumps(tool_payload, ensure_ascii=False, default=str)[:8000],
+        no_data = _tool_result_is_empty(tool_payload)
+        log_event(
+            logger,
+            "price.no_data" if no_data else "price.result",
+            level=logging.WARNING if no_data else logging.INFO,
+            duration_ms=round((time.monotonic() - started) * 1000),
+            error=tool_payload.get("error") if isinstance(tool_payload, dict) else None,
         )
+        trace_tool_data("daily_price_tool_data", tool_payload)
 
         # The tool needs a detail the farmer has not given (e.g. state): ask for it.
         clarify = clarify_reason_for_error(tool_payload)

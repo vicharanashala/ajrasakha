@@ -14,8 +14,12 @@ import express from 'express';
 import bodyParser from 'body-parser';
 import { useExpressServer, RoutingControllersOptions } from 'routing-controllers';
 import { appConfig } from './config/app.js';
+import { assertLocalAuthConfigured } from './utils/localAuthToken.js';
+import { initAuthSettings } from './config/authSettings.js';
+import { stripSensitiveResponseFields } from './utils/sensitiveResponseFields.js';
+import { requestValidationOptions } from './config/validation.js';
 import { loggingHandler } from './shared/middleware/loggingHandler.js';
-import { HttpErrorHandler } from './shared/index.js';
+import { HttpErrorHandler, globalErrorHandler } from './shared/index.js';
 import { loadAppModules } from './bootstrap/loadModules.js';
 import { printStartupSummary } from './utils/logDetails.js';
 import type { CorsOptions } from 'cors';
@@ -28,11 +32,11 @@ import { initJobs } from './bootstrap/jobs/index.js';
 import { apiReference } from '@scalar/express-api-reference';
 import { generateOpenAPISpec } from './shared/functions/generateOpenApiSpec.js';
 import http from 'http';
-import { initWebSocket } from './bootstrap/websocket.js';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { faqPopConfig } from './config/faqPop.js';
 import { aiConfig } from './config/ai.js';
 import { installTailnetProxy, tailnetAgentFor } from './bootstrap/tailnetProxy.js';
+import { checkDatabaseHealth } from './bootstrap/dbHealth.js';
 
 
 // Must run before any service issues a request: the AI / agent / GDB / WhatsApp servers
@@ -40,6 +44,8 @@ import { installTailnetProxy, tailnetAgentFor } from './bootstrap/tailnetProxy.j
 if (aiConfig.useTailnetProxy) installTailnetProxy();
 
 const app = express();
+// Password hashes are stored on user documents; never let one be serialised into a response.
+app.set('json replacer', stripSensitiveResponseFields);
 // Express generates a weak ETag for every JSON response by default and will reply 304 Not
 // Modified whenever a client's If-None-Match happens to match it — fine for static/cacheable
 // content, wrong here: every route in this API serves live, frequently-changing data (notably
@@ -55,6 +61,20 @@ app.get(`${appConfig.routePrefix}/health`, (_req, res) => {
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
     environment: NODE_ENV,
+  });
+});
+
+// Liveness check for Cloud Run: returns 503 when this instance cannot reach MongoDB
+// (for example through a broken Tailscale route), so the instance gets restarted
+// instead of failing every database request after a timeout.
+app.get(`${appConfig.routePrefix}/health/db`, async (_req, res) => {
+  const result = await checkDatabaseHealth();
+  if (!result.healthy) {
+    console.error(`[health] MongoDB ping failed after ${result.latencyMs}ms: ${result.error}`);
+  }
+  res.status(result.healthy ? 200 : 503).json({
+    status: result.healthy ? 'healthy' : 'unhealthy',
+    latencyMs: result.latencyMs,
   });
 });
 
@@ -86,6 +106,8 @@ app.use((req, res, next) => {
   next();
 });
 
+await initAuthSettings();
+
 const { controllers, validators } = await loadAppModules(
   appConfig.module.toLowerCase(),
 );
@@ -104,9 +126,10 @@ const moduleOptions: RoutingControllersOptions = {
   routePrefix: appConfig.routePrefix,
   authorizationChecker: authorizationChecker,
   currentUserChecker,
-  defaultErrorHandler: true,
+  // Off so our global HttpErrorHandler sends the response, not routing-controllers' default one.
+  defaultErrorHandler: false,
   development: appConfig.isDevelopment,
-  validation: true,
+  validation: requestValidationOptions,
   cors: corsOptions,
 };
 
@@ -207,9 +230,16 @@ app.use(
   }),
 );
 
-const server = http.createServer(app);
+// Global error handler: must be registered after every route and middleware.
+app.use(globalErrorHandler);
 
-initWebSocket(server);
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+  Sentry.captureException(reason);
+});
+
+assertLocalAuthConfigured();
+const server = http.createServer(app);
 
 server.listen(appConfig.port, () => {
   initJobs();

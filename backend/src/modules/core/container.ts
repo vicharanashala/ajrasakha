@@ -1,11 +1,11 @@
-import {ContainerModule} from 'inversify';
-import {QuestionRepository} from '#root/shared/database/providers/mongo/repositories/QuestionRepository.js';
-import {ContextRepository} from '#root/shared/database/providers/mongo/repositories/ContextRepository.js';
-import {AnswerRepository} from '#root/shared/database/providers/mongo/repositories/AnswerRepository.js';
-import {QuestionSubmissionRepository} from '#root/shared/database/providers/mongo/repositories/SubmissionRepository.js';
-import {CommentRepository} from '#root/shared/database/providers/mongo/repositories/CommentRespository.js';
-import {CommentController} from '../../modules/comment/controllers/CommentController.js';
-import {CommentService} from '../../modules/comment/services/CommentService.js';
+import { ContainerModule } from 'inversify';
+import { QuestionRepository } from '#root/shared/database/providers/mongo/repositories/QuestionRepository.js';
+import { ContextRepository } from '#root/shared/database/providers/mongo/repositories/ContextRepository.js';
+import { AnswerRepository } from '#root/shared/database/providers/mongo/repositories/AnswerRepository.js';
+import { QuestionSubmissionRepository } from '#root/shared/database/providers/mongo/repositories/SubmissionRepository.js';
+import { CommentRepository } from '#root/shared/database/providers/mongo/repositories/CommentRespository.js';
+import { CommentController } from '../../modules/comment/controllers/CommentController.js';
+import { CommentService } from '../../modules/comment/services/CommentService.js';
 
 import { NotificationRepository } from '#root/shared/database/providers/mongo/repositories/NotificationRepository.js';
 import { RequestRepository } from '#root/shared/database/providers/mongo/repositories/RequestRepository.js';
@@ -70,6 +70,7 @@ import { PendingPopUploadRepository } from '#root/shared/database/providers/mong
 import { PopService } from '../pop/services/PopService.js';
 import { PopController } from '../pop/controllers/PopController.js';
 import { NewSourceRepository } from '#root/shared/database/providers/mongo/repositories/NewSourceRepository.js';
+import { CallDetailsRepository } from '#root/shared/database/providers/mongo/repositories/CallDetailsRepository.js';
 import { NewSourceService } from '../newSource/services/NewSourceService.js';
 import { NewSourceController } from '../newSource/controllers/NewSourceController.js';
 export const coreContainerModule = new ContainerModule(options => {
@@ -111,6 +112,10 @@ export const coreContainerModule = new ContainerModule(options => {
   options
     .bind(GLOBAL_TYPES.FeedbackService)
     .to(FeedbackService)
+    .inSingletonScope();
+  options
+    .bind(Symbol.for('CallDetailsRepository'))
+    .to(CallDetailsRepository)
     .inSingletonScope();
   options
     .bind(GLOBAL_TYPES.QuestionAiService)
@@ -201,7 +206,7 @@ export const coreContainerModule = new ContainerModule(options => {
     .to(RequestRepository)
     .inSingletonScope();
   options.bind(CORE_TYPES.NotificationRepository).to(NotificationRepository).inSingletonScope()
-  
+
   options.bind(CORE_TYPES.ReviewRepository).to(ReviewRepository).inSingletonScope()
   options.bind(CORE_TYPES.UserRepository).to(UserRepository).inSingletonScope()
   options.bind(CORE_TYPES.DuplicateQuestionRepository).to(DuplicateQuestionRepository).inSingletonScope()

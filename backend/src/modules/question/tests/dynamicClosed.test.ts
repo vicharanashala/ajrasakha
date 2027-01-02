@@ -49,9 +49,12 @@ function buildService(): QuestionService {
     {} as any, // questionAiService
     {} as any, // duplicateService
     {} as any, // queueService
-    {freeRoleAssigneeOnStatusChange: vi.fn()} as any, // roleAssigneeService
+    {
+      freeRoleAssigneeOnStatusChange: vi.fn(),
+      runGateKeeperAuditorQueueCron: vi.fn().mockResolvedValue(undefined),
+    } as any, // roleAssigneeService
     {} as any, // allocationService
-    {} as any, // moderatorQueueService
+    {runModeratorQueueCron: vi.fn().mockResolvedValue(undefined)} as any, // moderatorQueueService
     {} as any, // maintenanceService
   );
 }

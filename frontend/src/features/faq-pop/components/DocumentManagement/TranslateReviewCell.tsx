@@ -333,7 +333,7 @@ export default function TranslateReviewCell({
                 : undefined
           }
         >
-          Translate ({translateMode}, pipeline {translatePipeline})
+          Translate ({translatePipeline === 0 ? "normal" : translateMode}, pipeline {translatePipeline})
         </button>
         {translationUploadControl}
       </div>

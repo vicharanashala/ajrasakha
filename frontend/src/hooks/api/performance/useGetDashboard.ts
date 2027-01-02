@@ -165,9 +165,14 @@ export const useShiftBasedMetrics = (
     shift: string;
     source: string;
     timeRange: {from:string, to: string}
-  }
+  },
+  // Report queries are heavy; fetch them only while their view is open.
+  enabled = true,
 ) => {
   return useQuery({
+    enabled,
+    // A failed report is not retried automatically: each retry re-runs the heavy query.
+    retry: false,
     queryKey: [
       "dashboard",
       "shift-based-metrics",
@@ -198,9 +203,14 @@ export const useShiftBasedTrends = (
     shift: string;
     source: string;
     timeRange: {from:string, to: string}
-  }
+  },
+  // Report queries are heavy; fetch them only while their view is open.
+  enabled = true,
 ) => {
   return useQuery({
+    enabled,
+    // A failed report is not retried automatically: each retry re-runs the heavy query.
+    retry: false,
     queryKey: [
       "dashboard",
       "shift-based-trends",
@@ -231,9 +241,14 @@ export const useShiftBasedStatusDistribution = (
     shift: string;
     source: string;
     timeRange: {from:string, to: string}
-  }
+  },
+  // Report queries are heavy; fetch them only while their view is open.
+  enabled = true,
 ) => {
   return useQuery({
+    enabled,
+    // A failed report is not retried automatically: each retry re-runs the heavy query.
+    retry: false,
     queryKey: [
       "dashboard",
       "shift-based-status-distribution",
@@ -265,9 +280,14 @@ export const useShiftBasedLevelDistribution = (
     shift: string;
     source: string;
     timeRange: {from:string, to: string}
-  }
+  },
+  // Report queries are heavy; fetch them only while their view is open.
+  enabled = true,
 ) => {
   return useQuery({
+    enabled,
+    // A failed report is not retried automatically: each retry re-runs the heavy query.
+    retry: false,
     queryKey: [
       "dashboard",
       "shift-based-level-distribution",
@@ -298,9 +318,14 @@ export const useShiftBasedTopExperts = (
     shift: string;
     source: string;
     timeRange: {from:string, to: string}
-  }
+  },
+  // Report queries are heavy; fetch them only while their view is open.
+  enabled = true,
 ) => {
   return useQuery({
+    enabled,
+    // A failed report is not retried automatically: each retry re-runs the heavy query.
+    retry: false,
     queryKey: [
       "dashboard",
       "shift-based-top-experts",
@@ -332,9 +357,14 @@ export const useShiftBasedTopApprovingExperts = (
     shift: string;
     source: string;
     timeRange: {from:string, to: string}
-  }
+  },
+  // Report queries are heavy; fetch them only while their view is open.
+  enabled = true,
 ) => {
   return useQuery({
+    enabled,
+    // A failed report is not retried automatically: each retry re-runs the heavy query.
+    retry: false,
     queryKey: [
       "dashboard",
       "shift-based-top-approving-experts",
@@ -365,9 +395,14 @@ export const useShiftBasedAuditActionCounts = (
     // toDate: string;
     shift: string;
     timeRange: {from:string, to: string}
-  }
+  },
+  // Report queries are heavy; fetch them only while their view is open.
+  enabled = true,
 ) => {
   return useQuery({
+    enabled,
+    // A failed report is not retried automatically: each retry re-runs the heavy query.
+    retry: false,
     queryKey: [
       "dashboard",
       "shift-based-audit-action-counts",

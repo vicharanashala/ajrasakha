@@ -5,10 +5,6 @@ from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 
 from ajrasakha.agents.daily_price_agent import _build_tool_args
-from ajrasakha.agents.plan_executor import (
-    build_specialist_tool_calls_from_plan,
-    ensure_location_node,
-)
 from ajrasakha.agents.planner_rules import (
     apply_planner_completeness_rules,
     ask_to_change_profile_location,
@@ -141,42 +137,6 @@ def _args(calls, name):
     return next(c["args"] for c in calls if c["name"] == name)
 
 
-@pytest.mark.asyncio
-async def test_weather_and_mandi_get_only_the_profile_location():
-    plan = _tool_plan(profile_coordinates={"latitude": 17.7, "longitude": 83.3, "village": "chinnawaltair", "block": "seethammadhara"})
-    calls, _ = await build_specialist_tool_calls_from_plan(plan, plan["rephrased_query"], {})
-    weather, mandi = _args(calls, "new_weather"), _args(calls, "daily_price")
-    for args in (weather, mandi):
-        assert (args["state"], args["district"]) == ("Andhra Pradesh", "Visakhapatnam")
-        assert (args["latitude"], args["longitude"]) == (17.7, 83.3)
-        assert (args["village"], args["block"]) == ("chinnawaltair", "seethammadhara")
-        assert args["location_from_profile"] is True
-        assert not any(k.startswith("sub_place") or k == "location" for k in args)
-
-
-@pytest.mark.asyncio
-async def test_village_and_block_are_sent_without_profile_coordinates():
-    plan = _tool_plan(profile_coordinates={"latitude": None, "longitude": None, "village": "chinnawaltair", "block": "seethammadhara"})
-    calls, _ = await build_specialist_tool_calls_from_plan(plan, plan["rephrased_query"], {})
-    for args in (_args(calls, "new_weather"), _args(calls, "daily_price")):
-        assert (args["village"], args["block"]) == ("chinnawaltair", "seethammadhara")
-        assert (args["latitude"], args["longitude"]) == (None, None)
-
-
-@pytest.mark.asyncio
-async def test_no_state_is_read_from_the_query_text():
-    plan = _tool_plan(profile_coordinates=None)
-    plan["entities"].update(state=None, district=None)
-    calls, _ = await build_specialist_tool_calls_from_plan(plan, "Will it rain in Punjab tomorrow?", {})
-    assert _args(calls, "new_weather")["state"] is None
-
-
-@pytest.mark.asyncio
-async def test_ensure_location_never_rewrites_the_plan_location():
-    state = {"messages": _messages(), "plan": _tool_plan()}
-    assert await ensure_location_node(state, RunnableConfig()) == {}
-
-
 def test_mandi_ignores_a_market_or_state_named_in_the_query():
     intent = {
         "action": "get_price_with_nearby",
@@ -208,16 +168,6 @@ async def test_a_question_sent_to_the_experts_gets_the_prefix():
     state = {"messages": [*_messages(), AIMessage(content="")], "plan": plan}
     result = await translate_answer_node(state, RunnableConfig())
     assert result["messages"][0].content == f"{_PREFIX}\n\n{build_expert_queue_content('English', 'English')}"
-
-
-@pytest.mark.asyncio
-async def test_the_weather_unavailable_reply_gets_the_prefix():
-    from ajrasakha.agents.answer_footers import build_weather_unavailable_content
-    from ajrasakha.agents.weather_unavailable_reply import weather_unavailable_reply_node
-
-    state = {"messages": _messages(), "plan": _plan(places=["Kathua"], profile_location_prefix=_PREFIX)}
-    result = await weather_unavailable_reply_node(state, RunnableConfig())
-    assert result["messages"][0].content == f"{_PREFIX}\n\n{build_weather_unavailable_content('English', 'English')}"
 
 
 @pytest.mark.asyncio

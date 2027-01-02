@@ -5,6 +5,9 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
+from ajrasakha.agents.agent_logging import configure_logging
+from ajrasakha.agents.thread_logging import with_thread_logging
+
 
 class SummaryState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
@@ -95,9 +98,10 @@ async def summarize_history(state: SummaryState) -> dict:
     return {"summary": summary}
 
 
-builder = StateGraph(SummaryState, output=SummaryOutputState)
-builder.add_node("summarize", summarize_history)
+builder = StateGraph(SummaryState, output_schema=SummaryOutputState)
+builder.add_node("summarize", with_thread_logging(summarize_history, "summarize"))
 builder.add_edge(START, "summarize")
 builder.add_edge("summarize", END)
 
+configure_logging()
 graph = builder.compile()

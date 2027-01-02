@@ -73,7 +73,7 @@ export const MobileSidebar = ({
 }: {
   user: IUser;
   setTab: (value: string) => void;
-  setChatbotSource: (value: "whatsapp" | "annam" | "acc") => void;
+  setChatbotSource: (value: "whatsapp" | "annam") => void;
 }) => {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
@@ -149,14 +149,6 @@ export const MobileSidebar = ({
 
     ...(user && user.role !== "call_agent"
       ? [{ id: "upload", label: "Agents Interface", icon: Upload }]
-      : []),
-
-    ...(user && user.role === "call_agent"
-      ? [
-          { id: "call_dashboard", label: "Call Dashboard", icon: TrendingUp },
-          { id: "call_interface", label: "Call Interface", icon: Phone },
-          { id: "call_history", label: "Call History", icon: Clock },
-        ]
       : []),
 
     ...(user && user.role !== "expert" && user.role !== "call_agent"

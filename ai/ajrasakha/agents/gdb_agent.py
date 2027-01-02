@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import time
 from typing import Optional
 
 import httpx
@@ -10,7 +11,8 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from ajrasakha.agents.config import GOLDEN_API_URL
+from ajrasakha.agents.agent_logging import log_detail, log_event
+from ajrasakha.agents.config import GOLDEN_SEARCH_URL
 from ajrasakha.agents.resolution_trace import trace_resolution
 from ajrasakha.agents.thread_trace import trace_event
 
@@ -18,15 +20,6 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 GOLDEN_API_TIMEOUT_S = float(os.getenv("GOLDEN_API_TIMEOUT_S", "120"))
-_GDB_SEARCH_PATH = "/v1/gdb/search"
-
-
-def _golden_search_url() -> str:
-    """Build POST URL from GOLDEN_API_URL (base host:port only, or full path)."""
-    base = (GOLDEN_API_URL or "").rstrip("/")
-    if base.endswith(_GDB_SEARCH_PATH):
-        return base
-    return f"{base}{_GDB_SEARCH_PATH}"
 
 
 def _standardize_label(value: str) -> str:
@@ -150,12 +143,62 @@ def _normalize_gdb_response(raw_json: dict, rephrased: str, crop: str, state: st
     return result
 
 
+def _summarize_result(normalized: dict) -> dict:
+    """Why the search did or did not give an answer, in a few fields."""
+    audit = normalized.get("classification_audit") or {}
+    evaluations = [e for e in audit.get("evaluations") or [] if isinstance(e, dict)]
+    relevant = [e for e in evaluations if e.get("relevance_decision") == "KEEP"]
+    scores = [
+        e["similarity_score"]
+        for e in evaluations
+        if isinstance(e.get("similarity_score"), (int, float))
+    ]
+    if normalized.get("is_exact"):
+        match = "exact"
+    elif normalized.get("is_similar"):
+        match = "similar"
+    else:
+        match = "none"
+    return {
+        "match": match,
+        "status": audit.get("status"),
+        "candidates": len(evaluations),
+        "relevant": len(relevant),
+        "classes": [e.get("classification") or "unclassified" for e in relevant] or None,
+        "top_score": max(scores, default=None),
+        "question_id": normalized.get("chosen_question_id"),
+    }
+
+
+def _log_candidates(normalized: dict) -> None:
+    """One line per GDB question considered, then the answer that was used."""
+    audit = normalized.get("classification_audit") or {}
+    for number, item in enumerate(audit.get("evaluations") or [], start=1):
+        if not isinstance(item, dict):
+            continue
+        log_detail(
+            logger,
+            "gdb.candidate",
+            n=number,
+            score=item.get("similarity_score"),
+            relevance=item.get("relevance_decision"),
+            classification=item.get("classification"),
+            action=item.get("action"),
+            question=item.get("retrieved_question"),
+            reason=item.get("reason") or item.get("relevance_reason") or None,
+            question_id=item.get("question_id"),
+        )
+    chosen = normalized.get("exact_match") or normalized.get("similar_pair1") or {}
+    if chosen:
+        log_detail(logger, "gdb.answer", question=chosen.get("question"), answer=chosen.get("answer"))
+
+
 async def _call_golden_api(
     rephrased_query: str,
     crop: str,
     state: str,
 ) -> dict | None:
-    url = _golden_search_url()
+    url = GOLDEN_SEARCH_URL
     payload = {
         "rephrased_query": rephrased_query,
         "crop": crop,
@@ -212,7 +255,7 @@ async def gdb(
         input_state=state,
     )
 
-    search_url = _golden_search_url()
+    search_url = GOLDEN_SEARCH_URL
 
     def _fallback(error: str | None = None) -> str:
         audit: dict = {"status": "empty", "evaluations": [], "source": "gdb_agent_fallback"}
@@ -229,19 +272,33 @@ async def gdb(
             "classification_audit": audit,
         })
 
-    logger.info(
-        "gdb() POST %s rephrased_query=%r crop=%s state=%s",
-        search_url,
-        resolved_rephrased[:80],
-        resolved_crop,
-        resolved_state,
+    log_event(
+        logger,
+        "gdb.search",
+        crop=resolved_crop,
+        state=resolved_state,
+        query=resolved_rephrased,
+        url=search_url,
     )
+    started = time.monotonic()
+
+    def _log_failed(error: str, exc_info: BaseException | None = None) -> None:
+        log_event(
+            logger,
+            "gdb.failed",
+            level=logging.ERROR,
+            exc_info=exc_info,
+            duration_ms=round((time.monotonic() - started) * 1000),
+            url=search_url,
+            error=error,
+        )
 
     try:
         raw_data = await _call_golden_api(
             resolved_rephrased, resolved_crop, resolved_state
         )
         if not raw_data:
+            _log_failed("empty response from Golden API")
             return _fallback("empty response from Golden API")
 
         normalized = _normalize_gdb_response(
@@ -261,17 +318,18 @@ async def gdb(
             answer_from_class=chosen.get("answer_from_class"),
             classification_audit=audit,
         )
-        logger.info(
-            "GDB response: is_exact=%s is_similar=%s audit_status=%s",
-            normalized.get("is_exact"),
-            normalized.get("is_similar"),
-            (normalized.get("classification_audit") or {}).get("status"),
+        log_event(
+            logger,
+            "gdb.result",
+            duration_ms=round((time.monotonic() - started) * 1000),
+            **_summarize_result(normalized),
         )
+        _log_candidates(normalized)
         return json.dumps(normalized)
 
     except httpx.HTTPStatusError as exc:
-        logger.error("gdb Golden API HTTP error: %s %s", exc.response.status_code, exc)
+        _log_failed(f"HTTP {exc.response.status_code}")
         return _fallback(f"HTTP {exc.response.status_code}: {exc}")
     except Exception as exc:
-        logger.error("gdb Golden API call failed: %s", exc, exc_info=True)
+        _log_failed(f"{type(exc).__name__}: {exc}", exc_info=exc)
         return _fallback(str(exc))

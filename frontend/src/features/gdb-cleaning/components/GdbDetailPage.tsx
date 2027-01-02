@@ -106,6 +106,7 @@ export const GdbDetailPage = ({ id, onBack }: GdbDetailPageProps) => {
       onSaveSources={(sources) => editSources.mutateAsync({ questionId: item.questionId, sources })}
       onEditQuestion={(edit) => editQuestion.mutateAsync(edit)}
       onPush={() => push.mutateAsync()}
+      pushError={push.isError ? push.error.message : null}
     />
   );
 };

@@ -4,8 +4,8 @@ import type { TranslateMode, TranslateModel } from "@/features/faq-pop/api";
 
 // Global translation settings for whoever is signed in on this browser — one mode and one
 // pipeline for every translation they start (Main Table, document detail, "Translate again").
-// pipeline 1 = OCR then Gemini Flash, 0 = single Gemini Pro call per page. PoP now accepts
-// pipeline 1 with any mode (normal, flex or batch).
+// pipeline 1 = our OCR then Gemini, with any mode (normal, flex or batch); 0 = Bodhan's OCR and
+// translation, which ignores mode and model (see translateRequestBody in features/faq-pop/api.ts).
 interface TranslateSettingsStore {
   mode: TranslateMode;
   pipeline: 0 | 1;

@@ -615,7 +615,7 @@ class _StaticPlannerModel:
     def __init__(self, output):
         self.output = output
 
-    def with_structured_output(self, _schema):
+    def with_structured_output(self, _schema, *, method):
         return self
 
     async def ainvoke(self, _messages, config=None):
@@ -680,8 +680,12 @@ async def test_new_question_instead_of_location_reply_is_not_merged():
     assert "sugarcane" not in plan["rephrased_query"].lower()
     assert "Location:" not in plan["rephrased_query"]
     assert plan["entities"]["crop"] == "Wheat"
-    # The location is never taken from the query (only the farmer profile).
-    assert plan["entities"].get("state") is None
+    # The location is never taken from the query; with no profile it is the default.
+    assert plan["entities"]["state"] == "Punjab"
+    assert plan["entities"]["district"] == "Rupnagar"
+    assert plan["is_complete"] is True
+    assert plan["follow_up_question"] is None
+    assert plan["location_from_profile"] is False
 
 
 @pytest.mark.asyncio

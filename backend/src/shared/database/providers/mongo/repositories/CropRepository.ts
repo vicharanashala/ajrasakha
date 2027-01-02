@@ -235,11 +235,12 @@ export class CropRepository implements ICropRepository {
       }
 
       if (query?.search) {
+        const search = CropRepository.escapeRegex(query.search);
         filter.$or = [
-          {name: {$regex: query.search, $options: 'i'}},
-          {aliases: {$regex: query.search, $options: 'i'}},
-          {'aliases.english_representation': {$regex: query.search, $options: 'i'}},
-          {'aliases.native_representation': {$regex: query.search, $options: 'i'}},
+          {name: {$regex: search, $options: 'i'}},
+          {aliases: {$regex: search, $options: 'i'}},
+          {'aliases.english_representation': {$regex: search, $options: 'i'}},
+          {'aliases.native_representation': {$regex: search, $options: 'i'}},
         ];
       }
 

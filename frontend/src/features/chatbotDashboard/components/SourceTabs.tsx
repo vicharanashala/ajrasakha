@@ -19,8 +19,8 @@ import { Button } from "@/components/atoms/button";
 import { format } from "date-fns";
 
 interface SourceTabsHeaderProps {
-  source: "annam" | "whatsapp" | "acc";
-  onSourceChange: (source: "annam" | "whatsapp" | "acc") => void;
+  source: "annam" | "whatsapp";
+  onSourceChange: (source: "annam" | "whatsapp") => void;
   filters: DashboardFilterValues;
   onFilterChange: (filters: DashboardFilterValues) => void;
   invalidating: boolean;
@@ -77,21 +77,6 @@ export function SourceTabsHeader({
         >
           WhatsApp
         </motion.button>
-        {!mapView && (
-          <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            onClick={() => onSourceChange("acc")}
-            className={cn(
-              "px-4 py-1.5 rounded-lg text-sm font-medium transition-all",
-              source === "acc"
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "text-muted-foreground hover:bg-accent",
-            )}
-          >
-            ACC
-          </motion.button>
-        )}
       </div>
 
       <div className="flex items-center ml-auto gap-4">

@@ -94,10 +94,12 @@ export const ApproveAnswerDialog = ({
   const debounceRef = useRef<NodeJS.Timeout | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [hasHydratedDraft, setHasHydratedDraft] = useState(false);
+  const initialSnapshotRef = useRef<{ answer: string; sources: string } | null>(null);
 
   useEffect(() => {
     if (!editOpen || !questionId) {
       setHasHydratedDraft(false);
+      initialSnapshotRef.current = null;
       return;
     }
 
@@ -116,6 +118,13 @@ export const ApproveAnswerDialog = ({
       localStorage.setItem(APPROVE_ANSWER_DRAFTS_KEY, JSON.stringify(rest));
     }
 
+    if (!initialSnapshotRef.current) {
+      initialSnapshotRef.current = {
+        answer: editableAnswer,
+        sources: JSON.stringify(sources),
+      };
+    }
+
     setHasHydratedDraft(true);
   }, [editOpen, questionId, setEditableAnswer, setSources, editableAnswer]);
 
@@ -124,11 +133,23 @@ export const ApproveAnswerDialog = ({
 
     const drafts = getApproveAnswerDrafts();
     const existing = drafts[questionId];
+    const serializedSources = JSON.stringify(sources);
+
+    // Avoid writing a draft if nothing has been modified from the initial state
+    // and no draft was previously saved.
+    if (
+      !existing &&
+      initialSnapshotRef.current &&
+      initialSnapshotRef.current.answer === editableAnswer &&
+      initialSnapshotRef.current.sources === serializedSources
+    ) {
+      return;
+    }
 
     if (
       existing &&
       existing.answer === editableAnswer &&
-      JSON.stringify(existing.sources) === JSON.stringify(sources)
+      JSON.stringify(existing.sources) === serializedSources
     ) {
       return;
     }
@@ -276,7 +297,13 @@ export const ApproveAnswerDialog = ({
             </div>
           ) : (
             <>
-              <Button variant="outline" onClick={() => setEditOpen(false)}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  clearApproveAnswerDraft(questionId);
+                  setEditOpen(false);
+                }}
+              >
                 Cancel
               </Button>
               <Button
