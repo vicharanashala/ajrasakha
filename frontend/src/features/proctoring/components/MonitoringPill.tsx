@@ -5,11 +5,22 @@ import { useProctoringStore } from "../store";
 import type { ProctoringState } from "../types";
 import { useDraggable } from "../useDraggable";
 import { useProctoringActions } from "../useProctoring";
+import { formatDuration } from "../utils";
 import { CameraPreview } from "./CameraPreview";
 import { StepAwayDialog } from "./StepAwayDialog";
 
 /** Ignores a blink-long miss, such as a quick turn of the head. */
 const OUT_OF_VIEW_MS = 1500;
+
+/** Counts up while nobody is in view. Separate so only this redraws every second. */
+const AwayTimer = () => {
+  const seconds = useProctoringStore((s) => Math.floor(s.awayMs / 1000));
+  return (
+    <span role="timer" className="font-semibold tabular-nums text-red-600">
+      {formatDuration(seconds)}
+    </span>
+  );
+};
 
 /** Live camera box. It is always open and can be dragged anywhere on the screen. */
 export const MonitoringPill = ({ state }: { state: ProctoringState }) => {
@@ -24,7 +35,7 @@ export const MonitoringPill = ({ state }: { state: ProctoringState }) => {
     camera !== "on"
       ? { color: "text-muted-foreground", border: "", label: "Starting camera..." }
       : outOfView
-        ? { color: "text-red-600", border: "border-red-500", label: "Can't see you" }
+        ? { color: "text-red-600", border: "border-red-500", label: "Away" }
         : { color: "text-green-600", border: "", label: "You are in view" };
   const Icon = outOfView ? CameraOff : Camera;
 
@@ -46,6 +57,7 @@ export const MonitoringPill = ({ state }: { state: ProctoringState }) => {
           <span role="status" className={`flex-1 font-medium ${status.color}`}>
             {status.label}
           </span>
+          {camera === "on" && outOfView && <AwayTimer />}
           <GripHorizontal className="h-4 w-4 text-muted-foreground" />
         </div>
         <CameraPreview stream={stream} className="aspect-[4/3] w-full" />

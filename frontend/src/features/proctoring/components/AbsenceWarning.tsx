@@ -1,7 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { useProctoringStore } from "../store";
 import type { ProctoringState } from "../types";
-import { formatTimeLeft } from "../utils";
+import { formatDuration, formatTimeLeft } from "../utils";
 
 const formatTime = (date: string) =>
   new Date(date).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -19,6 +19,7 @@ export const AbsenceWarning = ({ state }: { state: ProctoringState }) => {
         : awaySeconds >= warning
           ? "warning"
           : null;
+  const awayFor = formatDuration(Math.floor(awaySeconds));
   const timeLeft = formatTimeLeft(incident * 1000, awayMs).text;
 
   return (
@@ -35,12 +36,12 @@ export const AbsenceWarning = ({ state }: { state: ProctoringState }) => {
           className="pointer-events-none fixed inset-x-0 top-4 z-[900] flex justify-center px-4"
         >
           {step === "warning" ? (
-            <p className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 shadow-lg">
+            <p className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm tabular-nums text-amber-900 shadow-lg">
               <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-              We can&apos;t see you. Please come back in front of your camera.
+              We haven&apos;t seen you for {awayFor}. Please come back in front of your camera.
             </p>
           ) : (
-            <div className="flex max-w-lg items-start gap-3 rounded-xl border-2 border-red-500 bg-red-50 px-6 py-4 text-red-800 shadow-2xl">
+            <div className="flex max-w-lg items-start gap-3 rounded-xl border-2 border-red-500 bg-red-50 px-6 py-4 tabular-nums text-red-800 shadow-2xl">
               <TriangleAlert className="mt-0.5 h-6 w-6 shrink-0" />
               <div>
                 <p className="text-lg font-semibold">
@@ -50,8 +51,8 @@ export const AbsenceWarning = ({ state }: { state: ProctoringState }) => {
                 </p>
                 <p className="text-sm">
                   {step === "urgent"
-                    ? "You are still out of view. Come back in front of your camera to stop this."
-                    : `${state.incidentSince ? `Started at ${formatTime(state.incidentSince)}. ` : ""}It ends when you are back in front of your camera.`}
+                    ? `You have been out of view for ${awayFor}. Come back in front of your camera to stop this.`
+                    : `Out of view for ${awayFor}. ${state.incidentSince ? `Started at ${formatTime(state.incidentSince)}. ` : ""}It ends when you are back in front of your camera.`}
                 </p>
               </div>
             </div>

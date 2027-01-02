@@ -30,9 +30,16 @@ export function useLiveDetection(
       latest.current.state;
     const incidentMs = absenceSeconds.incident * 1000;
     // After a reload, an incident that is still open carries on until the person is seen.
-    let incidentOpen = Boolean(latest.current.state.incidentSince);
+    const { incidentSince, clockOffsetMs } = latest.current.state;
+    let incidentOpen = Boolean(incidentSince);
+    const incidentAgeMs = incidentSince
+      ? Math.max(0, Date.now() + clockOffsetMs - new Date(incidentSince).getTime())
+      : 0;
     const absence = createAbsenceTimer(
-      Math.max(useProctoringStore.getState().awayMs, incidentOpen ? incidentMs : 0),
+      Math.max(
+        useProctoringStore.getState().awayMs,
+        incidentOpen ? incidentMs + incidentAgeMs : 0,
+      ),
     );
     let nextPhotoAt = 0;
     let nextSaveAt = Date.now() + FIRST_SAVE_MS;

@@ -3,7 +3,7 @@ import { Button } from "@/components/atoms/button";
 import { toast } from "@/shared/components/toast";
 import type { ProctoringState } from "../types";
 import { useProctoringActions } from "../useProctoring";
-import { formatTimeLeft } from "../utils";
+import { formatDuration, formatTimeLeft } from "../utils";
 import { LockedDialog } from "./LockedDialog";
 
 const EXTEND_MINUTES = 5;
@@ -15,7 +15,9 @@ export const AwayDialog = ({ state }: { state: ProctoringState }) => {
   const [now, setNow] = useState(() => Date.now());
   const notified = useRef(false);
   const endsAt = new Date(state.activeBreak!.plannedEndAt).getTime();
-  const { text, over } = formatTimeLeft(endsAt, now + state.clockOffsetMs);
+  const serverNow = now + state.clockOffsetMs;
+  const { text, over } = formatTimeLeft(endsAt, serverNow);
+  const awayMs = Math.max(0, serverNow - new Date(state.activeBreak!.startedAt).getTime());
 
   useEffect(() => {
     const interval = setInterval(() => setNow(Date.now()), 1000);
@@ -43,9 +45,14 @@ export const AwayDialog = ({ state }: { state: ProctoringState }) => {
       title="You are away"
       description="Your camera and screen sharing are off. Press I'm back to continue working."
     >
-      <p role="timer" className={`text-lg font-medium ${over ? "text-red-600" : ""}`}>
-        {over ? `Break over by ${text}` : `${text} left`}
-      </p>
+      <div role="timer">
+        <p className="text-2xl font-semibold tabular-nums">
+          Away for {formatDuration(Math.floor(awayMs / 1000))}
+        </p>
+        <p className={`text-sm tabular-nums ${over ? "text-red-600" : "text-muted-foreground"}`}>
+          {over ? `Break over by ${text}` : `${text} left`}
+        </p>
+      </div>
       <div className="flex gap-2">
         <Button className="flex-1" disabled={busy} onClick={() => run(actions.endBreak)}>
           I&apos;m back
