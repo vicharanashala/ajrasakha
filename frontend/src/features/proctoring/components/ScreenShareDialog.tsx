@@ -2,7 +2,7 @@ import { useState } from "react";
 import { MonitorUp, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/atoms/button";
 import { shareScreen } from "../screen";
-import { LeaveButton, LockedDialog } from "./LockedDialog";
+import { CheckOutButton, LockedDialog } from "./LockedDialog";
 
 /** Shown until the entire screen is shared. Browsers ask again after every page reload. */
 export const ScreenShareDialog = () => {
@@ -32,7 +32,7 @@ export const ScreenShareDialog = () => {
         )}
       </p>
       <div className="flex justify-end gap-2">
-        <LeaveButton />
+        <CheckOutButton />
         <Button disabled={busy} onClick={share}>
           <MonitorUp className="h-4 w-4" /> Share screen
         </Button>

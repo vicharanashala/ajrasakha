@@ -11,8 +11,6 @@ interface ProctoringStore {
   awayMs: number;
   /** Set while the setup dialog is open; called with null when setup is cancelled. */
   finishSetup: ((result: SetupResult | null) => void) | null;
-  /** True when setup cannot be cancelled, because the person must have a camera to continue. */
-  setupRequired: boolean;
   /** True from opening setup until the session is saved, so the camera is not closed in between. */
   checkingIn: boolean;
 }
@@ -23,6 +21,5 @@ export const useProctoringStore = create<ProctoringStore>()(() => ({
   screen: "checking",
   awayMs: 0,
   finishSetup: null,
-  setupRequired: false,
   checkingIn: false,
 }));

@@ -12,23 +12,18 @@ import {
 import { countFaces, loadFaceDetector, openCamera } from "../camera";
 import { useProctoringStore } from "../store";
 import { CameraPreview } from "./CameraPreview";
-import { LOCKED_DIALOG_PROPS, LeaveButton } from "./LockedDialog";
 
 const FACE_POLL_MS = 1000;
 const SLOW_DOWNLOAD_MS = 20_000;
 
 export const CameraSetupDialog = () => {
   const finishSetup = useProctoringStore((s) => s.finishSetup);
-  const required = useProctoringStore((s) => s.setupRequired);
-  return finishSetup ? <SetupContent required={required} onFinish={finishSetup} /> : null;
+  return finishSetup ? <SetupContent onFinish={finishSetup} /> : null;
 };
 
 const SetupContent = ({
-  required,
   onFinish,
 }: {
-  /** True when the dialog cannot be closed without a working camera. */
-  required: boolean;
   onFinish: NonNullable<ReturnType<typeof useProctoringStore.getState>["finishSetup"]>;
 }) => {
   const camera = useProctoringStore((s) => s.camera);
@@ -90,10 +85,10 @@ const SetupContent = ({
   }, [camera, detector]);
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !required && onFinish(null)}>
+    <Dialog open onOpenChange={(open) => !open && onFinish(null)}>
       <DialogContent
         onInteractOutside={(event) => event.preventDefault()}
-        {...(required && LOCKED_DIALOG_PROPS)}
+        overlayClassName="z-[1000]"
         className="z-[1000] max-h-[95vh] overflow-y-auto"
       >
         <DialogHeader>
@@ -166,7 +161,9 @@ const SetupContent = ({
         </div>
 
         <DialogFooter>
-          {required && <LeaveButton />}
+          <Button variant="outline" onClick={() => onFinish(null)}>
+            Back
+          </Button>
           {camera === "on" ? (
             <Button disabled={!faces} onClick={() => onFinish({ camera: "on" })}>
               Continue

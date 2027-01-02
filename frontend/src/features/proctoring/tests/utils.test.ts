@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDuration, formatTimeLeft } from "../utils";
+import { formatDuration, formatTimeLeft, hasCheckInFlag } from "../utils";
 
 describe("formatTimeLeft", () => {
   it("formats the time left and the time over", () => {
@@ -17,5 +17,12 @@ describe("formatDuration", () => {
     [3_725, "1:02:05"],
   ])("formats %i seconds", (seconds, expected) => {
     expect(formatDuration(seconds)).toBe(expected);
+  });
+});
+
+describe("hasCheckInFlag", () => {
+  it("never covers roles for which isBlocked means no access", () => {
+    expect(["expert", "moderator", "gate_keeper", "auditor"].every(hasCheckInFlag)).toBe(true);
+    expect(["admin", "pae_expert", "tester", "call_agent", undefined].some(hasCheckInFlag)).toBe(false);
   });
 });

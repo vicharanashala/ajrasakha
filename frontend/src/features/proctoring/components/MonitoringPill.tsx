@@ -7,6 +7,7 @@ import { useDraggable } from "../useDraggable";
 import { useProctoringActions } from "../useProctoring";
 import { formatDuration } from "../utils";
 import { CameraPreview } from "./CameraPreview";
+import { CheckOutButton } from "./LockedDialog";
 import { StepAwayDialog } from "./StepAwayDialog";
 
 /** Ignores a blink-long miss, such as a quick turn of the head. */
@@ -44,7 +45,7 @@ export const MonitoringPill = ({ state }: { state: ProctoringState }) => {
       ref={ref}
       style={style}
       aria-label="Camera monitoring"
-      className={`fixed bottom-4 left-4 z-40 w-48 rounded-xl border-2 bg-card p-2 text-sm text-card-foreground shadow-lg ${status.border}`}
+      className={`fixed bottom-4 left-4 z-40 w-52 rounded-xl border-2 bg-card p-2 text-sm text-card-foreground shadow-lg ${status.border}`}
     >
       <div
         {...handleProps}
@@ -63,14 +64,16 @@ export const MonitoringPill = ({ state }: { state: ProctoringState }) => {
         <CameraPreview stream={stream} className="aspect-[4/3] w-full" />
       </div>
 
-      <Button
-        size="sm"
-        variant="outline"
-        className="mt-2 w-full"
-        onClick={() => setSteppingAway(true)}
-      >
-        Step away
-      </Button>
+      <div className="mt-2 flex gap-2">
+        <Button
+          variant="outline"
+          className="h-8 flex-1 px-2 text-xs"
+          onClick={() => setSteppingAway(true)}
+        >
+          Step away
+        </Button>
+        <CheckOutButton className="h-8 flex-1 px-2 text-xs" />
+      </div>
 
       {steppingAway && (
         <StepAwayDialog

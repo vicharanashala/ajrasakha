@@ -4,7 +4,7 @@ import {BREAK_REASONS, CAMERA_STATUSES, SCREEN_STATUSES} from '../constants.js';
 export type CameraStatus = (typeof CAMERA_STATUSES)[number];
 export type ScreenStatus = (typeof SCREEN_STATUSES)[number];
 export type BreakReason = (typeof BREAK_REASONS)[number];
-/** One monitored period: check-in to check-out for experts, login to logout for everyone else. */
+/** One monitored period, from check-in to check-out (or logout). */
 export interface IProctoringSession {
   _id?: ObjectId;
   userId: ObjectId;

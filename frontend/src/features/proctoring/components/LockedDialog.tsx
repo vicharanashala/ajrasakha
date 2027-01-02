@@ -7,10 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/atoms/dialog";
-import { useBlockUser } from "@/hooks/api/user/useBlockUser";
-import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
-import { useLogout } from "@/hooks/useLogout";
-import { useProctoringActions } from "../useProctoring";
+import { useCheckInOut } from "../useCheckInOut";
 
 /** No close button, and above every other dialog in the app. */
 export const LOCKED_DIALOG_PROPS = {
@@ -40,34 +37,21 @@ export const LockedDialog = ({
   </Dialog>
 );
 
-/** The only way past a locked dialog without a camera: experts check out, everyone else logs out. */
-export const LeaveButton = () => {
-  const { data: user } = useGetCurrentUser();
-  const blockUser = useBlockUser();
-  const { checkOut } = useProctoringActions();
-  const logout = useLogout();
+export const CheckOutButton = ({ className }: { className?: string }) => {
+  const { checkOut } = useCheckInOut();
   const [busy, setBusy] = useState(false);
-  const isExpert = user?.role === "expert";
-
-  const leave = async () => {
-    setBusy(true);
-    try {
-      if (isExpert && user?._id) {
-        await blockUser.mutateAsync({ userId: user._id, action: "block" });
-        await checkOut();
-      } else {
-        await logout();
-      }
-    } catch {
-      /* the hook shows the error */
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
-    <Button variant="outline" disabled={busy} onClick={leave}>
-      {isExpert ? "Check out" : "Log out"}
+    <Button
+      variant="outline"
+      className={className}
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void checkOut().finally(() => setBusy(false));
+      }}
+    >
+      Check out
     </Button>
   );
 };

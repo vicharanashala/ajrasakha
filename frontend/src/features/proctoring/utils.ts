@@ -1,3 +1,12 @@
+const ROLES_WITH_CHECK_IN_FLAG = ["expert", "moderator", "gate_keeper", "auditor"];
+
+/**
+ * For these roles isBlocked means "checked out". For every other role it means the account may not
+ * log in at all, so it must never be changed by a check-out.
+ */
+export const hasCheckInFlag = (role?: string) =>
+  role !== undefined && ROLES_WITH_CHECK_IN_FLAG.includes(role);
+
 /** Formats whole seconds as m:ss, or h:mm:ss from one hour. */
 export function formatDuration(seconds: number): string {
   const pad = (value: number) => String(value).padStart(2, "0");

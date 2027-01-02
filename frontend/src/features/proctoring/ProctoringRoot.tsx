@@ -8,6 +8,7 @@ import { AbsenceWarning } from "./components/AbsenceWarning";
 import { AwayDialog } from "./components/AwayDialog";
 import { CameraLostDialog } from "./components/CameraLostDialog";
 import { CameraSetupDialog } from "./components/CameraSetupDialog";
+import { CheckInDialog } from "./components/CheckInDialog";
 import { MonitoringPill } from "./components/MonitoringPill";
 import { ScreenShareDialog } from "./components/ScreenShareDialog";
 import { canShareScreen, checkOtherTabs, stopScreen } from "./screen";
@@ -20,39 +21,46 @@ import {
   useProctoringState,
 } from "./useProctoring";
 import { useLiveDetection } from "./useLiveDetection";
+import { hasCheckInFlag } from "./utils";
 
 const OTHER_TABS_POLL_MS = 3000;
 
 /** Mounted once at the app root, so moving between pages does not restart the camera. */
 export const ProctoringRoot = () => {
   const isLoggedIn = useAuthStore((s) => Boolean(s.user));
-  const { data: user } = useGetCurrentUser({ enabled: isLoggedIn });
+  const { data: user, refetch: refetchUser } = useGetCurrentUser({ enabled: isLoggedIn });
   const { data: state } = useProctoringState(isLoggedIn && Boolean(user));
 
   if (!isLoggedIn || !user || !state?.enabled) return null;
-  // Experts work between check-in and check-out (isBlocked === false means checked in). Everyone else
-  // works for as long as they are logged in.
-  const working = user.role !== "expert" || user.isBlocked === false;
+  const checkedOut = hasCheckInFlag(user.role) && user.isBlocked !== false;
   return (
     <>
       <CameraSetupDialog />
-      <Monitor state={state} working={working} />
+      <Monitor state={state} checkedOut={checkedOut} refetchUser={refetchUser} />
     </>
   );
 };
 
-const Monitor = ({ state, working }: { state: ProctoringState; working: boolean }) => {
+const Monitor = ({
+  state,
+  checkedOut,
+  refetchUser,
+}: {
+  state: ProctoringState;
+  /** True when the person's availability flag says they are checked out, whatever the session says. */
+  checkedOut: boolean;
+  refetchUser: ReturnType<typeof useGetCurrentUser>["refetch"];
+}) => {
   const queryClient = useQueryClient();
   const camera = useProctoringStore((s) => s.camera);
   const checkingIn = useProctoringStore((s) => s.checkingIn);
-  const { setUpCamera, save } = useProctoringActions();
+  const { endSession, save } = useProctoringActions();
 
   const screen = useProctoringStore((s) => s.screen);
 
   // A session from before the notice changed does not count: the person has to agree again.
-  const hasSession = state.session?.consentVersion === CONSENT_VERSION;
-  const needsSetup = working && !hasSession;
-  const wantsCamera = working && hasSession && !state.activeBreak;
+  const checkedIn = state.session?.consentVersion === CONSENT_VERSION && !checkedOut;
+  const wantsCamera = checkedIn && !state.activeBreak;
   const monitoring = wantsCamera && camera === "on";
 
   // Logging out unmounts this component, which must also stop the camera and screen and close setup.
@@ -65,13 +73,20 @@ const Monitor = ({ state, working }: { state: ProctoringState; working: boolean 
     [],
   );
 
-  // Setup opens by itself and stays until there is a session. It closes if the person checks out, or
-  // finishes setup in another tab.
+  // Closes setup here when the person finished checking in through another tab.
   useEffect(() => {
-    if (needsSetup && !checkingIn) void setUpCamera();
-    const { finishSetup, setupRequired } = useProctoringStore.getState();
-    if (!needsSetup && setupRequired) finishSetup?.(null);
-  }, [needsSetup, checkingIn, setUpCamera]);
+    if (checkedIn) useProctoringStore.getState().finishSetup?.(null);
+  }, [checkedIn]);
+
+  // A dashboard button or an admin can also check someone out. The flag is read again first, because
+  // right after a check-in in another tab ours can be out of date.
+  const endedElsewhere = Boolean(state.session) && checkedOut && !checkingIn;
+  useEffect(() => {
+    if (!endedElsewhere) return;
+    void refetchUser().then(({ data, isSuccess }) => {
+      if (isSuccess && data?.isBlocked !== false) return endSession();
+    });
+  }, [endedElsewhere, refetchUser, endSession]);
 
   useEffect(() => {
     if (!proctoringChannel) return;
@@ -112,7 +127,8 @@ const Monitor = ({ state, working }: { state: ProctoringState; working: boolean 
     if (camera === "on" || camera === "off") setCameraLost(false);
   }, [camera]);
 
-  if (!working || checkingIn || !hasSession) return null;
+  if (checkingIn) return null;
+  if (!checkedIn) return <CheckInDialog />;
   if (state.activeBreak) return <AwayDialog state={state} />;
   if (cameraLost) return <CameraLostDialog />;
   return (

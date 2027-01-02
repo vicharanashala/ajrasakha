@@ -2,7 +2,7 @@ import { useState } from "react";
 import { TriangleAlert } from "lucide-react";
 import { Button } from "@/components/atoms/button";
 import { openCamera } from "../camera";
-import { LeaveButton, LockedDialog } from "./LockedDialog";
+import { CheckOutButton, LockedDialog } from "./LockedDialog";
 
 /** Shown when the camera stops, or cannot start after a reload, until it works again. */
 export const CameraLostDialog = () => {
@@ -21,7 +21,7 @@ export const CameraLostDialog = () => {
         )}
       </p>
       <div className="flex justify-end gap-2">
-        <LeaveButton />
+        <CheckOutButton />
         <Button onClick={async () => setError(await openCamera())}>Turn camera on</Button>
       </div>
     </LockedDialog>

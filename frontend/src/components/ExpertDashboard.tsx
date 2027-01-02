@@ -27,7 +27,6 @@ import { useGetReviewLevel } from "@/hooks/api/user/useGetReviewLevel";
 import { useGetAllExperts } from "@/hooks/api/user/useGetAllUsers";
 import { useCheckIn } from "@/hooks/api/performance/useCheckIn";
 import { useBlockUser } from "@/hooks/api/user/useBlockUser";
-import { useProctoringActions } from "@/features/proctoring/useProctoring";
 import {
   Table,
   TableBody,
@@ -335,7 +334,6 @@ const [dateRange, setDateRange] = useState<
 
   const { checkIn, isPending: isCheckingIn } = useCheckIn();
   const blockUser = useBlockUser();
-  const proctoring = useProctoringActions();
   const {
     mutateAsync: removeExpertAllocations,
     isPending: removingAllocations,
@@ -380,23 +378,16 @@ const [dateRange, setDateRange] = useState<
     return () => clearInterval(interval);
   }, [checkedIn, checkedInAt]);
 
-  const saveExpertCheckIn = async () => {
-    if (!user?._id) return false;
+  const handleExpertCheckIn = async () => {
+    if (!user?._id || busy) return;
     try {
       await blockUser.mutateAsync({ userId: user._id, action: "unblock" });
       await checkIn();
       setCheckedInAt(Date.now());
       setCheckedIn(true);
-      return true;
     } catch {
       /* errors surfaced via the hooks' toasts */
-      return false;
     }
-  };
-
-  const handleExpertCheckIn = async () => {
-    if (!user?._id || busy) return;
-    await proctoring.checkInWithCamera(saveExpertCheckIn);
   };
 
   const handleExpertCheckOut = async () => {
@@ -404,7 +395,6 @@ const [dateRange, setDateRange] = useState<
     try {
       await blockUser.mutateAsync({ userId: user._id, action: "block" });
       setCheckedIn(false);
-      await proctoring.checkOut();
     } catch {
       /* errors surfaced via the hooks' toasts */
     }

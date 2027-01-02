@@ -24,11 +24,10 @@ export const useProctoringState = (enabled: boolean) =>
   });
 
 /** Opens the camera setup dialog and resolves when the person finishes or cancels (null). */
-const requestSetup = (required: boolean) =>
+const requestSetup = () =>
   new Promise<SetupResult | null>((resolve) => {
     useProctoringStore.setState({
       checkingIn: true,
-      setupRequired: required,
       finishSetup: (result) => {
         useProctoringStore.setState({ finishSetup: null });
         resolve(result);
@@ -57,11 +56,10 @@ export function useProctoringActions() {
       try {
         save(await proctoringApi.startSession(setup));
       } catch (error) {
-        // Never undo a check-in because monitoring failed; setup opens again straight away.
-        toast.error(`Camera monitoring did not start: ${messageOf(error)}`);
+        toast.error(`You are not checked in: ${messageOf(error)}`);
       } finally {
         // React Query updates components on the next tick. Waiting for it stops a stale "no session"
-        // from closing the camera or reopening setup.
+        // from closing the camera again.
         await new Promise((resolve) => setTimeout(resolve));
         useProctoringStore.setState({ checkingIn: false });
       }
@@ -80,40 +78,14 @@ export function useProctoringActions() {
 
     return {
       save,
-      /**
-       * Wraps check-in with camera setup. Runs checkIn directly only when monitoring is off. If that
-       * cannot be confirmed, check-in is refused, because the camera is not optional.
-       */
-      checkInWithCamera: async (checkIn: () => Promise<boolean>) => {
-        const state = await queryClient
-          .fetchQuery({ queryKey: PROCTORING_QUERY_KEY, queryFn: proctoringApi.getState })
-          .catch((error) => {
-            console.warn("[proctoring] Could not load state:", error);
-            return null;
-          });
-        if (!state) {
-          toast.error("Could not start camera monitoring, so you are not checked in. Please try again.");
-          return;
-        }
-        if (!state.enabled) {
-          await checkIn();
-          return;
-        }
-        const setup = await requestSetup(false);
-        if (!setup || !(await checkIn())) {
-          cancelCheckIn();
-          return;
-        }
-        await startMonitoring(setup);
-      },
-      /** For anyone who must be monitored but has no camera session yet. */
-      setUpCamera: async () => {
-        const setup = await requestSetup(true);
-        if (setup) await startMonitoring(setup);
+      /** Sets up the camera, saves the check-in, then starts the session. Does nothing if cancelled. */
+      startWithCamera: async (saveCheckIn: () => Promise<boolean>) => {
+        const setup = await requestSetup();
+        if (setup && (await saveCheckIn())) await startMonitoring(setup);
         else cancelCheckIn();
       },
       /** Ends monitoring, at check-out or logout. */
-      checkOut: async () => {
+      endSession: async () => {
         closeCamera();
         const state = queryClient.getQueryData<ProctoringState | null>(PROCTORING_QUERY_KEY);
         if (!state?.session) return;
