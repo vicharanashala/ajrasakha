@@ -76,4 +76,13 @@ export const appConfig = {
   individualReportEmails: env('INDIVIDUAL_REPORT_EMAILS') || '',
   activityReportCc: env('ACTIVITY_REPORT_CC') || env('INDIVIDUAL_REPORT_CC') || '',
   enableDailyActivityReportCron: env('ENABLE_DAILY_ACTIVITY_REPORT_CRON') === 'true',
+  proctoring: {
+    // 'off' hides the feature. 'shadow' records checks and flags but never emails or penalises anyone.
+    mode: (env('PROCTORING_MODE') === 'shadow' ? 'shadow' : 'off') as 'off' | 'shadow',
+    // Comma-separated expert emails for a pilot; empty means every expert.
+    pilotEmails: (env('PROCTORING_PILOT_EMAILS') || '')
+      .split(',')
+      .map((email: string) => email.trim().toLowerCase())
+      .filter(Boolean) as string[],
+  },
 };
