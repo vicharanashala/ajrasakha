@@ -1,6 +1,7 @@
 import {emailConfig} from '#root/config/mail.js';
 import {env} from './env.js';
 import nodemailer from 'nodemailer';
+import {isZohoMailConfigured, sendZohoMail} from './zohoMail.js';
 
 /**
  * SMTP transport configuration is read from env so the same code works against
@@ -52,12 +53,26 @@ function buildTransportOptions(): any | null {
   };
 }
 
+/**
+ * Sends an email without attachments, such as a password reset code. Uses the Zoho Mail API over
+ * HTTPS when it is configured, and SMTP otherwise.
+ */
 export async function sendEmailNotification(
   email: string | string[],
   title: string,
   message: string,
   html?: string,
 ) {
+  if (isZohoMailConfigured()) {
+    await sendZohoMail({
+      to: email,
+      subject: title,
+      content: html || message,
+      format: html ? 'html' : 'plaintext',
+    });
+    return;
+  }
+
   const transportOptions = buildTransportOptions();
   if (!transportOptions) {
     console.warn(
