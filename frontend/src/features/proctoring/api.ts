@@ -7,7 +7,7 @@ import type { BreakReason, ProctoringState, SetupResult } from "./types";
  * Change this whenever the notice in CameraSetupDialog changes. Everyone is then asked to agree again,
  * and we know what each person agreed to.
  */
-export const CONSENT_VERSION = "2027-01-away-times";
+export const CONSENT_VERSION = "2027-01-incident-emails";
 
 const BASE_URL = `${env.apiBaseUrl()}/proctoring`;
 

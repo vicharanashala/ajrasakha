@@ -62,10 +62,12 @@ export async function sendEmailNotification(
   title: string,
   message: string,
   html?: string,
+  cc: string[] = [],
 ) {
   if (isZohoMailConfigured()) {
     await sendZohoMail({
       to: email,
+      cc,
       subject: title,
       content: html || message,
       format: html ? 'html' : 'plaintext',
@@ -87,6 +89,7 @@ export async function sendEmailNotification(
     const info = await transporter.sendMail({
       from: `"Agri Platform" <${emailConfig.EMAIL_USER}>`,
       to: email,
+      ...(cc.length && {cc}),
       subject: title,
     // text: message,
       html,

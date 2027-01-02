@@ -5,6 +5,9 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} fr
 import {appConfig} from '#root/config/app.js';
 import {ProctoringRepository} from '../repositories/ProctoringRepository.js';
 import {ProctoringService} from '../services/ProctoringService.js';
+import {sendIncidentEmail} from '../utils/incidentEmail.js';
+
+vi.mock('../utils/incidentEmail.js', () => ({sendIncidentEmail: vi.fn()}));
 
 const MINUTE = 60_000;
 const expert: any = {_id: '664f00000000000000000060', role: 'expert', email: 'Expert@Example.org'};
@@ -31,6 +34,7 @@ describe('ProctoringService', () => {
     // Only the clock is faked; the MongoDB driver needs real timers. Noon IST avoids midnight.
     vi.useFakeTimers({toFake: ['Date'], now: new Date('2027-01-04T06:30:00Z')});
     Object.assign(appConfig.proctoring, {enabled: true, exemptEmails: []});
+    vi.mocked(sendIncidentEmail).mockReset().mockResolvedValue(undefined);
     const database: any = {getCollection: async (name: string) => client.db('test').collection(name)};
     service = new ProctoringService(new ProctoringRepository(database));
   });
@@ -94,6 +98,43 @@ describe('ProctoringService', () => {
     expect(Object.keys(incident).sort()).toEqual(
       ['_id', 'endedAt', 'lastAwayAt', 'sessionId', 'startedAt', 'userId'],
     );
+  });
+
+  it('emails once when an incident starts and once when it ends', async () => {
+    await service.startSession(expert, session);
+    const startedAt = new Date();
+    wait(5);
+    await Promise.all(Array.from({length: 4}, () => service.reportIncident(expert, 300)));
+    wait(1);
+    await service.reportIncident(expert, 360);
+    expect(vi.mocked(sendIncidentEmail).mock.calls).toEqual([[expert, {startedAt, endedAt: null}]]);
+    wait(1);
+    await Promise.all(Array.from({length: 4}, () => service.endIncident(expert)));
+    expect(vi.mocked(sendIncidentEmail).mock.calls.slice(1)).toEqual([
+      [expert, {startedAt, endedAt: new Date()}],
+    ]);
+  });
+
+  it('also emails the end when the person logs out while away', async () => {
+    await service.startSession(expert, session);
+    wait(5);
+    await service.reportIncident(expert, 300);
+    const endedAt = new Date();
+    wait(3);
+    await service.endSession(expert);
+    expect(sendIncidentEmail).toHaveBeenLastCalledWith(expert, expect.objectContaining({endedAt}));
+  });
+
+  it('still saves the incident when the email fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    vi.mocked(sendIncidentEmail).mockRejectedValue(new Error('Zoho is down'));
+    await service.startSession(expert, session);
+    wait(5);
+    await service.reportIncident(expert, 300);
+    await service.endIncident(expert);
+    expect((await incidents())[0].endedAt).not.toBeNull();
+    await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(2));
+    log.mockRestore();
   });
 
   it('counts each absence as its own incident', async () => {

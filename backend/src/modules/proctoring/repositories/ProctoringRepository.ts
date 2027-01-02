@@ -91,19 +91,25 @@ export class ProctoringRepository {
     return this.incidents.findOne({userId, endedAt: null});
   }
 
-  /** Starts an incident, or confirms the open one. */
-  async saveOpenIncident(incident: Omit<IProctoringIncident, '_id' | 'endedAt'>): Promise<void> {
+  /** Starts an incident, or confirms the open one. Returns whether it is new. */
+  async saveOpenIncident(incident: Omit<IProctoringIncident, '_id' | 'endedAt'>): Promise<boolean> {
     await this.init();
     const {userId, lastAwayAt, ...start} = incident;
-    await this.incidents.updateOne(
+    const {upsertedCount} = await this.incidents.updateOne(
       {userId, endedAt: null},
       {$set: {lastAwayAt}, $setOnInsert: start},
       {upsert: true},
     );
+    return upsertedCount > 0;
   }
 
-  async endIncident(incidentId: ObjectId, endedAt: Date): Promise<void> {
+  /** Returns false when it had already ended, for example through another tab. */
+  async endIncident(incidentId: ObjectId, endedAt: Date): Promise<boolean> {
     await this.init();
-    await this.incidents.updateOne({_id: incidentId, endedAt: null}, {$set: {endedAt}});
+    const {modifiedCount} = await this.incidents.updateOne(
+      {_id: incidentId, endedAt: null},
+      {$set: {endedAt}},
+    );
+    return modifiedCount > 0;
   }
 }

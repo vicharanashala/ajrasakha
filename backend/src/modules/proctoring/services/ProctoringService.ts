@@ -13,12 +13,14 @@ import {
 import {
   BreakReason,
   CameraStatus,
+  IProctoringIncident,
   IProctoringSession,
   ProctoringState,
   ScreenStatus,
 } from '../interfaces/IProctoring.js';
 import {ProctoringRepository} from '../repositories/ProctoringRepository.js';
 import {PROCTORING_TYPES} from '../types.js';
+import {sendIncidentEmail} from '../utils/incidentEmail.js';
 
 const MINUTE_MS = 60_000;
 
@@ -115,13 +117,14 @@ export class ProctoringService {
     // A report already in flight when the break started must not count against the person.
     if (!(await this.repo.findActiveBreak(userId))) {
       const now = Date.now();
-      const leftAt = Math.max(now - awaySeconds * 1000, session.startedAt.getTime());
-      await this.repo.saveOpenIncident({
+      const startedAt = new Date(Math.max(now - awaySeconds * 1000, session.startedAt.getTime()));
+      const isNew = await this.repo.saveOpenIncident({
         userId,
         sessionId: session._id,
-        startedAt: new Date(leftAt),
+        startedAt,
         lastAwayAt: new Date(now),
       });
+      if (isNew) this.email(user, {startedAt, endedAt: null});
     }
     return this.getState(user);
   }
@@ -129,7 +132,7 @@ export class ProctoringService {
   async endIncident(user: IUser): Promise<ProctoringState> {
     this.assertEnabled(user);
     const incident = await this.repo.findOpenIncident(this.userId(user));
-    if (incident) await this.repo.endIncident(incident._id, new Date());
+    if (incident) await this.finishIncident(user, incident, new Date());
     return this.getState(user);
   }
 
@@ -140,7 +143,7 @@ export class ProctoringService {
     this.assertEnabled(user);
     const userId = this.userId(user);
     const session = await this.requireSession(userId);
-    await this.closeIncident(userId);
+    await this.closeIncident(user);
     // A double click must not create two breaks.
     if (!(await this.repo.findActiveBreak(userId))) {
       const now = new Date();
@@ -183,7 +186,7 @@ export class ProctoringService {
   private async closeOpenWork(user: IUser): Promise<void> {
     const userId = this.userId(user);
     await this.finishBreak(userId);
-    await this.closeIncident(userId);
+    await this.closeIncident(user);
     await this.repo.endActiveSessions(userId, new Date());
   }
 
@@ -205,9 +208,21 @@ export class ProctoringService {
    * Closes an incident nobody came back from, for example because the browser was closed. It ends when
    * we last knew the person was away, not hours later when they next log in.
    */
-  private async closeIncident(userId: ObjectId): Promise<void> {
-    const incident = await this.repo.findOpenIncident(userId);
-    if (incident) await this.repo.endIncident(incident._id, incident.lastAwayAt);
+  private async closeIncident(user: IUser): Promise<void> {
+    const incident = await this.repo.findOpenIncident(this.userId(user));
+    if (incident) await this.finishIncident(user, incident, incident.lastAwayAt);
+  }
+
+  private async finishIncident(user: IUser, incident: IProctoringIncident, endedAt: Date) {
+    const ended = await this.repo.endIncident(incident._id, endedAt);
+    if (ended) this.email(user, {startedAt: incident.startedAt, endedAt});
+  }
+
+  /** Not awaited: a slow or broken mail server must not hold up the browser. */
+  private email(user: IUser, incident: {startedAt: Date; endedAt: Date | null}): void {
+    sendIncidentEmail(user, incident).catch(error =>
+      console.error('[proctoring] Failed to send incident email:', error),
+    );
   }
 
   private async requireSession(userId: ObjectId): Promise<IProctoringSession> {

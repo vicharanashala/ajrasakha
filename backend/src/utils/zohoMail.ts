@@ -62,6 +62,7 @@ async function getAccessToken(): Promise<string> {
  */
 export async function sendZohoMail(mail: {
   to: string | string[];
+  cc?: string[];
   subject: string;
   content: string;
   format: 'html' | 'plaintext';
@@ -77,6 +78,7 @@ export async function sendZohoMail(mail: {
       body: JSON.stringify({
         fromAddress: from,
         toAddress: Array.isArray(mail.to) ? mail.to.join(',') : mail.to,
+        ...(mail.cc?.length && {ccAddress: mail.cc.join(',')}),
         subject: mail.subject,
         content: mail.content,
         mailFormat: mail.format,

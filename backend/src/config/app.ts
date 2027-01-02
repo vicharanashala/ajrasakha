@@ -85,5 +85,10 @@ export const appConfig = {
       .split(',')
       .map((email: string) => email.trim().toLowerCase())
       .filter(Boolean) as string[],
+    // Copied on the emails sent when an incident starts and ends.
+    incidentCc: (env('PROCTORING_INCIDENT_CC') || '')
+      .split(',')
+      .map((email: string) => email.trim())
+      .filter(Boolean) as string[],
   },
 };

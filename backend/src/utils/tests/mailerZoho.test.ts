@@ -59,6 +59,15 @@ describe('sendEmailNotification', () => {
     expect(sendMail).not.toHaveBeenCalled();
   });
 
+  it('copies people in when asked', async () => {
+    fetchMock.mockResolvedValueOnce(token()).mockResolvedValueOnce(sent());
+    await (await loadMailer())('a@example.org', 's', 't', 'h', ['b@example.org', 'c@example.org']);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+      toAddress: 'a@example.org',
+      ccAddress: 'b@example.org,c@example.org',
+    });
+  });
+
   it('reuses the token, then renews it before it expires', async () => {
     vi.useFakeTimers({toFake: ['Date']});
     fetchMock.mockImplementation(async (url: string) => (url.includes('/oauth/') ? token() : sent()));

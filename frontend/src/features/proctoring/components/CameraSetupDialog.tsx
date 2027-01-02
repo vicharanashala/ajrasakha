@@ -112,7 +112,8 @@ const SetupContent = ({
               <strong>Your camera is required.</strong> It checks live that you are in view.
             </li>
             <li>
-              If you are not in front of the camera for a certain time, it is saved as an incident.
+              If you are not in front of the camera for a certain time, it is saved as an incident and
+              emailed to you and the monitoring team.
             </li>
             <li>
               <strong>Your screen share is required.</strong> On a computer, share your entire screen
