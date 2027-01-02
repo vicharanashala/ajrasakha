@@ -127,6 +127,31 @@ export class ProctoringRepository {
     return Boolean(await this.flags.findOne({userId, type, createdAt: {$gte: since}}));
   }
 
+  /** The incident that is still going on. Older incidents have no endedAt at all and do not match. */
+  async findOpenIncident(userId: ObjectId): Promise<IProctoringFlag | null> {
+    await this.init();
+    return this.flags.findOne({userId, type: 'absent', endedAt: {$type: 'null'}});
+  }
+
+  /** Creates the incident unless one is already open, for example from another tab. */
+  async openIncident(incident: IProctoringFlag): Promise<{id: ObjectId; isNew: boolean}> {
+    await this.init();
+    const {userId, type, endedAt, lastAwayAt, ...details} = incident;
+    const open = {userId, type, endedAt: {$type: 'null' as const}};
+    const {upsertedId} = await this.flags.updateOne(
+      open,
+      {$set: {lastAwayAt}, $setOnInsert: {...details, endedAt}},
+      {upsert: true},
+    );
+    if (upsertedId) return {id: upsertedId, isNew: true};
+    return {id: (await this.flags.findOne(open))._id, isNew: false};
+  }
+
+  async countPhotos(flagId: ObjectId): Promise<number> {
+    await this.init();
+    return this.photos.countDocuments({flagId});
+  }
+
   /** Whether an incident email was sent, or is being sent, since the given time. */
   async hasEmailSince(userId: ObjectId, since: Date): Promise<boolean> {
     await this.init();

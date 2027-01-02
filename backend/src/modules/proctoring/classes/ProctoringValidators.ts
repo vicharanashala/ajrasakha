@@ -26,8 +26,10 @@ export class StartProctoringSessionBody {
 export class RecordProctoringCheckBody {
   @IsIn([...CHECK_RESULTS])
   result: CheckResult;
+}
 
-  /** Base64 JPEG, sent only with the check that turns an absence into an incident. */
+export class ReportIncidentBody {
+  /** Base64 JPEG. Missing when the browser could not take a picture. */
   @IsOptional()
   @IsBase64()
   @MaxLength(MAX_PHOTO_LENGTH)
@@ -54,6 +56,7 @@ export class ExtendProctoringBreakBody {
 export const PROCTORING_VALIDATORS = [
   StartProctoringSessionBody,
   RecordProctoringCheckBody,
+  ReportIncidentBody,
   StartProctoringBreakBody,
   ExtendProctoringBreakBody,
 ];

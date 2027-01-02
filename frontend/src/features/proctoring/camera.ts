@@ -76,7 +76,7 @@ export function closeCamera(): void {
   const { stream } = useProctoringStore.getState();
   if (stream) stop(stream);
   video = null;
-  useProctoringStore.setState({ camera: "off", stream: null, missedChecks: 0 });
+  useProctoringStore.setState({ camera: "off", stream: null, awayMs: 0 });
 }
 
 /** Loads the face detector on first use, so people who are not monitored never download it. */

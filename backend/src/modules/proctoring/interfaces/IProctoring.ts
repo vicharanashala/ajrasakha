@@ -28,7 +28,7 @@ export interface IProctoringSession {
   endedAt: Date | null;
 }
 
-/** The outcome of one camera check. Only an incident keeps a picture, in proctoring_photos. */
+/** The outcome of one camera check. Only incidents keep pictures, in proctoring_photos. */
 export interface IProctoringCheck {
   _id?: ObjectId;
   userId: ObjectId;
@@ -60,9 +60,13 @@ export interface IProctoringFlag {
   email?: 'pending' | 'sent' | 'failed' | 'skipped';
   status: 'open' | 'confirmed' | 'dismissed';
   createdAt: Date;
+  /** Only for incidents ('absent'): null while the person is still away. */
+  endedAt?: Date | null;
+  /** Only for incidents: the last time the browser confirmed that nobody was there. */
+  lastAwayAt?: Date;
 }
 
-/** The camera picture that proves one incident. */
+/** A camera picture that proves an incident. */
 export interface IProctoringPhoto {
   _id?: ObjectId;
   flagId: ObjectId;
@@ -71,10 +75,6 @@ export interface IProctoringPhoto {
   createdAt: Date;
   /** TTL: MongoDB deletes the document at this time. */
   expiresAt: Date;
-}
-
-export interface CheckResponse {
-  missedChecks: number;
 }
 
 export interface ProctoringState {
@@ -89,9 +89,10 @@ export interface ProctoringState {
     consentVersion: string;
     startedAt: Date;
   } | null;
-  /** Checks in a row, up to now, that found nobody. */
-  missedChecks: number;
-  missedChecksForIncident: number;
+  absenceSeconds: {warning: number; urgent: number; incident: number};
+  incidentPhotoIntervalSeconds: number;
+  /** When the incident that is still going on started. */
+  incidentSince: Date | null;
   activeBreak: {
     id: string;
     reason: BreakReason;

@@ -9,9 +9,11 @@ export interface ProctoringState {
   serverTime: string;
   checkIntervalSeconds: { min: number; max: number };
   session: { id: string; camera: CameraStatus; consentVersion: string; startedAt: string } | null;
-  /** Checks in a row, up to now, that found nobody. */
-  missedChecks: number;
-  missedChecksForIncident: number;
+  /** How long nobody may be in view before each step. */
+  absenceSeconds: { warning: number; urgent: number; incident: number };
+  incidentPhotoIntervalSeconds: number;
+  /** When the incident that is still going on started. */
+  incidentSince: string | null;
   activeBreak: {
     id: string;
     reason: BreakReason;

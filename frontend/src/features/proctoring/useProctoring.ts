@@ -79,6 +79,7 @@ export function useProctoringActions() {
     };
 
     return {
+      save,
       /**
        * Wraps check-in with camera setup. Runs checkIn directly only when monitoring is off. If that
        * cannot be confirmed, check-in is refused, because the camera is not optional.

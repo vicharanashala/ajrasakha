@@ -110,14 +110,15 @@ const SetupContent = ({
           <dl className="space-y-2 text-sm [&_dd]:text-muted-foreground [&_dt]:font-medium">
             <dt>Camera</dt>
             <dd>
-              Every few minutes, this device checks whether someone is in view. We do not record video
-              or sound, or identify who you are.
+              This device checks all the time whether someone is in view. We do not record video or
+              sound, or identify who you are.
             </dd>
             <dt>If we can&apos;t see you</dt>
             <dd>
-              You get a warning first. After 3 missed checks in a row, we report an incident:{" "}
-              <strong>one picture from your camera is sent to our server</strong> and may be emailed to
-              you and the monitoring team. It can show your surroundings and anyone in them.
+              You get warnings after 30 seconds and 2 minutes. After 5 minutes an incident starts, and{" "}
+              <strong>a picture from your camera is sent to our server every 5 minutes</strong> until
+              you are back, up to 12 pictures. The first may be emailed to you and the monitoring
+              team. Pictures can show your surroundings and anyone in them.
             </dd>
             <dt>Screen</dt>
             <dd>
@@ -125,7 +126,7 @@ const SetupContent = ({
             </dd>
             <dt>What we keep</dt>
             <dd>
-              Check results for 30 days and incident pictures for 7 days. Emailed pictures stay in the
+              A camera result every few minutes for 30 days, and incident pictures for 7 days. Emailed pictures stay in the
               inbox. We also keep your monitoring, break and incident times.
             </dd>
             <dt>Breaks</dt>

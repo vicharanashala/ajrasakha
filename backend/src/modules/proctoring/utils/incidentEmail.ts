@@ -1,6 +1,6 @@
 import {sendEmailWithAttachment} from '#root/utils/mailer.js';
 import {isZohoMailConfigured, sendZohoMail} from '#root/utils/zohoMail.js';
-import {INCIDENT_PHOTO_RETENTION_DAYS, MISSED_CHECKS_FOR_INCIDENT} from '../constants.js';
+import {ABSENCE_SECONDS, INCIDENT_PHOTO_RETENTION_DAYS} from '../constants.js';
 
 export interface IncidentEmail {
   to: string;
@@ -30,7 +30,7 @@ export function buildIncidentEmail({name, at, jpeg}: Pick<IncidentEmail, 'name' 
     subject: `Ajrasakha: we could not see you at your camera (${time})`,
     html: `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;color:#1f2937;font-size:15px;line-height:1.6;">
   <p>Hello${name ? ` ${escapeHtml(name)}` : ''},</p>
-  <p>While you were working in the Ajrasakha review system, your camera did not show anyone in <strong>${MISSED_CHECKS_FOR_INCIDENT} checks in a row</strong>. This was recorded as an incident at <strong>${time}</strong>.</p>
+  <p>While you were working in the Ajrasakha review system, your camera did not show anyone for <strong>${ABSENCE_SECONDS.incident / 60} minutes</strong>. An incident was started at <strong>${time}</strong> and lasts until you are back in view.</p>
   <p>${picture}</p>
   <p>When you leave your desk, please press <strong>Step away</strong> first. Your camera then turns off and nothing is reported.</p>
   <p style="color:#6b7280;font-size:13px;">The check is automatic and can be wrong, for example in poor light. If you were at your desk, please tell your moderator.</p>

@@ -7,7 +7,7 @@ import type { BreakReason, CheckResult, ProctoringState, SetupResult } from "./t
  * Change this whenever the notice in CameraSetupDialog changes. Everyone is then asked to agree again,
  * and we know what each person agreed to.
  */
-export const CONSENT_VERSION = "2027-01-incident-photo-and-screen";
+export const CONSENT_VERSION = "2027-01-live-check-incident-photos";
 
 const BASE_URL = `${env.apiBaseUrl()}/proctoring`;
 
@@ -34,8 +34,9 @@ export const proctoringApi = {
       consentVersion: CONSENT_VERSION,
     }),
   endSession: () => postForState("/sessions/end"),
-  recordCheck: (result: CheckResult, photo?: string) =>
-    post<{ missedChecks: number }>("/checks", { result, photo }),
+  recordCheck: (result: CheckResult) => post<{ success: boolean }>("/checks", { result }),
+  reportIncident: (photo?: string) => postForState("/incidents", { photo }),
+  endIncident: () => postForState("/incidents/end"),
   startBreak: (minutes: number, reason: BreakReason) =>
     postForState("/breaks", { minutes, reason }),
   extendBreak: (minutes: number) => postForState("/breaks/extend", { minutes }),

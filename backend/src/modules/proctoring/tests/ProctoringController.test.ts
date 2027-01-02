@@ -15,6 +15,7 @@ describe('ProctoringController', () => {
     getState: vi.fn(),
     startSession: vi.fn(),
     recordCheck: vi.fn(),
+    reportIncident: vi.fn(),
     startBreak: vi.fn(),
     extendBreak: vi.fn(),
   };
@@ -47,16 +48,16 @@ describe('ProctoringController', () => {
   });
 
   it('passes valid requests to the service as the logged-in user', async () => {
-    service.recordCheck.mockResolvedValue({missedChecks: 1});
+    service.recordCheck.mockResolvedValue(undefined);
     const response = await post('/checks', {result: 'no_face', userId: 'someone-else'});
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({missedChecks: 1});
-    expect(service.recordCheck).toHaveBeenCalledWith(user, 'no_face', undefined);
+    expect(response.body).toEqual({success: true});
+    expect(service.recordCheck).toHaveBeenCalledWith(user, 'no_face');
   });
 
   it.each([
     ['/checks', {result: 'asleep'}],
-    ['/checks', {result: 'no_face', photo: '<script>'}],
+    ['/incidents', {photo: '<script>'}],
     ['/sessions', {camera: 'on', screen: 'window', consentVersion: 'v1'}],
     ['/sessions', {camera: 'maybe', consentVersion: 'v1'}],
     ['/sessions', {camera: 'unavailable', consentVersion: 'v1'}],

@@ -29,7 +29,6 @@ import { currentUserChecker } from './shared/functions/currentUserChecker.js';
 import { InternalApiAuth } from './shared/index.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { initJobs } from './bootstrap/jobs/index.js';
 import { apiReference } from '@scalar/express-api-reference';
 import { generateOpenAPISpec } from './shared/functions/generateOpenApiSpec.js';
 import http from 'http';
@@ -242,8 +241,16 @@ process.on('unhandledRejection', (reason) => {
 assertLocalAuthConfigured();
 const server = http.createServer(app);
 
-server.listen(appConfig.port, () => {
+// Importing the jobs schedules them. Turn them off when running locally against a shared database,
+// where the deployed server already runs them.
+if (appConfig.enableJobs) {
+  const { initJobs } = await import('./bootstrap/jobs/index.js');
   initJobs();
+} else {
+  console.log('[CRON] Jobs are off (ENABLE_JOBS=false).');
+}
+
+server.listen(appConfig.port, () => {
   printStartupSummary();
 });
 
