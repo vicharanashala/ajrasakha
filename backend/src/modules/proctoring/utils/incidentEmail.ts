@@ -30,7 +30,6 @@ export function buildIncidentEmail(
     html: `<div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;color:#1f2937;font-size:15px;line-height:1.6;">
   <p>Hello ${escapeHtml(name)},</p>
   ${body}
-  <p style="color:#6b7280;font-size:13px;">This check is automatic and can be wrong, for example in poor light. If you were at your desk, please tell your moderator.</p>
 </div>`,
   };
 }
