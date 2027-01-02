@@ -12,19 +12,20 @@ const evaluate = (checks: string) => evaluateChecks([...checks].map(code => code
 
 describe('evaluateChecks', () => {
   it.each([
-    ['', false, null],
-    ['1111', false, null],
-    ['11010', false, null],
-    ['10100', true, null],
-    ['000', true, null],
-    ['00000', true, null],
-    ['000000', true, 'absent'],
-    ['10100000', true, 'absent'],
-    ['10100001', false, null],
-    ['11112', false, null],
-    ['12112', false, 'multiple_people'],
-    ['11111xxx', false, null],
-  ])('judges %s', (checks, promptPresence, flag) => {
-    expect(evaluate(checks as string)).toEqual({promptPresence, flag});
+    ['', 0, null],
+    ['1111', 0, null],
+    ['1110', 1, null],
+    ['1100', 2, null],
+    ['1000', 3, 'absent'],
+    ['000', 3, 'absent'],
+    ['10000', 4, null],
+    ['00000', 5, null],
+    ['00010', 1, null],
+    ['10001', 0, null],
+    ['0x0', 1, null],
+    ['11112', 0, null],
+    ['12112', 0, 'multiple_people'],
+  ])('judges %s', (checks, missedChecks, flag) => {
+    expect(evaluate(checks as string)).toEqual({missedChecks, flag});
   });
 });

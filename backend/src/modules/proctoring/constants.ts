@@ -8,6 +8,17 @@ export const CHECK_RESULTS = [
 ] as const;
 export const BREAK_REASONS = ['tea', 'lunch', 'prayer', 'call', 'other'] as const;
 
+/** Phones cannot share their screen, so they are recorded as unsupported instead of locked out. */
+export const SCREEN_STATUSES = ['shared', 'unsupported'] as const;
+
+/** This many checks in a row without anyone in view make an incident. */
+export const MISSED_CHECKS_FOR_INCIDENT = 3;
+export const INCIDENT_PHOTO_RETENTION_DAYS = 7;
+/** Incidents are always recorded, but one person gets at most one email in this window. */
+export const INCIDENT_EMAIL_COOLDOWN_MS = 30 * 60 * 1000;
+/** Base64 length; the browser sends a 640x480 JPEG, which is far smaller. */
+export const MAX_PHOTO_LENGTH = 300_000;
+
 export const MAX_BREAK_MINUTES = 60;
 export const DAILY_BREAK_LIMIT_MINUTES = 90;
 export const BREAK_GRACE_MINUTES = 3;

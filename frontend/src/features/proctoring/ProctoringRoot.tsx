@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
 import { useAuthStore } from "@/stores/auth-store";
-import { proctoringApi } from "./api";
-import { closeCamera, countFaces, openCamera } from "./camera";
+import { toast } from "@/shared/components/toast";
+import { CONSENT_VERSION, proctoringApi } from "./api";
+import { closeCamera, countFaces, openCamera, takePhoto } from "./camera";
+import { AbsenceWarning } from "./components/AbsenceWarning";
 import { AwayDialog } from "./components/AwayDialog";
 import { CameraLostDialog } from "./components/CameraLostDialog";
 import { CameraSetupDialog } from "./components/CameraSetupDialog";
 import { MonitoringPill } from "./components/MonitoringPill";
+import { ScreenShareDialog } from "./components/ScreenShareDialog";
+import { canShareScreen, checkOtherTabs, stopScreen } from "./screen";
 import { useProctoringStore } from "./store";
 import type { ProctoringState } from "./types";
 import {
@@ -19,6 +23,11 @@ import {
 import { randomDelayMs, toCheckResult } from "./utils";
 
 const FIRST_CHECK_MS = 10_000;
+/** After a missed check we look this often, so the warning goes away soon after the person returns. */
+const RETURN_CHECK_MS = 10_000;
+/** While someone stays away, a new missed check is counted this often. */
+const MISSED_CHECK_GAP_MS = 60_000;
+const OTHER_TABS_POLL_MS = 3000;
 
 /** Mounted once at the app root, so moving between pages does not restart the camera. */
 export const ProctoringRoot = () => {
@@ -44,15 +53,19 @@ const Monitor = ({ state, working }: { state: ProctoringState; working: boolean 
   const checkingIn = useProctoringStore((s) => s.checkingIn);
   const { setUpCamera } = useProctoringActions();
 
-  const hasSession = state.session?.camera === "on";
+  const screen = useProctoringStore((s) => s.screen);
+
+  // A session from before the notice changed does not count: the person has to agree again.
+  const hasSession = state.session?.consentVersion === CONSENT_VERSION;
   const needsSetup = working && !hasSession;
   const wantsCamera = working && hasSession && !state.activeBreak;
   const monitoring = wantsCamera && camera === "on";
 
-  // Logging out unmounts this component, which must also switch the camera off and close setup.
+  // Logging out unmounts this component, which must also stop the camera and screen and close setup.
   useEffect(
     () => () => {
       closeCamera();
+      stopScreen();
       useProctoringStore.setState({ finishSetup: null, checkingIn: false });
     },
     [],
@@ -90,48 +103,72 @@ const Monitor = ({ state, working }: { state: ProctoringState; working: boolean 
       .catch((error) => console.warn("[proctoring] Could not report camera off:", error));
   }, [wantsCamera, checkingIn, camera]);
 
-  const runCheck = useCallback(async (): Promise<number | null> => {
-    const sessionStream = useProctoringStore.getState().stream;
-    const faces = await countFaces();
-    if (faces === null) return null;
-    const response = await proctoringApi.recordCheck(toCheckResult(faces));
-    // Ignore a late answer if the camera was closed or restarted in the meantime.
-    if (useProctoringStore.getState().stream === sessionStream) {
-      useProctoringStore.setState({
-        promptPresence: faces === 0 && Boolean(response?.promptPresence),
-      });
-    }
-    return faces;
-  }, []);
+  const wantsScreen = wantsCamera && !checkingIn && canShareScreen();
+  useEffect(() => {
+    if (!wantsScreen) return;
+    const check = () =>
+      checkOtherTabs().catch((error) => console.warn("[proctoring] Tab check failed:", error));
+    void check();
+    const interval = setInterval(check, OTHER_TABS_POLL_MS);
+    return () => {
+      clearInterval(interval);
+      stopScreen();
+    };
+  }, [wantsScreen]);
+
+  // After a reload, carries on counting from where the server is.
+  const sessionId = state.session?.id;
+  const serverMissedChecks = useRef(state.missedChecks);
+  serverMissedChecks.current = state.missedChecks;
+  useEffect(() => {
+    if (monitoring) useProctoringStore.setState({ missedChecks: serverMissedChecks.current });
+  }, [monitoring, sessionId]);
+
+  const limit = state.missedChecksForIncident;
+  const record = useCallback(
+    async (faces: number) => {
+      const { stream: sessionStream, missedChecks: before } = useProctoringStore.getState();
+      // The picture leaves this device only with the check that makes this an incident.
+      const photo = faces === 0 && before === limit - 1 ? takePhoto() : undefined;
+      const response = await proctoringApi.recordCheck(toCheckResult(faces), photo);
+      // Ignore a late answer if the camera was closed or restarted in the meantime.
+      if (!response || useProctoringStore.getState().stream !== sessionStream) return;
+      useProctoringStore.setState({ missedChecks: response.missedChecks });
+      if (before >= limit && response.missedChecks === 0) {
+        toast.warning("Welcome back. While you were out of view, an incident was reported.");
+      }
+    },
+    [limit],
+  );
 
   const { min, max } = state.checkIntervalSeconds;
   useEffect(() => {
     if (!monitoring) return;
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
+    let lastMissAt = 0;
     const tick = async () => {
       try {
-        await runCheck();
+        const faces = await countFaces();
+        const missing = useProctoringStore.getState().missedChecks > 0;
+        const countsNow = !missing || faces !== 0 || Date.now() - lastMissAt >= MISSED_CHECK_GAP_MS;
+        if (faces !== null && countsNow && !stopped) {
+          if (faces === 0) lastMissAt = Date.now();
+          await record(faces);
+        }
       } catch (error) {
         console.warn("[proctoring] Camera check failed:", error);
       }
-      if (!stopped) timer = setTimeout(tick, randomDelayMs({ min, max }));
+      if (stopped) return;
+      const missing = useProctoringStore.getState().missedChecks > 0;
+      timer = setTimeout(tick, missing ? RETURN_CHECK_MS : randomDelayMs({ min, max }));
     };
     timer = setTimeout(tick, FIRST_CHECK_MS);
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [monitoring, min, max, runCheck]);
-
-  const checkNow = useCallback(async () => {
-    try {
-      return Boolean(await runCheck());
-    } catch (error) {
-      console.warn("[proctoring] Camera check failed:", error);
-      return false;
-    }
-  }, [runCheck]);
+  }, [monitoring, min, max, record]);
 
   // Keeps the dialog in place while the camera is being retried, so an error message is not lost.
   const [cameraLost, setCameraLost] = useState(false);
@@ -143,5 +180,11 @@ const Monitor = ({ state, working }: { state: ProctoringState; working: boolean 
   if (!working || checkingIn || !hasSession) return null;
   if (state.activeBreak) return <AwayDialog state={state} />;
   if (cameraLost) return <CameraLostDialog />;
-  return <MonitoringPill state={state} onCheckNow={checkNow} />;
+  return (
+    <>
+      <AbsenceWarning limit={limit} />
+      <MonitoringPill state={state} />
+      {wantsScreen && screen === "off" && <ScreenShareDialog />}
+    </>
+  );
 };

@@ -1,41 +1,27 @@
+import {MISSED_CHECKS_FOR_INCIDENT} from '../constants.js';
 import {CheckResult} from '../interfaces/IProctoring.js';
 
 const WINDOW = 5;
-const MIN_ABSENT = 3;
-const CONFIRM_ABSENT = 3;
 const MIN_MULTIPLE = 2;
 
 /** How many recent checks evaluateChecks needs to see. */
-export const CHECKS_TO_EVALUATE = WINDOW + CONFIRM_ABSENT;
+export const CHECKS_TO_EVALUATE = Math.max(WINDOW, MISSED_CHECKS_FOR_INCIDENT + 1);
 
 export interface CheckEvaluation {
-  /** Ask the expert whether they are there. */
-  promptPresence: boolean;
+  /** How many of the newest checks in a row found nobody. */
+  missedChecks: number;
   flag: 'absent' | 'multiple_people' | null;
 }
 
-const count = (results: CheckResult[], wanted: CheckResult) =>
-  results.filter(result => result === wanted).length;
-
-const looksAbsent = (results: CheckResult[]) =>
-  count(results.slice(-WINDOW), 'no_face') >= MIN_ABSENT;
-
 /**
  * Judges recent checks together, oldest first, so one bad image never counts against anyone.
- * Absence is flagged only when the expert already looked absent and the next 3 checks also
- * found nobody.
+ * Each absence is flagged once, at the moment it reaches the limit.
  */
 export function evaluateChecks(results: CheckResult[]): CheckEvaluation {
-  const promptPresence =
-    results[results.length - 1] === 'no_face' && looksAbsent(results);
+  const lastSeen = results.findLastIndex(result => result !== 'no_face');
+  const missedChecks = results.length - 1 - lastSeen;
+  if (missedChecks === MISSED_CHECKS_FOR_INCIDENT) return {missedChecks, flag: 'absent'};
 
-  const earlier = results.slice(0, -CONFIRM_ABSENT);
-  const confirmed = count(results.slice(-CONFIRM_ABSENT), 'no_face') === CONFIRM_ABSENT;
-  if (confirmed && looksAbsent(earlier)) {
-    return {promptPresence, flag: 'absent'};
-  }
-  if (count(results.slice(-WINDOW), 'multiple_faces') >= MIN_MULTIPLE) {
-    return {promptPresence, flag: 'multiple_people'};
-  }
-  return {promptPresence, flag: null};
+  const multiple = results.slice(-WINDOW).filter(result => result === 'multiple_faces').length;
+  return {missedChecks, flag: multiple >= MIN_MULTIPLE ? 'multiple_people' : null};
 }

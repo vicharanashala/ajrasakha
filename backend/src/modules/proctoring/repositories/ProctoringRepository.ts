@@ -8,6 +8,7 @@ import {
   IProctoringBreak,
   IProctoringCheck,
   IProctoringFlag,
+  IProctoringPhoto,
   IProctoringSession,
 } from '../interfaces/IProctoring.js';
 
@@ -17,6 +18,7 @@ export class ProctoringRepository {
   private checks: Collection<IProctoringCheck>;
   private breaks: Collection<IProctoringBreak>;
   private flags: Collection<IProctoringFlag>;
+  private photos: Collection<IProctoringPhoto>;
   private ready: Promise<void> | null = null;
 
   constructor(
@@ -37,6 +39,7 @@ export class ProctoringRepository {
     this.checks = await this.db.getCollection<IProctoringCheck>('proctoring_checks');
     this.breaks = await this.db.getCollection<IProctoringBreak>('proctoring_breaks');
     this.flags = await this.db.getCollection<IProctoringFlag>('proctoring_flags');
+    this.photos = await this.db.getCollection<IProctoringPhoto>('proctoring_photos');
     try {
       await Promise.all([
         this.sessions.createIndex({userId: 1, status: 1}),
@@ -44,9 +47,11 @@ export class ProctoringRepository {
         this.checks.createIndex({expiresAt: 1}, {expireAfterSeconds: 0}),
         this.breaks.createIndex({userId: 1, startedAt: -1}),
         this.flags.createIndex({userId: 1, type: 1, createdAt: -1}),
+        this.photos.createIndex({flagId: 1}),
+        this.photos.createIndex({expiresAt: 1}, {expireAfterSeconds: 0}),
       ]);
     } catch (error) {
-      // Without the TTL index, old checks are not deleted, so make this visible.
+      // Without the TTL indexes, old checks and photos are not deleted, so make this visible.
       console.error('[proctoring] Failed to create indexes:', error);
     }
   }
@@ -91,7 +96,7 @@ export class ProctoringRepository {
     await this.init();
     const newestFirst = await this.checks
       .find({sessionId, createdAt: {$gte: since}})
-      .sort({createdAt: -1})
+      .sort({createdAt: -1, _id: -1})
       .limit(limit)
       .toArray();
     return newestFirst.reverse();
@@ -122,8 +127,31 @@ export class ProctoringRepository {
     return Boolean(await this.flags.findOne({userId, type, createdAt: {$gte: since}}));
   }
 
-  async createFlag(flag: IProctoringFlag): Promise<void> {
+  /** Whether an incident email was sent, or is being sent, since the given time. */
+  async hasEmailSince(userId: ObjectId, since: Date): Promise<boolean> {
     await this.init();
-    await this.flags.insertOne(flag);
+    return Boolean(
+      await this.flags.findOne({
+        userId,
+        type: 'absent',
+        createdAt: {$gte: since},
+        email: {$in: ['pending', 'sent']},
+      }),
+    );
+  }
+
+  async createFlag(flag: IProctoringFlag): Promise<ObjectId> {
+    await this.init();
+    return (await this.flags.insertOne(flag)).insertedId;
+  }
+
+  async updateFlag(flagId: ObjectId, update: Partial<IProctoringFlag>): Promise<void> {
+    await this.init();
+    await this.flags.updateOne({_id: flagId}, {$set: update});
+  }
+
+  async addPhoto(photo: IProctoringPhoto): Promise<void> {
+    await this.init();
+    await this.photos.insertOne(photo);
   }
 }

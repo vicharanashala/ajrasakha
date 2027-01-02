@@ -16,7 +16,7 @@ import {
   StartProctoringBreakBody,
   StartProctoringSessionBody,
 } from '../classes/ProctoringValidators.js';
-import {ProctoringState} from '../interfaces/IProctoring.js';
+import {CheckResponse, ProctoringState} from '../interfaces/IProctoring.js';
 import {ProctoringService} from '../services/ProctoringService.js';
 import {PROCTORING_TYPES} from '../types.js';
 
@@ -55,15 +55,15 @@ export class ProctoringController {
     return this.proctoringService.endSession(user);
   }
 
-  @OpenAPI({summary: 'Record the result of one in-browser camera check (no image is sent)'})
+  @OpenAPI({summary: 'Record the result of one in-browser camera check, with a picture only for an incident'})
   @Post('/checks')
   @HttpCode(200)
   @Authorized()
   async recordCheck(
     @Body() body: RecordProctoringCheckBody,
     @CurrentUser() user: IUser,
-  ): Promise<{promptPresence: boolean}> {
-    return this.proctoringService.recordCheck(user, body.result);
+  ): Promise<CheckResponse> {
+    return this.proctoringService.recordCheck(user, body.result, body.photo);
   }
 
   @OpenAPI({summary: 'Start an away-from-keyboard break'})

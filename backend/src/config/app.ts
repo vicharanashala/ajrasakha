@@ -78,7 +78,14 @@ export const appConfig = {
   enableDailyActivityReportCron: env('ENABLE_DAILY_ACTIVITY_REPORT_CRON') === 'true',
   proctoring: {
     // 'off' hides the feature for everyone. Otherwise the camera is required for every account.
-    // 'shadow' records checks and flags but never emails or penalises anyone.
-    mode: (env('PROCTORING_MODE') === 'shadow' ? 'shadow' : 'off') as 'off' | 'shadow',
+    // 'shadow' records checks and incidents without emailing anyone. 'on' also emails incidents.
+    mode: (['shadow', 'on'].includes(env('PROCTORING_MODE')) ? env('PROCTORING_MODE') : 'off') as
+      | 'off'
+      | 'shadow'
+      | 'on',
+    incidentCc: (env('PROCTORING_INCIDENT_CC') || '')
+      .split(',')
+      .map((email: string) => email.trim())
+      .filter(Boolean) as string[],
   },
 };

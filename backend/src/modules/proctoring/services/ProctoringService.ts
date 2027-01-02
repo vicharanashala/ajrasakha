@@ -10,21 +10,28 @@ import {
   CHECK_RETENTION_DAYS,
   DAILY_BREAK_LIMIT_MINUTES,
   FLAG_COOLDOWN_MS,
+  INCIDENT_EMAIL_COOLDOWN_MS,
+  INCIDENT_PHOTO_RETENTION_DAYS,
   MAX_BREAK_MINUTES,
   MIN_CHECK_GAP_MS,
+  MISSED_CHECKS_FOR_INCIDENT,
 } from '../constants.js';
 import {
   BreakReason,
   CameraStatus,
+  CheckResponse,
   CheckResult,
   FlagType,
   IProctoringBreak,
   IProctoringSession,
   ProctoringState,
+  ScreenStatus,
 } from '../interfaces/IProctoring.js';
 import {ProctoringRepository} from '../repositories/ProctoringRepository.js';
 import {PROCTORING_TYPES} from '../types.js';
 import {CHECKS_TO_EVALUATE, evaluateChecks} from '../utils/evaluateChecks.js';
+import {decodeJpeg} from '../utils/decodeJpeg.js';
+import {sendIncidentEmail} from '../utils/incidentEmail.js';
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -49,6 +56,8 @@ export class ProctoringService {
       checkIntervalSeconds: CHECK_INTERVAL_SECONDS,
       session: null,
       activeBreak: null,
+      missedChecks: 0,
+      missedChecksForIncident: MISSED_CHECKS_FOR_INCIDENT,
       breakMinutesUsedToday: 0,
       breakDailyLimitMinutes: DAILY_BREAK_LIMIT_MINUTES,
       maxBreakMinutes: MAX_BREAK_MINUTES,
@@ -65,8 +74,10 @@ export class ProctoringService {
       state.session = {
         id: session._id.toString(),
         camera: session.camera,
+        consentVersion: session.consentVersion,
         startedAt: session.startedAt,
       };
+      state.missedChecks = evaluateChecks(await this.recentResults(session)).missedChecks;
     }
     if (activeBreak) {
       state.activeBreak = {
@@ -82,7 +93,7 @@ export class ProctoringService {
 
   async startSession(
     user: IUser,
-    input: {camera: CameraStatus; consentVersion: string},
+    input: {camera: CameraStatus; screen?: ScreenStatus; consentVersion: string},
   ): Promise<ProctoringState> {
     this.assertEnabled();
     await this.closeOpenWork(user);
@@ -91,6 +102,7 @@ export class ProctoringService {
       userId: this.userId(user),
       status: 'active',
       camera: input.camera,
+      ...(input.screen && {screen: input.screen}),
       consentVersion: input.consentVersion,
       startedAt: now,
       checksSince: now,
@@ -106,12 +118,12 @@ export class ProctoringService {
     return this.getState(user);
   }
 
-  async recordCheck(user: IUser, result: CheckResult): Promise<{promptPresence: boolean}> {
+  async recordCheck(user: IUser, result: CheckResult, photo?: string): Promise<CheckResponse> {
     this.assertEnabled();
     const userId = this.userId(user);
     const session = await this.requireSession(userId);
     // A check already in flight when the break started must not count against the person.
-    if (await this.repo.findActiveBreak(userId)) return {promptPresence: false};
+    if (await this.repo.findActiveBreak(userId)) return {missedChecks: 0};
 
     const now = new Date();
     const previous = await this.repo.getRecentChecks(
@@ -121,10 +133,10 @@ export class ProctoringService {
     );
     const last = previous[previous.length - 1];
     const tooSoon = last && now.getTime() - last.createdAt.getTime() < MIN_CHECK_GAP_MS;
-    if (tooSoon && result !== 'camera_off') {
-      return {
-        promptPresence: evaluateChecks(previous.map(check => check.result)).promptPresence,
-      };
+    // Coming back into view always counts, so an absence ends as soon as the person returns.
+    const returned = last?.result === 'no_face' && result !== 'no_face';
+    if (tooSoon && !returned && result !== 'camera_off') {
+      return {missedChecks: evaluateChecks(previous.map(check => check.result)).missedChecks};
     }
 
     await this.repo.addCheck({
@@ -137,13 +149,15 @@ export class ProctoringService {
     await this.repo.updateSession(session._id, {lastSeenAt: now});
 
     const results = [...previous.map(check => check.result), result].slice(-CHECKS_TO_EVALUATE);
-    const evaluation = evaluateChecks(results);
+    const {missedChecks, flag} = evaluateChecks(results);
     if (result === 'camera_off') {
       await this.raiseFlag(userId, session._id, 'camera_off', {});
-    } else if (evaluation.flag) {
-      await this.raiseFlag(userId, session._id, evaluation.flag, {recentChecks: results});
+    } else if (flag === 'absent') {
+      await this.reportIncident(user, session._id, photo);
+    } else if (flag) {
+      await this.raiseFlag(userId, session._id, flag, {recentChecks: results});
     }
-    return {promptPresence: evaluation.promptPresence};
+    return {missedChecks};
   }
 
   async startBreak(
@@ -235,6 +249,55 @@ export class ProctoringService {
     );
   }
 
+  /** Records that nobody was in view for several checks, keeps the picture and emails the person. */
+  private async reportIncident(user: IUser, sessionId: ObjectId, photo?: string): Promise<void> {
+    const now = new Date();
+    const userId = this.userId(user);
+    const jpeg = decodeJpeg(photo);
+    const {mode, incidentCc} = appConfig.proctoring;
+    const since = new Date(now.getTime() - INCIDENT_EMAIL_COOLDOWN_MS);
+    const sendEmail = mode === 'on' && !(await this.repo.hasEmailSince(userId, since));
+
+    const flagId = await this.repo.createFlag({
+      userId,
+      sessionId,
+      type: 'absent',
+      evidence: {missedChecks: MISSED_CHECKS_FOR_INCIDENT, hasPhoto: Boolean(jpeg)},
+      mode: mode === 'on' ? 'on' : 'shadow',
+      email: sendEmail ? 'pending' : 'skipped',
+      status: 'open',
+      createdAt: now,
+    });
+    if (jpeg) {
+      await this.repo.addPhoto({
+        flagId,
+        userId,
+        jpeg,
+        createdAt: now,
+        expiresAt: new Date(now.getTime() + INCIDENT_PHOTO_RETENTION_DAYS * DAY_MS),
+      });
+    }
+    if (!sendEmail) return;
+
+    // Not awaited: a slow mail server must not hold up the camera check.
+    void sendIncidentEmail({to: user.email, cc: incidentCc, name: user.firstName, at: now, jpeg})
+      .then(() => this.repo.updateFlag(flagId, {email: 'sent'}))
+      .catch(error => {
+        console.error('[proctoring] Failed to send incident email:', error);
+        return this.repo.updateFlag(flagId, {email: 'failed'});
+      })
+      .catch(error => console.error('[proctoring] Failed to save email status:', error));
+  }
+
+  private async recentResults(session: IProctoringSession): Promise<CheckResult[]> {
+    const checks = await this.repo.getRecentChecks(
+      session._id,
+      session.checksSince,
+      CHECKS_TO_EVALUATE,
+    );
+    return checks.map(check => check.result);
+  }
+
   private async raiseFlag(
     userId: ObjectId,
     sessionId: ObjectId,
@@ -249,7 +312,7 @@ export class ProctoringService {
       sessionId,
       type,
       evidence,
-      mode: 'shadow',
+      mode: appConfig.proctoring.mode === 'on' ? 'on' : 'shadow',
       status: 'open',
       createdAt: now,
     });

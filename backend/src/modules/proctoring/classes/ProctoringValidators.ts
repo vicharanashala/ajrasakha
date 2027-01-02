@@ -1,15 +1,21 @@
-import {IsIn, IsInt, IsNotEmpty, IsString, Max, MaxLength, Min} from 'class-validator';
+import {IsBase64, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min} from 'class-validator';
 import {
   BREAK_REASONS,
   CAMERA_STATUSES,
   CHECK_RESULTS,
   MAX_BREAK_MINUTES,
+  MAX_PHOTO_LENGTH,
+  SCREEN_STATUSES,
 } from '../constants.js';
-import {BreakReason, CameraStatus, CheckResult} from '../interfaces/IProctoring.js';
+import {BreakReason, CameraStatus, CheckResult, ScreenStatus} from '../interfaces/IProctoring.js';
 
 export class StartProctoringSessionBody {
   @IsIn([...CAMERA_STATUSES])
   camera: CameraStatus;
+
+  @IsOptional()
+  @IsIn([...SCREEN_STATUSES])
+  screen?: ScreenStatus;
 
   @IsString()
   @IsNotEmpty()
@@ -20,6 +26,12 @@ export class StartProctoringSessionBody {
 export class RecordProctoringCheckBody {
   @IsIn([...CHECK_RESULTS])
   result: CheckResult;
+
+  /** Base64 JPEG, sent only with the check that turns an absence into an incident. */
+  @IsOptional()
+  @IsBase64()
+  @MaxLength(MAX_PHOTO_LENGTH)
+  photo?: string;
 }
 
 export class StartProctoringBreakBody {

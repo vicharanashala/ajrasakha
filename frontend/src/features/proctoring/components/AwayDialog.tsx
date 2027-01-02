@@ -41,7 +41,7 @@ export const AwayDialog = ({ state }: { state: ProctoringState }) => {
   return (
     <LockedDialog
       title="You are away"
-      description="Your camera is off. Press I'm back to turn it on and continue working."
+      description="Your camera and screen sharing are off. Press I'm back to continue working."
     >
       <p role="timer" className={`text-lg font-medium ${over ? "text-red-600" : ""}`}>
         {over ? `Break over by ${text}` : `${text} left`}

@@ -6,10 +6,14 @@ import {appConfig} from '#root/config/app.js';
 import {ProctoringRepository} from '../repositories/ProctoringRepository.js';
 import {ProctoringService} from '../services/ProctoringService.js';
 import {CheckResult} from '../interfaces/IProctoring.js';
+import {sendIncidentEmail} from '../utils/incidentEmail.js';
+
+vi.mock('../utils/incidentEmail.js', () => ({sendIncidentEmail: vi.fn()}));
 
 const MINUTE = 60_000;
 const expert: any = {_id: '664f00000000000000000060', role: 'expert', email: 'Expert@Example.org'};
-const session = {camera: 'on' as const, consentVersion: 'v1'};
+const session = {camera: 'on' as const, screen: 'shared' as const, consentVersion: 'v1'};
+const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
 
 describe('ProctoringService', () => {
   let server: MongoMemoryServer;
@@ -42,7 +46,8 @@ describe('ProctoringService', () => {
     await client.db('test').dropDatabase();
     // Only the clock is faked; the MongoDB driver needs real timers. Noon IST avoids midnight.
     vi.useFakeTimers({toFake: ['Date'], now: new Date('2027-01-04T06:30:00Z')});
-    Object.assign(appConfig.proctoring, {mode: 'shadow'});
+    Object.assign(appConfig.proctoring, {mode: 'shadow', incidentCc: []});
+    vi.mocked(sendIncidentEmail).mockReset().mockResolvedValue(undefined);
     const database: any = {getCollection: async (name: string) => client.db('test').collection(name)};
     service = new ProctoringService(new ProctoringRepository(database));
   });
@@ -76,13 +81,78 @@ describe('ProctoringService', () => {
     expect((await service.endSession(expert)).session).toBeNull();
   });
 
-  it('flags sustained absence once, after prompting first', async () => {
+  const incidents = () =>
+    client.db('test').collection('proctoring_flags').find({type: 'absent'}).toArray();
+  const photos = () => client.db('test').collection('proctoring_photos').find().toArray();
+  const goMissing = async () => {
+    await check('no_face', 'no_face');
+    wait(1);
+    return service.recordCheck(expert, 'no_face', jpeg.toString('base64'));
+  };
+
+  it('reports an incident with its picture on the third missed check, once per absence', async () => {
     await service.startSession(expert, session);
-    expect(await check('no_face', 'no_face')).toEqual({promptPresence: false});
-    expect(await check('no_face')).toEqual({promptPresence: true});
-    expect(await flagTypes()).toEqual([]);
-    await check('no_face', 'no_face', 'no_face', 'no_face');
-    expect(await flagTypes()).toEqual(['absent']);
+    expect(await check('no_face')).toEqual({missedChecks: 1});
+    expect(await check('no_face')).toEqual({missedChecks: 2});
+    expect(await incidents()).toEqual([]);
+    expect((await service.getState(expert)).missedChecks).toBe(2);
+    wait(1);
+    await service.recordCheck(expert, 'no_face', jpeg.toString('base64'));
+    await check('no_face', 'no_face');
+
+    const [incident, ...others] = await incidents();
+    expect(others).toEqual([]);
+    expect(incident).toMatchObject({evidence: {missedChecks: 3, hasPhoto: true}, mode: 'shadow'});
+    const [photo] = await photos();
+    expect(photo.flagId).toEqual(incident._id);
+    expect(photo.jpeg.buffer.equals(jpeg)).toBe(true);
+    expect(photo.expiresAt - photo.createdAt).toBe(7 * 24 * 60 * MINUTE);
+  });
+
+  it('does not email anyone in shadow mode', async () => {
+    await service.startSession(expert, session);
+    await goMissing();
+    expect(sendIncidentEmail).not.toHaveBeenCalled();
+    expect((await incidents())[0].email).toBe('skipped');
+  });
+
+  it('emails the person the picture when on, at most once in 30 minutes', async () => {
+    Object.assign(appConfig.proctoring, {mode: 'on', incidentCc: ['team@example.org']});
+    await service.startSession(expert, session);
+    await goMissing();
+    expect(sendIncidentEmail).toHaveBeenCalledWith(
+      expect.objectContaining({to: 'Expert@Example.org', cc: ['team@example.org'], jpeg}),
+    );
+    await vi.waitFor(async () => expect((await incidents())[0].email).toBe('sent'));
+
+    await check('one_face');
+    await goMissing();
+    expect((await incidents()).map(incident => incident.email)).toEqual(['sent', 'skipped']);
+    wait(31);
+    await check('one_face');
+    await goMissing();
+    expect(sendIncidentEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it('still records the incident when the email or the picture fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    appConfig.proctoring.mode = 'on';
+    vi.mocked(sendIncidentEmail).mockRejectedValue(new Error('Zoho is down'));
+    await service.startSession(expert, session);
+    await check('no_face', 'no_face');
+    wait(1);
+    await service.recordCheck(expert, 'no_face', Buffer.from('not a jpeg').toString('base64'));
+    await vi.waitFor(async () => expect((await incidents())[0].email).toBe('failed'));
+    expect((await incidents())[0].evidence.hasPhoto).toBe(false);
+    expect(await photos()).toEqual([]);
+  });
+
+  it('ends an absence as soon as the person is back, even right after a missed check', async () => {
+    await service.startSession(expert, session);
+    await check('no_face', 'no_face');
+    expect(await service.recordCheck(expert, 'one_face')).toEqual({missedChecks: 0});
+    await check('no_face', 'no_face');
+    expect(await incidents()).toEqual([]);
   });
 
   it('drops checks sent too close together', async () => {
@@ -95,11 +165,11 @@ describe('ProctoringService', () => {
 
   it('ignores checks during a break and starts fresh afterwards', async () => {
     await service.startSession(expert, session);
-    await check('no_face', 'no_face', 'no_face');
+    await check('no_face', 'no_face');
     await service.startBreak(expert, {minutes: 10, reason: 'tea'});
     await check('no_face', 'no_face', 'no_face');
     await service.endBreak(expert);
-    expect(await check('no_face')).toEqual({promptPresence: false});
+    expect(await check('no_face')).toEqual({missedChecks: 1});
     expect(await flagTypes()).toEqual([]);
   });
 

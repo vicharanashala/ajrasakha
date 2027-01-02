@@ -94,27 +94,44 @@ const SetupContent = ({
       <DialogContent
         onInteractOutside={(event) => event.preventDefault()}
         {...(required && LOCKED_DIALOG_PROPS)}
+        className="z-[1000] max-h-[95vh] overflow-y-auto"
       >
         <DialogHeader>
           <DialogTitle>Set up your camera</DialogTitle>
           <DialogDescription>
-            A camera is required for every account. It stays on while you work, and we check every few
-            minutes whether someone is at the screen.
+            {stream
+              ? "Make sure your face is clearly visible, then continue."
+              : "Your camera and screen sharing must stay on while you work in Ajrasakha. Please read this before you agree."}
           </DialogDescription>
         </DialogHeader>
 
-        <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-          <li>Images are checked on this device. They are not saved or sent anywhere.</li>
-          <li>
-            We save only the result: no one, one person, more than one person, or camera off. Each
-            result is deleted after 30 days.
-          </li>
-          <li>
-            We also save when monitoring starts and ends, your break times, and a note for the team if results look
-            unusual.
-          </li>
-          <li>Press &quot;Step away&quot; to turn the camera off when you take a break.</li>
-        </ul>
+        {/* Hidden once the person has agreed, so the preview and Continue fit on small screens. */}
+        {!stream && (
+          <dl className="space-y-2 text-sm [&_dd]:text-muted-foreground [&_dt]:font-medium">
+            <dt>Camera</dt>
+            <dd>
+              Every few minutes, this device checks whether someone is in view. We do not record video
+              or sound, or identify who you are.
+            </dd>
+            <dt>If we can&apos;t see you</dt>
+            <dd>
+              You get a warning first. After 3 missed checks in a row, we report an incident:{" "}
+              <strong>one picture from your camera is sent to our server</strong> and may be emailed to
+              you and the monitoring team. It can show your surroundings and anyone in them.
+            </dd>
+            <dt>Screen</dt>
+            <dd>
+              On a computer, you share your entire screen. We do not view, record or save it.
+            </dd>
+            <dt>What we keep</dt>
+            <dd>
+              Check results for 30 days and incident pictures for 7 days. Emailed pictures stay in the
+              inbox. We also keep your monitoring, break and incident times.
+            </dd>
+            <dt>Breaks</dt>
+            <dd>Press &quot;Step away&quot; before you leave. Your camera and screen sharing turn off.</dd>
+          </dl>
+        )}
 
         {stream && <CameraPreview stream={stream} className="mx-auto h-52 max-w-full object-contain" />}
 

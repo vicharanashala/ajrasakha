@@ -62,25 +62,55 @@ async function getAccessToken(): Promise<string> {
  */
 export async function sendZohoMail(mail: {
   to: string | string[];
+  cc?: string[];
   subject: string;
   content: string;
   format: 'html' | 'plaintext';
+  attachments?: {filename: string; content: Buffer}[];
 }): Promise<void> {
-  const {apiDomain, accountId, from} = emailConfig.zohoMail;
+  const attachments: unknown[] = [];
+  for (const {filename, content} of mail.attachments ?? []) {
+    // Zoho stores the file first; the email then refers to the stored copy.
+    const data = await postToAccount(
+      `/messages/attachments?fileName=${encodeURIComponent(filename)}`,
+      'application/octet-stream',
+      new Uint8Array(content),
+    );
+    const {storeName, attachmentPath, attachmentName} = (Array.isArray(data) ? data[0] : data) ?? {};
+    if (!attachmentPath) throw new Error('Zoho Mail did not store the attachment');
+    attachments.push({storeName, attachmentPath, attachmentName});
+  }
+
+  await postToAccount(
+    '/messages',
+    'application/json',
+    JSON.stringify({
+      fromAddress: emailConfig.zohoMail.from,
+      toAddress: Array.isArray(mail.to) ? mail.to.join(',') : mail.to,
+      ...(mail.cc?.length && {ccAddress: mail.cc.join(',')}),
+      subject: mail.subject,
+      content: mail.content,
+      mailFormat: mail.format,
+      ...(attachments.length && {attachments}),
+    }),
+  );
+}
+
+/** POSTs to the sending mailbox and returns Zoho's data, or throws with Zoho's reason. */
+async function postToAccount(
+  path: string,
+  contentType: string,
+  body: RequestInit['body'],
+): Promise<any> {
+  const {apiDomain, accountId} = emailConfig.zohoMail;
   const send = async () =>
-    post(`${apiDomain}/api/accounts/${accountId}/messages`, {
+    post(`${apiDomain}/api/accounts/${accountId}${path}`, {
       headers: {
         Accept: 'application/json',
-        'Content-Type': 'application/json',
+        'Content-Type': contentType,
         Authorization: `Zoho-oauthtoken ${await getAccessToken()}`,
       },
-      body: JSON.stringify({
-        fromAddress: from,
-        toAddress: Array.isArray(mail.to) ? mail.to.join(',') : mail.to,
-        subject: mail.subject,
-        content: mail.content,
-        mailFormat: mail.format,
-      }),
+      body,
     });
 
   let result = await send();
@@ -93,4 +123,5 @@ export async function sendZohoMail(mail: {
     const reason = result.body?.data?.errorCode ?? result.body?.status?.description ?? 'no reason given';
     throw new Error(`Zoho Mail rejected the email (HTTP ${result.status}, ${reason})`);
   }
+  return result.body.data;
 }

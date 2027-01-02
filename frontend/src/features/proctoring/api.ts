@@ -1,9 +1,13 @@
 import { env } from "@/config/env";
 import { apiFetch } from "@/hooks/api/api-fetch";
+import { canShareScreen } from "./screen";
 import type { BreakReason, CheckResult, ProctoringState, SetupResult } from "./types";
 
-/** Change this whenever the notice in CameraSetupDialog changes, so we know what each person agreed to. */
-const CONSENT_VERSION = "2027-01-camera-required-on-device";
+/**
+ * Change this whenever the notice in CameraSetupDialog changes. Everyone is then asked to agree again,
+ * and we know what each person agreed to.
+ */
+export const CONSENT_VERSION = "2027-01-incident-photo-and-screen";
 
 const BASE_URL = `${env.apiBaseUrl()}/proctoring`;
 
@@ -24,10 +28,14 @@ const postForState = async (path: string, body?: object) =>
 export const proctoringApi = {
   getState: async () => withClockOffset(await apiFetch<ProctoringState>(`${BASE_URL}/me`)),
   startSession: (setup: SetupResult) =>
-    postForState("/sessions", { ...setup, consentVersion: CONSENT_VERSION }),
+    postForState("/sessions", {
+      ...setup,
+      screen: canShareScreen() ? "shared" : "unsupported",
+      consentVersion: CONSENT_VERSION,
+    }),
   endSession: () => postForState("/sessions/end"),
-  recordCheck: (result: CheckResult) =>
-    post<{ promptPresence: boolean }>("/checks", { result }),
+  recordCheck: (result: CheckResult, photo?: string) =>
+    post<{ missedChecks: number }>("/checks", { result, photo }),
   startBreak: (minutes: number, reason: BreakReason) =>
     postForState("/breaks", { minutes, reason }),
   extendBreak: (minutes: number) => postForState("/breaks/extend", { minutes }),

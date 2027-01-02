@@ -47,15 +47,17 @@ describe('ProctoringController', () => {
   });
 
   it('passes valid requests to the service as the logged-in user', async () => {
-    service.recordCheck.mockResolvedValue({promptPresence: true});
+    service.recordCheck.mockResolvedValue({missedChecks: 1});
     const response = await post('/checks', {result: 'no_face', userId: 'someone-else'});
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({promptPresence: true});
-    expect(service.recordCheck).toHaveBeenCalledWith(user, 'no_face');
+    expect(response.body).toEqual({missedChecks: 1});
+    expect(service.recordCheck).toHaveBeenCalledWith(user, 'no_face', undefined);
   });
 
   it.each([
     ['/checks', {result: 'asleep'}],
+    ['/checks', {result: 'no_face', photo: '<script>'}],
+    ['/sessions', {camera: 'on', screen: 'window', consentVersion: 'v1'}],
     ['/sessions', {camera: 'maybe', consentVersion: 'v1'}],
     ['/sessions', {camera: 'unavailable', consentVersion: 'v1'}],
     ['/sessions', {camera: 'on'}],

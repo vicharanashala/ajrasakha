@@ -5,8 +5,10 @@ interface ProctoringStore {
   /** "lost" means the camera should be on but is blocked, unplugged or stopped. */
   camera: "off" | "starting" | "on" | "lost";
   stream: MediaStream | null;
-  /** True when recent checks could not see the person. */
-  promptPresence: boolean;
+  /** "elsewhere" means another tab of this app is sharing the screen. */
+  screen: "checking" | "off" | "on" | "elsewhere";
+  /** Checks in a row that found nobody. */
+  missedChecks: number;
   /** Set while the setup dialog is open; called with null when setup is cancelled. */
   finishSetup: ((result: SetupResult | null) => void) | null;
   /** True when setup cannot be cancelled, because the person must have a camera to continue. */
@@ -18,7 +20,8 @@ interface ProctoringStore {
 export const useProctoringStore = create<ProctoringStore>()(() => ({
   camera: "off",
   stream: null,
-  promptPresence: false,
+  screen: "checking",
+  missedChecks: 0,
   finishSetup: null,
   setupRequired: false,
   checkingIn: false,
