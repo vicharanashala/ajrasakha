@@ -181,11 +181,24 @@ export class DuplicateService {
     }
 
     if (result.isNonAgri) {
+      // Same rule as duplicates above: never pull a question out of the workflow once an
+      // expert has it or it has moved on (in-review, closed, etc.).
+      const questionSubmission =
+        await this.questionSubmissionRepo.getByQuestionId(questionId);
+      const queueLength = questionSubmission?.queue?.length || 0;
+      const canMarkNonAgri =
+        ['pending', 'open', 'delayed'].includes(question.status) &&
+        queueLength === 0;
       await this.questionRepo.updateQuestion(questionId, {
-        status: 'non_agri',
+        ...(canMarkNonAgri ? {status: 'non_agri'} : {}),
         isDuplicateChecked: true,
       });
-      return {message: 'Question marked as non-agri.', isDuplicate: false};
+      return {
+        message: canMarkNonAgri
+          ? 'Question marked as non-agri.'
+          : `Looks non-agri; status left unchanged (question is '${question.status}').`,
+        isDuplicate: false,
+      };
     }
 
     await this.questionRepo.updateQuestion(questionId, {
