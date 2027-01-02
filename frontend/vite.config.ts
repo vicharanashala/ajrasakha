@@ -1,9 +1,30 @@
 import { defineConfig } from "vitest/config";
+import type { Plugin } from "vite";
 import viteReact from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import { resolve } from "node:path";
+import { brotliCompressSync } from "node:zlib";
+
+/**
+ * Writes a .br copy next to each WebAssembly file, which the backend sends to browsers that accept
+ * it. The face detector shrinks from 9.6 MB to about 2 MB, and people wait for it before working.
+ */
+const compressWasm = (): Plugin => ({
+  name: "compress-wasm",
+  apply: "build",
+  generateBundle(_options, bundle) {
+    for (const file of Object.values(bundle)) {
+      if (file.type !== "asset" || !file.fileName.endsWith(".wasm")) continue;
+      this.emitFile({
+        type: "asset",
+        fileName: `${file.fileName}.br`,
+        source: new Uint8Array(brotliCompressSync(file.source)),
+      });
+    }
+  },
+});
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -11,6 +32,7 @@ export default defineConfig({
     tanstackRouter({ autoCodeSplitting: true }),
     viteReact(),
     tailwindcss(),
+    compressWasm(),
   ],
   test: {
     globals: true,

@@ -19,6 +19,7 @@ import { initAuthSettings } from './config/authSettings.js';
 import { stripSensitiveResponseFields } from './utils/sensitiveResponseFields.js';
 import { requestValidationOptions } from './config/validation.js';
 import { loggingHandler } from './shared/middleware/loggingHandler.js';
+import { frontendFiles } from './shared/middleware/frontendFiles.js';
 import { HttpErrorHandler, globalErrorHandler } from './shared/index.js';
 import { loadAppModules } from './bootstrap/loadModules.js';
 import { printStartupSummary } from './utils/logDetails.js';
@@ -136,7 +137,7 @@ const moduleOptions: RoutingControllersOptions = {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const frontendPath = path.join(__dirname, '../../frontend/dist');
-app.use(express.static(frontendPath));
+app.use(frontendFiles(frontendPath));
 
 app.use((req, res, next) => {
   if (req.method === 'GET' && !req.path.startsWith('/api') && !req.path.startsWith('/reference')) {

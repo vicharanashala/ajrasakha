@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Camera, CheckCircle, Loader2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/atoms/button";
 import {
@@ -15,6 +15,7 @@ import { CameraPreview } from "./CameraPreview";
 import { LOCKED_DIALOG_PROPS, LeaveButton } from "./LockedDialog";
 
 const FACE_POLL_MS = 1000;
+const SLOW_DOWNLOAD_MS = 20_000;
 
 export const CameraSetupDialog = () => {
   const finishSetup = useProctoringStore((s) => s.finishSetup);
@@ -34,6 +35,30 @@ const SetupContent = ({
   const stream = useProctoringStore((s) => s.stream);
   const [faces, setFaces] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [detector, setDetector] = useState<"loading" | "ready" | "failed">("loading");
+  const [slow, setSlow] = useState(false);
+
+  // Starts downloading while the person reads the notice, since the first download can be slow.
+  const downloadDetector = useCallback(() => {
+    setDetector("loading");
+    loadFaceDetector().then(
+      () => setDetector("ready"),
+      (cause) => {
+        console.warn("[proctoring] Face detector failed to load:", cause);
+        setDetector("failed");
+      },
+    );
+  }, []);
+  useEffect(downloadDetector, [downloadDetector]);
+
+  useEffect(() => {
+    if (detector !== "loading") return;
+    const timer = setTimeout(() => setSlow(true), SLOW_DOWNLOAD_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [detector]);
 
   const turnOn = async () => {
     setError(null);
@@ -43,7 +68,7 @@ const SetupContent = ({
 
   // Check for a face about once a second until the person continues.
   useEffect(() => {
-    if (camera !== "on") return;
+    if (camera !== "on" || detector !== "ready") return;
     let timer: ReturnType<typeof setTimeout>;
     let stopped = false;
     const poll = async () => {
@@ -54,16 +79,15 @@ const SetupContent = ({
         timer = setTimeout(poll, FACE_POLL_MS);
       } catch (cause) {
         console.warn("[proctoring] Face detection failed:", cause);
-        if (!stopped) setError("Face detection could not be loaded. Check your connection and reload the page.");
+        if (!stopped) setError("Face detection stopped working. Please reload the page.");
       }
     };
-    loadFaceDetector().catch(() => undefined);
     void poll();
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [camera]);
+  }, [camera, detector]);
 
   return (
     <Dialog open onOpenChange={(open) => !open && !required && onFinish(null)}>
@@ -98,6 +122,23 @@ const SetupContent = ({
           {error ? (
             <p className="flex items-start gap-2 text-red-600">
               <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" /> {error}
+            </p>
+          ) : detector === "failed" ? (
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-start gap-2 text-red-600">
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" /> Face detection could not be
+                downloaded. Check your internet connection.
+              </p>
+              <Button size="sm" variant="outline" onClick={downloadDetector}>
+                Try again
+              </Button>
+            </div>
+          ) : camera === "on" && detector !== "ready" ? (
+            <p className="flex items-start gap-2 text-muted-foreground">
+              <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
+              {slow
+                ? "Still downloading. Your connection to this site is slow, so please keep this window open."
+                : "Downloading face detection. This is only slow the first time."}
             </p>
           ) : camera === "on" && faces === null ? (
             <p className="flex items-center gap-2 text-muted-foreground">
