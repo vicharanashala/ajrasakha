@@ -12,7 +12,6 @@ import {OpenAPI} from 'routing-controllers-openapi';
 import {IUser} from '#root/shared/interfaces/models.js';
 import {
   ExtendProctoringBreakBody,
-  RecordProctoringCheckBody,
   ReportIncidentBody,
   StartProctoringBreakBody,
   StartProctoringSessionBody,
@@ -56,21 +55,7 @@ export class ProctoringController {
     return this.proctoringService.endSession(user);
   }
 
-  @OpenAPI({summary: 'Record the result of one in-browser camera check (no image is sent)'})
-  @Post('/checks')
-  @HttpCode(200)
-  @Authorized()
-  async recordCheck(
-    @Body() body: RecordProctoringCheckBody,
-    @CurrentUser() user: IUser,
-  ): Promise<{success: boolean}> {
-    await this.proctoringService.recordCheck(user, body.result);
-    return {success: true};
-  }
-
-  @OpenAPI({
-    summary: 'Report that the person is still away, which starts an incident or adds a picture to it',
-  })
+  @OpenAPI({summary: 'Report that the person is still away, which starts an incident if needed'})
   @Post('/incidents')
   @HttpCode(200)
   @Authorized()
@@ -78,7 +63,7 @@ export class ProctoringController {
     @Body() body: ReportIncidentBody,
     @CurrentUser() user: IUser,
   ): Promise<ProctoringState> {
-    return this.proctoringService.reportIncident(user, body.photo);
+    return this.proctoringService.reportIncident(user, body.awaySeconds);
   }
 
   @OpenAPI({summary: 'End the current incident because the person is back in view'})

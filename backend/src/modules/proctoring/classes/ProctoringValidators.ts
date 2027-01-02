@@ -1,13 +1,12 @@
-import {IsBase64, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min} from 'class-validator';
+import {IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min} from 'class-validator';
 import {
+  ABSENCE_SECONDS,
   BREAK_REASONS,
   CAMERA_STATUSES,
-  CHECK_RESULTS,
   MAX_BREAK_MINUTES,
-  MAX_PHOTO_LENGTH,
   SCREEN_STATUSES,
 } from '../constants.js';
-import {BreakReason, CameraStatus, CheckResult, ScreenStatus} from '../interfaces/IProctoring.js';
+import {BreakReason, CameraStatus, ScreenStatus} from '../interfaces/IProctoring.js';
 
 export class StartProctoringSessionBody {
   @IsIn([...CAMERA_STATUSES])
@@ -23,17 +22,11 @@ export class StartProctoringSessionBody {
   consentVersion: string;
 }
 
-export class RecordProctoringCheckBody {
-  @IsIn([...CHECK_RESULTS])
-  result: CheckResult;
-}
-
 export class ReportIncidentBody {
-  /** Base64 JPEG. Missing when the browser could not take a picture. */
-  @IsOptional()
-  @IsBase64()
-  @MaxLength(MAX_PHOTO_LENGTH)
-  photo?: string;
+  /** How long the person has been away so far. */
+  @IsInt()
+  @Min(ABSENCE_SECONDS.incident)
+  awaySeconds: number;
 }
 
 export class StartProctoringBreakBody {
@@ -55,7 +48,6 @@ export class ExtendProctoringBreakBody {
 
 export const PROCTORING_VALIDATORS = [
   StartProctoringSessionBody,
-  RecordProctoringCheckBody,
   ReportIncidentBody,
   StartProctoringBreakBody,
   ExtendProctoringBreakBody,

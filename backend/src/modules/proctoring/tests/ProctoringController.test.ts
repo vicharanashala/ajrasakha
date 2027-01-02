@@ -14,7 +14,6 @@ describe('ProctoringController', () => {
   const service = {
     getState: vi.fn(),
     startSession: vi.fn(),
-    recordCheck: vi.fn(),
     reportIncident: vi.fn(),
     startBreak: vi.fn(),
     extendBreak: vi.fn(),
@@ -42,22 +41,22 @@ describe('ProctoringController', () => {
     request(app).post(`/proctoring${path}`).set('Authorization', 'Bearer token').send(body);
 
   it('requires a login', async () => {
-    const response = await request(app).post('/proctoring/checks').send({result: 'no_face'});
+    const response = await request(app).post('/proctoring/incidents').send({awaySeconds: 300});
     expect(response.status).toBe(401);
-    expect(service.recordCheck).not.toHaveBeenCalled();
+    expect(service.reportIncident).not.toHaveBeenCalled();
   });
 
   it('passes valid requests to the service as the logged-in user', async () => {
-    service.recordCheck.mockResolvedValue(undefined);
-    const response = await post('/checks', {result: 'no_face', userId: 'someone-else'});
+    service.reportIncident.mockResolvedValue({enabled: true});
+    const response = await post('/incidents', {awaySeconds: 300, userId: 'someone-else'});
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({success: true});
-    expect(service.recordCheck).toHaveBeenCalledWith(user, 'no_face');
+    expect(response.body).toEqual({enabled: true});
+    expect(service.reportIncident).toHaveBeenCalledWith(user, 300);
   });
 
   it.each([
-    ['/checks', {result: 'asleep'}],
-    ['/incidents', {photo: '<script>'}],
+    ['/incidents', {}],
+    ['/incidents', {awaySeconds: 299}],
     ['/sessions', {camera: 'on', screen: 'window', consentVersion: 'v1'}],
     ['/sessions', {camera: 'maybe', consentVersion: 'v1'}],
     ['/sessions', {camera: 'unavailable', consentVersion: 'v1'}],

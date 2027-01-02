@@ -2,18 +2,16 @@ import { useEffect, useRef } from "react";
 import { toast } from "@/shared/components/toast";
 import { createAbsenceTimer } from "./absence";
 import { proctoringApi } from "./api";
-import { countFaces, takePhoto } from "./camera";
+import { countFaces } from "./camera";
 import { useProctoringStore } from "./store";
 import type { ProctoringState } from "./types";
-import { randomDelayMs, toCheckResult } from "./utils";
 
 const LOOK_MS = 1000;
 const RETRY_MS = 10_000;
-const FIRST_SAVE_MS = 10_000;
 
 /**
- * Watches the camera about once a second, entirely in the browser. Talks to the server only to save an
- * occasional result, and to start, add to and end an incident.
+ * Watches the camera about once a second, entirely in the browser. Talks to the server only to start,
+ * confirm and end an incident.
  */
 export function useLiveDetection(
   active: boolean,
@@ -26,23 +24,18 @@ export function useLiveDetection(
 
   useEffect(() => {
     if (!active) return;
-    const { absenceSeconds, incidentPhotoIntervalSeconds, checkIntervalSeconds } =
+    const { absenceSeconds, incidentConfirmSeconds, incidentSince, clockOffsetMs } =
       latest.current.state;
     const incidentMs = absenceSeconds.incident * 1000;
     // After a reload, an incident that is still open carries on until the person is seen.
-    const { incidentSince, clockOffsetMs } = latest.current.state;
     let incidentOpen = Boolean(incidentSince);
-    const incidentAgeMs = incidentSince
-      ? Math.max(0, Date.now() + clockOffsetMs - new Date(incidentSince).getTime())
+    const incidentAwayMs = incidentSince
+      ? Date.now() + clockOffsetMs - new Date(incidentSince).getTime()
       : 0;
     const absence = createAbsenceTimer(
-      Math.max(
-        useProctoringStore.getState().awayMs,
-        incidentOpen ? incidentMs + incidentAgeMs : 0,
-      ),
+      Math.max(useProctoringStore.getState().awayMs, incidentAwayMs),
     );
-    let nextPhotoAt = 0;
-    let nextSaveAt = Date.now() + FIRST_SAVE_MS;
+    let nextConfirmAt = 0;
     let retryAt = 0;
     let sending = false;
     let stopped = false;
@@ -77,17 +70,12 @@ export function useLiveDetection(
           latest.current.save(next);
           toast.warning("Welcome back. The incident has ended.");
         });
-      } else if (faces === 0 && awayMs >= incidentMs && (!incidentOpen || now >= nextPhotoAt)) {
+      } else if (faces === 0 && awayMs >= incidentMs && (!incidentOpen || now >= nextConfirmAt)) {
         void send(async () => {
-          const next = await proctoringApi.reportIncident(takePhoto());
+          const next = await proctoringApi.reportIncident(Math.floor(awayMs / 1000));
           incidentOpen = true;
-          nextPhotoAt = Date.now() + incidentPhotoIntervalSeconds * 1000;
+          nextConfirmAt = Date.now() + incidentConfirmSeconds * 1000;
           if (!stopped) latest.current.save(next);
-        });
-      } else if (now >= nextSaveAt) {
-        nextSaveAt = now + randomDelayMs(checkIntervalSeconds);
-        void send(async () => {
-          await proctoringApi.recordCheck(toCheckResult(faces));
         });
       }
     };

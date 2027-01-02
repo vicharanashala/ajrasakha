@@ -100,46 +100,6 @@ describe('sendEmailNotification', () => {
     expect(sendMail).not.toHaveBeenCalled();
   });
 
-  it('uploads attachments first and refers to them in the email', async () => {
-    const stored = {storeName: 's', attachmentPath: '/compose/1.jpg', attachmentName: '1.jpg'};
-    fetchMock
-      .mockResolvedValueOnce(token())
-      .mockResolvedValueOnce(reply({status: {code: 200}, data: {...stored, url: 'x'}}))
-      .mockResolvedValueOnce(sent());
-    const {sendZohoMail} = await import('../zohoMail.js');
-    await sendZohoMail({
-      to: 'a@example.org',
-      cc: ['team@example.org'],
-      subject: 's',
-      content: 'h',
-      format: 'html',
-      attachments: [{filename: 'a b.jpg', content: Buffer.from('picture')}],
-    });
-    expect(urls()[1]).toBe(
-      'https://mail.zoho.in/api/accounts/123/messages/attachments?fileName=a%20b.jpg',
-    );
-    expect(Buffer.from(fetchMock.mock.calls[1][1].body).toString()).toBe('picture');
-    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toMatchObject({
-      ccAddress: 'team@example.org',
-      attachments: [stored],
-    });
-  });
-
-  it('does not send the email when an attachment is refused', async () => {
-    fetchMock.mockResolvedValueOnce(token()).mockResolvedValueOnce(reply({status: {code: 500}}, 500));
-    const {sendZohoMail} = await import('../zohoMail.js');
-    await expect(
-      sendZohoMail({
-        to: 'a@example.org',
-        subject: 's',
-        content: 'h',
-        format: 'html',
-        attachments: [{filename: 'a.jpg', content: Buffer.from('x')}],
-      }),
-    ).rejects.toThrow('rejected');
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
-
   it('keeps using SMTP when Zoho is not configured', async () => {
     vi.stubEnv('ZOHO_MAIL_REFRESH_TOKEN', '');
     await (await loadMailer())('a@example.org', 's', 't', 'h');

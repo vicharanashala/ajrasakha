@@ -112,8 +112,7 @@ const SetupContent = ({
               <strong>Your camera is required.</strong> It checks live that you are in view.
             </li>
             <li>
-              Your pictures may be stored as proof when you are not in front of the camera for a
-              certain time.
+              If you are not in front of the camera for a certain time, it is saved as an incident.
             </li>
             <li>
               <strong>Your screen share is required.</strong> On a computer, share your entire screen

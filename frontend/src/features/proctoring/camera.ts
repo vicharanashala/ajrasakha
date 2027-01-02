@@ -109,13 +109,3 @@ export async function countFaces(): Promise<number | null> {
   lastFrameTime = video.currentTime;
   return faceDetector.detect(video).detections.length;
 }
-
-/** The current camera image as a base64 JPEG, or undefined when there is none. */
-export function takePhoto(): string | undefined {
-  if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return undefined;
-  const canvas = document.createElement("canvas");
-  canvas.width = 640;
-  canvas.height = Math.round((640 * video.videoHeight) / video.videoWidth);
-  canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", 0.7).split(",")[1] || undefined;
-}

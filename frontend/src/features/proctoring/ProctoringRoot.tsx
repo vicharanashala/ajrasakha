@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
 import { useAuthStore } from "@/stores/auth-store";
-import { CONSENT_VERSION, proctoringApi } from "./api";
+import { CONSENT_VERSION } from "./api";
 import { closeCamera, openCamera } from "./camera";
 import { AbsenceWarning } from "./components/AbsenceWarning";
 import { AwayDialog } from "./components/AwayDialog";
@@ -88,13 +88,6 @@ const Monitor = ({ state, working }: { state: ProctoringState; working: boolean 
     const current = useProctoringStore.getState().camera;
     if (wantsCamera && current === "off") void openCamera();
     if (!wantsCamera && current !== "off") closeCamera();
-  }, [wantsCamera, checkingIn, camera]);
-
-  useEffect(() => {
-    if (!wantsCamera || checkingIn || camera !== "lost") return;
-    proctoringApi
-      .recordCheck("camera_off")
-      .catch((error) => console.warn("[proctoring] Could not report camera off:", error));
   }, [wantsCamera, checkingIn, camera]);
 
   const wantsScreen = wantsCamera && !checkingIn && canShareScreen();

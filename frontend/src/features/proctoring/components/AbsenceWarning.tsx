@@ -52,7 +52,7 @@ export const AbsenceWarning = ({ state }: { state: ProctoringState }) => {
                 <p className="text-sm">
                   {step === "urgent"
                     ? `You have been out of view for ${awayFor}. Come back in front of your camera to stop this.`
-                    : `Out of view for ${awayFor}. ${state.incidentSince ? `Started at ${formatTime(state.incidentSince)}. ` : ""}It ends when you are back in front of your camera.`}
+                    : `Out of view for ${awayFor}${state.incidentSince ? ` (since ${formatTime(state.incidentSince)})` : ""}. It ends when you are back in front of your camera.`}
                 </p>
               </div>
             </div>
