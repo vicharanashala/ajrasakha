@@ -155,6 +155,7 @@ def upload_question_to_reviewer_system(
     tools_used: Optional[list[str]] = None,
     user_id: Optional[str] = None,
     message_id: Optional[str] = None,
+    is_agri: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """
     Pushes a farmer's question to the reviewer system for the Agri team to review.
@@ -172,6 +173,7 @@ def upload_question_to_reviewer_system(
     - tools_used (list[str], optional): List of tools used to generate the answer (e.g. ["knowledge_base", "weather", "mandi"]). Empty list for non-agriculture queries.
     - user_id (str, optional): LibreChat user id (from x-user-id). Injected by the agent for AJRASAKHA uploads.
     - message_id (str, optional): LibreChat message id (from x-message-id). Injected by the agent for AJRASAKHA uploads.
+    - is_agri (bool, optional): True for an agriculture question, False for a non-agriculture one. Set by the agent's planner.
     """
 
     if not isinstance(question, str) or not question.strip():
@@ -229,6 +231,8 @@ def upload_question_to_reviewer_system(
         payload["userId"] = str(user_id).strip()
     if message_id and str(message_id).strip():
         payload["messageId"] = str(message_id).strip()
+    if is_agri is not None:
+        payload["is_agri"] = is_agri
 
     headers = {
         "x-internal-api-key": INTERNAL_API_KEY,

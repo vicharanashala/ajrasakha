@@ -239,6 +239,14 @@ def _resolve_reviewer_location(
     )
 
 
+def _is_agri(plan: PlannerPlan) -> bool:
+    """The planner's agriculture decision. Greetings are not agriculture questions.
+
+    A plan without a decision counts as agriculture, as in the planner's own defaults.
+    """
+    return plan.get("is_agriculture_related") is not False and not plan.get("is_greeting")
+
+
 def _apply_reviewer_identity_args(
     reviewer_args: dict[str, Any],
     *,
@@ -321,6 +329,7 @@ def build_reviewer_upload_calls(
                 "tools_used": tools_used,
             },
             "source": str(question_source).strip(),
+            "is_agri": _is_agri(plan),
         }
         _apply_reviewer_identity_args(
             reviewer_args,
@@ -401,6 +410,7 @@ async def build_reviewer_upload_with_tools_used(
             "tools_used": tools_used,
         },
         "source": str(question_source).strip(),
+        "is_agri": _is_agri(plan),
     }
     _apply_reviewer_identity_args(
         reviewer_args,
@@ -465,6 +475,7 @@ def _log_reviewer_upload(
         crop=args.get("crop"),
         domain=details.get("domain"),
         source=args.get("source"),
+        is_agri=args.get("is_agri"),
         error=error,
     )
 
