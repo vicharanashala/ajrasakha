@@ -7,7 +7,7 @@ import type { BreakReason, CheckResult, ProctoringState, SetupResult } from "./t
  * Change this whenever the notice in CameraSetupDialog changes. Everyone is then asked to agree again,
  * and we know what each person agreed to.
  */
-export const CONSENT_VERSION = "2027-01-live-check-incident-photos";
+export const CONSENT_VERSION = "2027-01-short-notice";
 
 const BASE_URL = `${env.apiBaseUrl()}/proctoring`;
 

@@ -18,7 +18,7 @@ export const ScreenShareDialog = () => {
   return (
     <LockedDialog
       title="Share your entire screen"
-      description="Screen sharing must stay on while you work. We do not view, record or save your screen."
+      description="Your screen share is required and must stay on while you work."
     >
       <p className="text-sm text-muted-foreground">
         In the next window, choose <strong>Entire screen</strong>, not a window or tab. Your browser

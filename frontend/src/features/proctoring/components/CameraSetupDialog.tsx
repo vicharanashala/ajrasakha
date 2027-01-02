@@ -101,37 +101,26 @@ const SetupContent = ({
           <DialogDescription>
             {stream
               ? "Make sure your face is clearly visible, then continue."
-              : "Your camera and screen sharing must stay on while you work in Ajrasakha. Please read this before you agree."}
+              : "Your activity is monitored while you work in Ajrasakha."}
           </DialogDescription>
         </DialogHeader>
 
         {/* Hidden once the person has agreed, so the preview and Continue fit on small screens. */}
         {!stream && (
-          <dl className="space-y-2 text-sm [&_dd]:text-muted-foreground [&_dt]:font-medium">
-            <dt>Camera</dt>
-            <dd>
-              This device checks all the time whether someone is in view. We do not record video or
-              sound, or identify who you are.
-            </dd>
-            <dt>If we can&apos;t see you</dt>
-            <dd>
-              You get warnings after 30 seconds and 2 minutes. After 5 minutes an incident starts, and{" "}
-              <strong>a picture from your camera is sent to our server every 5 minutes</strong> until
-              you are back, up to 12 pictures. The first may be emailed to you and the monitoring
-              team. Pictures can show your surroundings and anyone in them.
-            </dd>
-            <dt>Screen</dt>
-            <dd>
-              On a computer, you share your entire screen. We do not view, record or save it.
-            </dd>
-            <dt>What we keep</dt>
-            <dd>
-              A camera result every few minutes for 30 days, and incident pictures for 7 days. Emailed pictures stay in the
-              inbox. We also keep your monitoring, break and incident times.
-            </dd>
-            <dt>Breaks</dt>
-            <dd>Press &quot;Step away&quot; before you leave. Your camera and screen sharing turn off.</dd>
-          </dl>
+          <ul className="list-disc space-y-2 pl-5 text-sm">
+            <li>
+              <strong>Your camera is required.</strong> It checks live that you are in view.
+            </li>
+            <li>
+              Your pictures may be stored as proof when you are not in front of the camera for a
+              certain time.
+            </li>
+            <li>
+              <strong>Your screen share is required.</strong> On a computer, share your entire screen
+              while you work.
+            </li>
+            <li>Press &quot;Step away&quot; before you take a break.</li>
+          </ul>
         )}
 
         {stream && <CameraPreview stream={stream} className="mx-auto h-52 max-w-full object-contain" />}
