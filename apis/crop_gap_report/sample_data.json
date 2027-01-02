@@ -1,0 +1,409 @@
+{
+ "note": "Made-up data for demos and tests. No real farmers.",
+ "disclaimer_logs": [
+  {
+   "query": "Yellow rust on my wheat leaves, which spray should I use?",
+   "farmer_id": "F01",
+   "state": "Punjab",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-29T06:00:00Z"
+  },
+  {
+   "query": "Wheat has yellow rust, what fungicide to apply",
+   "farmer_id": "F02",
+   "state": "Punjab",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-28T06:00:00Z"
+  },
+  {
+   "query": "How to control yellow rust in wheat?",
+   "farmer_id": "F03",
+   "state": "Haryana",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-28T06:00:00Z"
+  },
+  {
+   "query": "yellow rust spreading in wheat field",
+   "farmer_id": "F04",
+   "state": "Haryana",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-27T06:00:00Z"
+  },
+  {
+   "query": "Yellow rust in wheat, tell medicine",
+   "farmer_id": "F05",
+   "state": "Punjab",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-26T06:00:00Z"
+  },
+  {
+   "query": "Wheat yellow rust treatment",
+   "farmer_id": "F06",
+   "state": "Uttar Pradesh",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-21T06:00:00Z"
+  },
+  {
+   "query": "My wheat has yellow rust powder on leaves",
+   "farmer_id": "F07",
+   "state": "Punjab",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-20T06:00:00Z"
+  },
+  {
+   "query": "गेहूं में पीला रतुआ का इलाज क्या है",
+   "farmer_id": "F08",
+   "state": "Punjab",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-29T06:00:00Z"
+  },
+  {
+   "query": "मेरे गेहूं में पीला रतुआ रोग लग गया है",
+   "farmer_id": "F09",
+   "state": "Haryana",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-27T06:00:00Z"
+  },
+  {
+   "query": "When to give first irrigation to wheat after sowing?",
+   "farmer_id": "F10",
+   "state": "Punjab",
+   "domain": "Irrigation",
+   "status": "unanswered",
+   "timestamp": "2026-12-25T06:00:00Z"
+  },
+  {
+   "query": "First irrigation timing in wheat",
+   "farmer_id": "F11",
+   "state": "Haryana",
+   "domain": "Irrigation",
+   "status": "unanswered",
+   "timestamp": "2026-12-19T06:00:00Z"
+  },
+  {
+   "query": "Whitefly attack in cotton, how to control",
+   "farmer_id": "F12",
+   "state": "Maharashtra",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-29T06:00:00Z"
+  },
+  {
+   "query": "cotton whitefly control spray",
+   "farmer_id": "F13",
+   "state": "Gujarat",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-22T06:00:00Z"
+  },
+  {
+   "query": "Whitefly on cotton leaves",
+   "farmer_id": "F14",
+   "state": "Maharashtra",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-21T06:00:00Z"
+  },
+  {
+   "query": "ਨਰਮੇ ਵਿੱਚ ਚਿੱਟੀ ਮੱਖੀ ਦਾ ਇਲਾਜ",
+   "farmer_id": "F15",
+   "state": "Punjab",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-20T06:00:00Z"
+  },
+  {
+   "query": "How to stop whitefly in cotton crop?",
+   "farmer_id": "F16",
+   "state": "Gujarat",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-18T06:00:00Z"
+  },
+  {
+   "query": "Pink bollworm in cotton, how to control?",
+   "farmer_id": "F17",
+   "state": "Maharashtra",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-28T06:00:00Z"
+  },
+  {
+   "query": "Stem borer in paddy",
+   "farmer_id": "F18",
+   "state": "Uttar Pradesh",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-28T06:00:00Z"
+  },
+  {
+   "query": "How to control stem borer in rice crop",
+   "farmer_id": "F19",
+   "state": "Bihar",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-27T06:00:00Z"
+  },
+  {
+   "query": "paddy stem borer medicine",
+   "farmer_id": "F20",
+   "state": "Bihar",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-26T06:00:00Z"
+  },
+  {
+   "query": "How much urea per acre for paddy?",
+   "farmer_id": "F21",
+   "state": "Bihar",
+   "domain": "Fertilizer",
+   "status": "unanswered",
+   "timestamp": "2026-12-24T06:00:00Z"
+  },
+  {
+   "query": "urea dose for paddy per acre",
+   "farmer_id": "F21",
+   "state": "Bihar",
+   "domain": "Fertilizer",
+   "status": "unanswered",
+   "timestamp": "2026-12-24T06:00:00Z"
+  },
+  {
+   "query": "paddy urea per acre quantity",
+   "farmer_id": "F21",
+   "state": "Bihar",
+   "domain": "Fertilizer",
+   "status": "unanswered",
+   "timestamp": "2026-12-24T06:00:00Z"
+  },
+  {
+   "query": "urea per acre in paddy please tell",
+   "farmer_id": "F21",
+   "state": "Bihar",
+   "domain": "Fertilizer",
+   "status": "unanswered",
+   "timestamp": "2026-12-25T06:00:00Z"
+  },
+  {
+   "query": "Late blight in potato, what to spray?",
+   "farmer_id": "F22",
+   "state": "Uttar Pradesh",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-28T06:00:00Z"
+  },
+  {
+   "query": "potato late blight treatment",
+   "farmer_id": "F23",
+   "state": "Uttar Pradesh",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-27T06:00:00Z"
+  },
+  {
+   "query": "Potato leaves black, is it late blight?",
+   "farmer_id": "F24",
+   "state": "West Bengal",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-25T06:00:00Z"
+  },
+  {
+   "query": "आलू में झुलसा रोग की दवा",
+   "farmer_id": "F25",
+   "state": "Uttar Pradesh",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-24T06:00:00Z"
+  },
+  {
+   "query": "आलू में झुलसा रोग कैसे रोकें",
+   "farmer_id": "F26",
+   "state": "Bihar",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-22T06:00:00Z"
+  },
+  {
+   "query": "Tomato leaf curl virus solution",
+   "farmer_id": "F27",
+   "state": "Karnataka",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-27T06:00:00Z"
+  },
+  {
+   "query": "Leaf curl virus in tomato plants",
+   "farmer_id": "F28",
+   "state": "Karnataka",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-21T06:00:00Z"
+  },
+  {
+   "query": "tomato leaf curl virus how to stop",
+   "farmer_id": "F29",
+   "state": "Andhra Pradesh",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-12-20T06:00:00Z"
+  },
+  {
+   "query": "Aphids on mustard, which medicine?",
+   "farmer_id": "F30",
+   "state": "Rajasthan",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-29T06:00:00Z"
+  },
+  {
+   "query": "mustard aphids attack",
+   "farmer_id": "F31",
+   "state": "Rajasthan",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-28T06:00:00Z"
+  },
+  {
+   "query": "सरसों में माहू का इलाज",
+   "farmer_id": "F32",
+   "state": "Haryana",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-15T06:00:00Z"
+  },
+  {
+   "query": "Weeds in soybean 20 days after sowing",
+   "farmer_id": "F33",
+   "state": "Madhya Pradesh",
+   "domain": "Weed Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-26T06:00:00Z"
+  },
+  {
+   "query": "soybean weeds which weedicide",
+   "farmer_id": "F34",
+   "state": "Madhya Pradesh",
+   "domain": "Weed Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-18T06:00:00Z"
+  },
+  {
+   "query": "Fall armyworm in maize",
+   "farmer_id": "F35",
+   "state": "Karnataka",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-10T06:00:00Z"
+  },
+  {
+   "query": "maize fall armyworm control",
+   "farmer_id": "F36",
+   "state": "Telangana",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-12T06:00:00Z"
+  },
+  {
+   "query": "Drip irrigation for onion schedule",
+   "farmer_id": "F37",
+   "state": "Maharashtra",
+   "domain": "Irrigation",
+   "status": "unanswered",
+   "timestamp": "2026-12-23T06:00:00Z"
+  },
+  {
+   "query": "Which fertilizer is good for my field?",
+   "farmer_id": "F38",
+   "state": null,
+   "domain": "Fertilizer",
+   "status": "unanswered",
+   "timestamp": "2026-12-27T06:00:00Z"
+  },
+  {
+   "query": "Who won the cricket match?",
+   "farmer_id": "F39",
+   "state": "Punjab",
+   "domain": "Off-topic",
+   "status": "unanswered",
+   "timestamp": "2026-12-27T06:00:00Z"
+  },
+  {
+   "query": "wheat loose smut treatment",
+   "farmer_id": "F40",
+   "state": "Punjab",
+   "domain": "Crop Disease",
+   "status": "unanswered",
+   "timestamp": "2026-11-15T06:00:00Z"
+  },
+  {
+   "query": "",
+   "farmer_id": "F41",
+   "state": "Gujarat",
+   "domain": "Pest Control",
+   "status": "unanswered",
+   "timestamp": "2026-12-28T06:00:00Z"
+  }
+ ],
+ "gdb_entries": [
+  {
+   "question": "How to control pink bollworm in cotton?",
+   "domain": "Pest Control",
+   "state": "Maharashtra"
+  },
+  {
+   "question": "How to manage jassids in cotton?",
+   "domain": "Pest Control",
+   "state": "Maharashtra"
+  },
+  {
+   "question": "Cotton mealybug management",
+   "domain": "Pest Control",
+   "state": "Maharashtra"
+  },
+  {
+   "question": "How much seed is needed per acre for wheat?",
+   "domain": "Sowing",
+   "state": null
+  },
+  {
+   "question": "Karnal bunt in wheat: how to prevent it?",
+   "domain": "Crop Disease",
+   "state": "Punjab"
+  },
+  {
+   "question": "Septoria blotch in tomato",
+   "domain": "Crop Disease",
+   "state": "Karnataka"
+  },
+  {
+   "question": "Bacterial wilt in tomato",
+   "domain": "Crop Disease",
+   "state": "Karnataka"
+  },
+  {
+   "question": "Zinc deficiency in paddy",
+   "domain": "Fertilizer",
+   "state": "Bihar"
+  },
+  {
+   "question": "Which variety of mustard is good for late sowing?",
+   "domain": "Sowing",
+   "state": "Rajasthan"
+  },
+  {
+   "question": "How to store onion after harvest?",
+   "domain": "Storage",
+   "state": null
+  }
+ ]
+}
