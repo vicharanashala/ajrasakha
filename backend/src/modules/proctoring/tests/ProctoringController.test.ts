@@ -57,6 +57,7 @@ describe('ProctoringController', () => {
   it.each([
     ['/checks', {result: 'asleep'}],
     ['/sessions', {camera: 'maybe', consentVersion: 'v1'}],
+    ['/sessions', {camera: 'unavailable', consentVersion: 'v1'}],
     ['/sessions', {camera: 'on'}],
     ['/breaks', {minutes: 61, reason: 'tea'}],
     ['/breaks', {minutes: 0, reason: 'tea'}],

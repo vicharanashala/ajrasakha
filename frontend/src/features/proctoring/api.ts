@@ -2,8 +2,8 @@ import { env } from "@/config/env";
 import { apiFetch } from "@/hooks/api/api-fetch";
 import type { BreakReason, CheckResult, ProctoringState, SetupResult } from "./types";
 
-/** Change this whenever the notice in CameraSetupDialog changes, so we know what each expert agreed to. */
-const CONSENT_VERSION = "2027-01-camera-checks-on-device";
+/** Change this whenever the notice in CameraSetupDialog changes, so we know what each person agreed to. */
+const CONSENT_VERSION = "2027-01-camera-required-on-device";
 
 const BASE_URL = `${env.apiBaseUrl()}/proctoring`;
 

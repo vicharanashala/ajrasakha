@@ -42,7 +42,7 @@ describe('ProctoringService', () => {
     await client.db('test').dropDatabase();
     // Only the clock is faked; the MongoDB driver needs real timers. Noon IST avoids midnight.
     vi.useFakeTimers({toFake: ['Date'], now: new Date('2027-01-04T06:30:00Z')});
-    Object.assign(appConfig.proctoring, {mode: 'shadow', pilotEmails: []});
+    Object.assign(appConfig.proctoring, {mode: 'shadow'});
     const database: any = {getCollection: async (name: string) => client.db('test').collection(name)};
     service = new ProctoringService(new ProctoringRepository(database));
   });
@@ -51,13 +51,12 @@ describe('ProctoringService', () => {
     Object.assign(appConfig.proctoring, original);
   });
 
-  it('is only enabled for experts, and only pilot experts when a pilot list is set', () => {
-    expect(service.isEnabledFor(expert)).toBe(true);
-    expect(service.isEnabledFor({...expert, role: 'moderator'})).toBe(false);
-    appConfig.proctoring.pilotEmails = ['someone@example.org'];
-    expect(service.isEnabledFor(expert)).toBe(false);
-    appConfig.proctoring.pilotEmails = ['expert@example.org'];
-    expect(service.isEnabledFor(expert)).toBe(true);
+  it.each([
+    'admin', 'moderator', 'expert', 'pae_expert', 'tester', 'district_coordinator',
+    'block_coordinator', 'village_volunteer', 'call_agent', 'gate_keeper', 'auditor',
+  ])('monitors the %s role', async role => {
+    const state = await service.startSession({...expert, role}, session);
+    expect(state).toMatchObject({enabled: true, session: {camera: 'on'}});
   });
 
   it('refuses to record anything while off', async () => {

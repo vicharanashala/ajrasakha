@@ -1,4 +1,4 @@
-import {IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Max, MaxLength, Min} from 'class-validator';
+import {IsIn, IsInt, IsNotEmpty, IsString, Max, MaxLength, Min} from 'class-validator';
 import {
   BREAK_REASONS,
   CAMERA_STATUSES,
@@ -10,11 +10,6 @@ import {BreakReason, CameraStatus, CheckResult} from '../interfaces/IProctoring.
 export class StartProctoringSessionBody {
   @IsIn([...CAMERA_STATUSES])
   camera: CameraStatus;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(300)
-  cameraIssue?: string;
 
   @IsString()
   @IsNotEmpty()

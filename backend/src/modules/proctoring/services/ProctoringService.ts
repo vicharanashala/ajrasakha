@@ -36,16 +36,15 @@ export class ProctoringService {
     private readonly repo: ProctoringRepository,
   ) {}
 
-  isEnabledFor(user: Pick<IUser, 'role' | 'email'>): boolean {
-    const {mode, pilotEmails} = appConfig.proctoring;
-    if (mode === 'off' || user.role !== 'expert') return false;
-    return pilotEmails.length === 0 || pilotEmails.includes(user.email?.toLowerCase());
+  /** Applies to every account whatever its role; there are deliberately no exemptions. */
+  private isEnabled(): boolean {
+    return appConfig.proctoring.mode !== 'off';
   }
 
   async getState(user: IUser): Promise<ProctoringState> {
     const now = new Date();
     const state: ProctoringState = {
-      enabled: this.isEnabledFor(user),
+      enabled: this.isEnabled(),
       serverTime: now,
       checkIntervalSeconds: CHECK_INTERVAL_SECONDS,
       session: null,
@@ -83,18 +82,15 @@ export class ProctoringService {
 
   async startSession(
     user: IUser,
-    input: {camera: CameraStatus; cameraIssue?: string; consentVersion: string},
+    input: {camera: CameraStatus; consentVersion: string},
   ): Promise<ProctoringState> {
-    this.assertEnabled(user);
+    this.assertEnabled();
     await this.closeOpenWork(user);
     const now = new Date();
     await this.repo.createSession({
       userId: this.userId(user),
       status: 'active',
       camera: input.camera,
-      ...(input.camera === 'unavailable' && {
-        cameraIssue: input.cameraIssue?.trim() || 'Not specified',
-      }),
       consentVersion: input.consentVersion,
       startedAt: now,
       checksSince: now,
@@ -111,10 +107,10 @@ export class ProctoringService {
   }
 
   async recordCheck(user: IUser, result: CheckResult): Promise<{promptPresence: boolean}> {
-    this.assertEnabled(user);
+    this.assertEnabled();
     const userId = this.userId(user);
     const session = await this.requireSession(userId);
-    // A check already in flight when the break started must not count against the expert.
+    // A check already in flight when the break started must not count against the person.
     if (await this.repo.findActiveBreak(userId)) return {promptPresence: false};
 
     const now = new Date();
@@ -154,7 +150,7 @@ export class ProctoringService {
     user: IUser,
     input: {minutes: number; reason: BreakReason},
   ): Promise<ProctoringState> {
-    this.assertEnabled(user);
+    this.assertEnabled();
     const userId = this.userId(user);
     const session = await this.requireSession(userId);
     // A double click must not create two breaks.
@@ -173,7 +169,7 @@ export class ProctoringService {
   }
 
   async extendBreak(user: IUser, minutes: number): Promise<ProctoringState> {
-    this.assertEnabled(user);
+    this.assertEnabled();
     const active = await this.repo.findActiveBreak(this.userId(user));
     if (!active) throw new BadRequestError('You are not on a break');
 
@@ -183,7 +179,7 @@ export class ProctoringService {
     const totalMs = plannedEndAt.getTime() - active.startedAt.getTime();
     if (totalMs > MAX_BREAK_MINUTES * MINUTE_MS) {
       throw new BadRequestError(
-        `A break can be at most ${MAX_BREAK_MINUTES} minutes. Please check out for longer breaks.`,
+        `A break can be at most ${MAX_BREAK_MINUTES} minutes. Please check out or log out for longer breaks.`,
       );
     }
     await this.flagIfOverdue(active, new Date());
@@ -192,7 +188,7 @@ export class ProctoringService {
   }
 
   async endBreak(user: IUser): Promise<ProctoringState> {
-    this.assertEnabled(user);
+    this.assertEnabled();
     await this.finishBreak(this.userId(user));
     return this.getState(user);
   }
@@ -261,13 +257,13 @@ export class ProctoringService {
 
   private async requireSession(userId: ObjectId): Promise<IProctoringSession> {
     const session = await this.repo.findActiveSession(userId);
-    if (!session) throw new BadRequestError('Check in before using camera monitoring');
+    if (!session) throw new BadRequestError('Set up your camera first');
     return session;
   }
 
-  private assertEnabled(user: IUser): void {
-    if (!this.isEnabledFor(user)) {
-      throw new ForbiddenError('Camera monitoring is not enabled for this account');
+  private assertEnabled(): void {
+    if (!this.isEnabled()) {
+      throw new ForbiddenError('Camera monitoring is not enabled');
     }
   }
 

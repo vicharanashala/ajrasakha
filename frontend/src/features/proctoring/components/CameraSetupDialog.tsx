@@ -9,29 +9,31 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/atoms/dialog";
-import { Input } from "@/components/atoms/input";
-import { closeCamera, countFaces, loadFaceDetector, openCamera } from "../camera";
+import { countFaces, loadFaceDetector, openCamera } from "../camera";
 import { useProctoringStore } from "../store";
 import { CameraPreview } from "./CameraPreview";
+import { LOCKED_DIALOG_PROPS, LeaveButton } from "./LockedDialog";
 
 const FACE_POLL_MS = 1000;
 
 export const CameraSetupDialog = () => {
   const finishSetup = useProctoringStore((s) => s.finishSetup);
-  return finishSetup ? <SetupContent onFinish={finishSetup} /> : null;
+  const required = useProctoringStore((s) => s.setupRequired);
+  return finishSetup ? <SetupContent required={required} onFinish={finishSetup} /> : null;
 };
 
 const SetupContent = ({
+  required,
   onFinish,
 }: {
+  /** True when the dialog cannot be closed without a working camera. */
+  required: boolean;
   onFinish: NonNullable<ReturnType<typeof useProctoringStore.getState>["finishSetup"]>;
 }) => {
   const camera = useProctoringStore((s) => s.camera);
   const stream = useProctoringStore((s) => s.stream);
   const [faces, setFaces] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [hasProblem, setHasProblem] = useState(false);
-  const [problem, setProblem] = useState("");
 
   const turnOn = async () => {
     setError(null);
@@ -39,7 +41,7 @@ const SetupContent = ({
     setError(await openCamera());
   };
 
-  // Check for a face about once a second until the expert continues.
+  // Check for a face about once a second until the person continues.
   useEffect(() => {
     if (camera !== "on") return;
     let timer: ReturnType<typeof setTimeout>;
@@ -52,7 +54,7 @@ const SetupContent = ({
         timer = setTimeout(poll, FACE_POLL_MS);
       } catch (cause) {
         console.warn("[proctoring] Face detection failed:", cause);
-        if (!stopped) setError("Face detection could not be loaded. You can report a camera problem below.");
+        if (!stopped) setError("Face detection could not be loaded. Check your connection and reload the page.");
       }
     };
     loadFaceDetector().catch(() => undefined);
@@ -63,19 +65,17 @@ const SetupContent = ({
     };
   }, [camera]);
 
-  const continueWithoutCamera = () => {
-    closeCamera();
-    onFinish({ camera: "unavailable", cameraIssue: problem.trim() });
-  };
-
   return (
-    <Dialog open onOpenChange={(open) => !open && onFinish(null)}>
-      <DialogContent onInteractOutside={(event) => event.preventDefault()}>
+    <Dialog open onOpenChange={(open) => !open && !required && onFinish(null)}>
+      <DialogContent
+        onInteractOutside={(event) => event.preventDefault()}
+        {...(required && LOCKED_DIALOG_PROPS)}
+      >
         <DialogHeader>
           <DialogTitle>Set up your camera</DialogTitle>
           <DialogDescription>
-            While you are checked in, your camera stays on and we check every few minutes whether
-            someone is at the screen.
+            A camera is required for every account. It stays on while you work, and we check every few
+            minutes whether someone is at the screen.
           </DialogDescription>
         </DialogHeader>
 
@@ -86,7 +86,7 @@ const SetupContent = ({
             result is deleted after 30 days.
           </li>
           <li>
-            We also save your check-in and break times, and a note for the team if results look
+            We also save when monitoring starts and ends, your break times, and a note for the team if results look
             unusual.
           </li>
           <li>Press &quot;Step away&quot; to turn the camera off when you take a break.</li>
@@ -112,38 +112,15 @@ const SetupContent = ({
               <TriangleAlert className="h-4 w-4" />
               {faces === 0
                 ? "We can't see your face. Adjust your camera or lighting."
-                : "More than one person is visible. Only you should be in view."}
+                : "More than one person is visible. You can continue, but only you should be in view."}
             </p>
           ) : null}
         </div>
 
-        {hasProblem && (
-          <div className="space-y-2">
-            <label htmlFor="camera-problem" className="text-sm font-medium">
-              What is wrong with your camera?
-            </label>
-            <Input
-              id="camera-problem"
-              value={problem}
-              maxLength={300}
-              placeholder="For example, this computer has no camera"
-              onChange={(event) => setProblem(event.target.value)}
-            />
-          </div>
-        )}
-
         <DialogFooter>
-          {hasProblem ? (
-            <Button variant="outline" disabled={!problem.trim()} onClick={continueWithoutCamera}>
-              Continue without camera
-            </Button>
-          ) : (
-            <Button variant="ghost" onClick={() => setHasProblem(true)}>
-              I have a camera problem
-            </Button>
-          )}
+          {required && <LeaveButton />}
           {camera === "on" ? (
-            <Button disabled={faces !== 1} onClick={() => onFinish({ camera: "on" })}>
+            <Button disabled={!faces} onClick={() => onFinish({ camera: "on" })}>
               Continue
             </Button>
           ) : (

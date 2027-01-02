@@ -11,6 +11,7 @@ import {
 import { Button } from "./button";
 import { Avatar, AvatarImage, AvatarFallback } from "./avatar";
 import { useAuthStore } from "@/stores/auth-store";
+import { useLogout } from "@/hooks/useLogout";
 import { CheckCheck, LogOut, NotepadText, User } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useGetCurrentUser } from "@/hooks/api/user/useGetCurrentUser";
@@ -29,14 +30,8 @@ import {
 } from "./alert-dialog";
 
 export const UserProfileActions = () => {
-  const { user, logout, clearUser } = useAuthStore();
-  const navigate = useNavigate();
-
-  const handleLogout = async () => {
-    await logout();
-    clearUser();
-    navigate({ to: "/auth" });
-  };
+  const { user } = useAuthStore();
+  const handleLogout = useLogout();
 
   return <UserDropdown user={user} onLogout={handleLogout} />;
 };

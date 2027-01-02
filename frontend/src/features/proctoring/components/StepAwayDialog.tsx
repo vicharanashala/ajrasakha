@@ -50,8 +50,8 @@ export const StepAwayDialog = ({
         <DialogHeader>
           <DialogTitle>Step away</DialogTitle>
           <DialogDescription>
-            Your camera turns off until you come back. For more than {state.maxBreakMinutes} minutes,
-            check out instead.
+            Your camera turns off and the app is locked until you come back. For more than{" "}
+            {state.maxBreakMinutes} minutes, check out or log out instead.
           </DialogDescription>
         </DialogHeader>
 

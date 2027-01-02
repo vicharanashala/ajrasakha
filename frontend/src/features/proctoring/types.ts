@@ -1,4 +1,4 @@
-export type CameraStatus = "on" | "unavailable";
+export type CameraStatus = "on";
 export type CheckResult = "one_face" | "no_face" | "multiple_faces" | "camera_off";
 export type BreakReason = "tea" | "lunch" | "prayer" | "call" | "other";
 
@@ -22,5 +22,4 @@ export interface ProctoringState {
 
 export interface SetupResult {
   camera: CameraStatus;
-  cameraIssue?: string;
 }

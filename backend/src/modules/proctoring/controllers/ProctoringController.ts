@@ -36,7 +36,7 @@ export class ProctoringController {
     return this.proctoringService.getState(user);
   }
 
-  @OpenAPI({summary: 'Start camera monitoring after check-in'})
+  @OpenAPI({summary: 'Start camera monitoring after check-in or login'})
   @Post('/sessions')
   @HttpCode(201)
   @Authorized()
@@ -47,7 +47,7 @@ export class ProctoringController {
     return this.proctoringService.startSession(user, body);
   }
 
-  @OpenAPI({summary: 'End camera monitoring at check-out'})
+  @OpenAPI({summary: 'End camera monitoring at check-out or logout'})
   @Post('/sessions/end')
   @HttpCode(200)
   @Authorized()

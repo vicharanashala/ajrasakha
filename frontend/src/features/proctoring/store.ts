@@ -5,10 +5,12 @@ interface ProctoringStore {
   /** "lost" means the camera should be on but is blocked, unplugged or stopped. */
   camera: "off" | "starting" | "on" | "lost";
   stream: MediaStream | null;
-  /** True when recent checks could not see the expert. */
+  /** True when recent checks could not see the person. */
   promptPresence: boolean;
-  /** Set while the setup dialog is open; called with null when the expert cancels. */
+  /** Set while the setup dialog is open; called with null when setup is cancelled. */
   finishSetup: ((result: SetupResult | null) => void) | null;
+  /** True when setup cannot be cancelled, because the person must have a camera to continue. */
+  setupRequired: boolean;
   /** True from opening setup until the session is saved, so the camera is not closed in between. */
   checkingIn: boolean;
 }
@@ -18,5 +20,6 @@ export const useProctoringStore = create<ProctoringStore>()(() => ({
   stream: null,
   promptPresence: false,
   finishSetup: null,
+  setupRequired: false,
   checkingIn: false,
 }));

@@ -11,14 +11,12 @@ export type FlagType =
   | 'break_overdue'
   | 'break_limit';
 
-/** One expert's monitored period, from check-in to check-out. */
+/** One monitored period: check-in to check-out for experts, login to logout for everyone else. */
 export interface IProctoringSession {
   _id?: ObjectId;
   userId: ObjectId;
   status: 'active' | 'ended';
   camera: CameraStatus;
-  /** What the expert told us when they could not use a camera. */
-  cameraIssue?: string;
   consentVersion: string;
   startedAt: Date;
   /** Only checks after this moment are judged together; reset when a break ends. */
