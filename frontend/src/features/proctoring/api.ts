@@ -4,10 +4,10 @@ import { canShareScreen } from "./screen";
 import type { BreakReason, ProctoringState, SetupResult } from "./types";
 
 /**
- * Change this whenever the notice in CameraSetupDialog changes. Everyone is then asked to agree again,
+ * Change this whenever the notice in CameraSetupDialog or the consent in CheckInDialog changes. Everyone is then asked to agree again,
  * and we know what each person agreed to.
  */
-export const CONSENT_VERSION = "2027-01-incident-emails";
+export const CONSENT_VERSION = "2027-01-consent-checkbox";
 
 const BASE_URL = `${env.apiBaseUrl()}/proctoring`;
 
